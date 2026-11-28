@@ -42,6 +42,9 @@ test("three-minute stereo MP3 plays through the progressive IR Spectral kernel a
     assert.ok(initial.duration>7_800_000,JSON.stringify(initial));
     assert.equal(initial.disabled,false,JSON.stringify(initial));
 
+    await page.$eval("#ir-length",element=>{element.value="0.5";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>Number(document.querySelector("#ir-spectral-range-end").value)>0&&
+      Number(document.querySelector("#ir-spectral-range-end").value)<=500.001,{timeout:30000});
     await page.click('[data-mode="ir-spectral"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="ir-spectral"]').getAttribute("aria-pressed")==="true",
       {timeout:30000}).catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});

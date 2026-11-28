@@ -164,6 +164,21 @@ function showSpectral(next,{reset=false,latest=true}={}){
     ms(s.outputFrames).toFixed(3)+" ms / "+s.boundary+" / "+s.algorithm+
     (next.irSpectralCalibration==="compensated"?" / RMS補正 ×"+next.irSpectralScale.toFixed(3):" / 自然減衰");
 }
+function initializeProgressiveSpectralControls(next){
+  const rate=next.irSampleRate??next.sampleRate;
+  const endMs=next.irFrames*1000/rate;
+  const lastMs=Math.max(0,(next.irFrames-1)*1000/rate);
+  $("ir-spectral-start").max=String(lastMs);
+  $("ir-spectral-scrub").max=String(lastMs);
+  $("ir-spectral-start").value="0";
+  $("ir-spectral-scrub").value="0";
+  $("ir-spectral-range-start").max=String(lastMs);
+  $("ir-spectral-range-start").value="0";
+  $("ir-spectral-range-end").max=String(endMs);
+  $("ir-spectral-range-end").value=String(endMs);
+  $("ir-spectral-request").textContent="—";
+  $("ir-spectral-applied").textContent="IR未合成 / 参照範囲を初期化";
+}
 function requestWindow(kind="ir-window"){
   if(!session||mode!==kind)return;
   try{
@@ -348,6 +363,7 @@ async function choose(next){
   await audio();
   let target=session;
   if(target.progressive&&next==="ir-spectral"&&!target.irSpectral){
+    initializeProgressiveSpectralControls(target);
     message("IRを再合成中…（入力音源は逐次読込のまま維持）");
     target=await target.withIRSpectral(readSpectral(target.irSampleRate),spectralWorker.render);
   }
@@ -457,8 +473,10 @@ async function applyPreparation(job,next){
       nextMode="dry";
       fallbackReason="長尺音源の負Predelayは先読み処理が未実装のためDryへ切替";
     }
-    if(next.progressive&&nextMode==="ir-spectral")
+    if(next.progressive&&nextMode==="ir-spectral"){
+      if(!next.irSpectral)initializeProgressiveSpectralControls(next);
       next=await next.withIRSpectral(readSpectral(next.irSampleRate),spectralWorker.render);
+    }
     const destinationTimeline=next.progressive&&nextMode==="reverse"?next.outputFor("reverse").timeline:next.timeline;
     const frame=sourceChanged||stoppedSinceRequest?0:
       destinationTimeline.clampFrame(destinationTimeline.frameAtTime(previousTime));
@@ -494,7 +512,9 @@ async function applyPreparation(job,next){
     }
     showAxes(player.state.axes);showCalibration(player.state.calibration);
     wetWave.setSignal(isScrubMode(nextMode)?player.state.wetSignal:null);
-    showWindow(next);if(!next.progressive||next.irSpectral)showSpectral(next,{reset:true});
+    showWindow(next);
+    if(!next.progressive||next.irSpectral)showSpectral(next,{reset:true});
+    else initializeProgressiveSpectralControls(next);
     message(fallbackReason?`準備済み: ${fallbackReason}。長尺逐次再生 / Dry・Normal・Reverse・IR Window・Wet Buffer・IR Spectral`:
       next.progressive?"準備済み: 長尺逐次再生 / Dry・Normal・Reverse・IR Window・Wet Buffer・IR Spectral":"準備済み: "+mode);status.dataset.prepared="true";
   });

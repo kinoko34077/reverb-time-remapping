@@ -23,6 +23,16 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み"),{timeout:30000})
       .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}; errors=${JSON.stringify(errors)}`);});
+    const beforeImport=await page.evaluate(()=>({
+      fileInputDisabled:document.querySelector("#source-file").disabled,
+      fileOptionDisabled:document.querySelector('#source option[value="file"]').disabled,
+      fileOptionText:document.querySelector('#source option[value="file"]').textContent,
+      fileInputLabel:document.querySelector("#source-file").labels[0].textContent
+    }));
+    assert.equal(beforeImport.fileInputDisabled,false,JSON.stringify(beforeImport));
+    assert.equal(beforeImport.fileOptionDisabled,true,JSON.stringify(beforeImport));
+    assert.match(beforeImport.fileOptionText,/ファイル選択後/);
+    assert.match(beforeImport.fileInputLabel,/読み込む/);
     await page.click('[data-mode="reverse"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="reverse"]').getAttribute("aria-pressed")==="true");
     await page.evaluate(async()=>{
@@ -48,6 +58,8 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       normalDisabled:document.querySelector('[data-mode="normal"]').disabled,
       irWindowDisabled:document.querySelector('[data-mode="ir-window"]').disabled,
       reverseSelected:document.querySelector('[data-mode="reverse"]').getAttribute("aria-pressed")==="true",
+      sourceFileOptionDisabled:document.querySelector('#source option[value="file"]').disabled,
+      sourceFileOptionText:document.querySelector('#source option[value="file"]').textContent,
       duration:document.querySelector("#source-wave-note").textContent,
       status:document.querySelector("#status").textContent
     }));
@@ -56,6 +68,8 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     assert.equal(loaded.reverseDisabled,false,JSON.stringify(loaded));
     assert.equal(loaded.normalDisabled,false,JSON.stringify(loaded));
     assert.equal(loaded.irWindowDisabled,false,JSON.stringify(loaded));
+    assert.equal(loaded.sourceFileOptionDisabled,false,JSON.stringify(loaded));
+    assert.equal(loaded.sourceFileOptionText,"読み込み済み音声",JSON.stringify(loaded));
     assert.equal(loaded.reverseSelected,true,JSON.stringify(loaded));
     assert.ok(loaded.status.includes("Reverse"),JSON.stringify(loaded));
 

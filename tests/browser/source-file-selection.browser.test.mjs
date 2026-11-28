@@ -45,6 +45,7 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
     await page.click('[data-mode="wet-buffer"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="wet-buffer"]').getAttribute("aria-pressed")==="true",
       {timeout:30000});
+    await waitForUiIdle();
     await page.$eval("#source-range-start",element=>{element.value="3";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="source の反復区間を適用");
     await waitForUiIdle();
@@ -89,6 +90,12 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
       document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
     await waitForUiIdle();
     assert.equal(await page.$eval("#status",element=>element.textContent.includes("長尺逐次再生")),false);
+    await page.$eval("#wet-range-start",element=>{element.value="3";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await waitForUiIdle();
+    await page.$eval("#wet-range-end",element=>{element.value="3.2";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await waitForUiIdle();
     await page.$eval("#wet-loop-style",element=>{element.value="pingpong";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
     await waitForUiIdle();
@@ -98,8 +105,8 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
     await page.$eval("#ir-length",element=>{element.value="12";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
       document.querySelector("#status").textContent.includes("長尺逐次再生"),{timeout:30000})
-    await waitForUiIdle();
       .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
+    await waitForUiIdle();
     const progressiveLoop=await page.evaluate(()=>({
       style:document.querySelector("#wet-loop-style").value,
       repeat:document.querySelector("#wet-repeat").checked,

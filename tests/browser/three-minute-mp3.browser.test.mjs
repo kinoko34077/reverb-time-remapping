@@ -30,9 +30,17 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       fileInputLabel:document.querySelector("#source-file").labels[0].textContent
     }));
     assert.equal(beforeImport.fileInputDisabled,false,JSON.stringify(beforeImport));
-    assert.equal(beforeImport.fileOptionDisabled,true,JSON.stringify(beforeImport));
-    assert.match(beforeImport.fileOptionText,/ファイル選択後/);
+    assert.equal(beforeImport.fileOptionDisabled,false,JSON.stringify(beforeImport));
+    assert.match(beforeImport.fileOptionText,/音声ファイルを選ぶ/);
     assert.match(beforeImport.fileInputLabel,/読み込む/);
+    await page.evaluate(()=>{
+      const input=document.querySelector("#source-file");
+      input.click=()=>{window.__sourcePickerOpened=true;};
+    });
+    await page.select("#source","file");
+    assert.equal(await page.evaluate(()=>window.__sourcePickerOpened),true);
+    await page.evaluate(()=>document.querySelector("#source-file").dispatchEvent(new Event("cancel")));
+    assert.equal(await page.$eval("#source",element=>element.value),"impulse");
     await page.click('[data-mode="reverse"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="reverse"]').getAttribute("aria-pressed")==="true");
     await page.evaluate(async()=>{
@@ -260,3 +268,4 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });
+

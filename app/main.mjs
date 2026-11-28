@@ -13,6 +13,7 @@ import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} fro
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
 let ctx,player,session,mode="dry",appliedMode="dry",busy=false,seeking=false,sourceFile=null,irFile=null;
+let previousGeneratedSource="impulse";
 let sourceFileRevision=0,preparationRevision=0,preparationWork=null,queuedPreparation=null;
 const fileReadRevision={source:0,ir:0};
 const nativeSourceCache=new WeakMap();
@@ -528,11 +529,19 @@ async function applyPreparation(job,next){
   });
 }
 $("prepare").onclick=requestPreparation;
-$("source").onchange=()=>{fileReadRevision.source++;requestPreparation();};
+$("source").onchange=()=>{
+  const selected=$("source").value;
+  if(selected==="file"&&!sourceFile){$("source-file").click();return;}
+  if(selected!=="file")previousGeneratedSource=selected;
+  fileReadRevision.source++;requestPreparation();
+};
 $("ir").onchange=()=>{fileReadRevision.ir++;requestPreparation();};
 $("frequency").onchange=()=>{if($("source").value!=="file")requestPreparation();};
 $("ir-length").onchange=()=>{if($("ir").value!=="file")requestPreparation();};
 $("predelay").onchange=requestPreparation;
+$("source-file").addEventListener("cancel",()=>{
+  if(!sourceFile&&$("source").value==="file")$("source").value=previousGeneratedSource;
+});
 for(const [id,select,set] of [["source-file","source",v=>sourceFile=v],["ir-file","ir",v=>irFile=v]]){
   $(id).onchange=async()=>{
     const revision=++fileReadRevision[select];
@@ -547,7 +556,10 @@ for(const [id,select,set] of [["source-file","source",v=>sourceFile=v],["ir-file
       const opt=$(select).querySelector('[value="file"]');opt.textContent=select==="source"?"読み込み済み音声":"読み込み済みIR";
       opt.disabled=false;$(select).value="file";
       requestPreparation();
-    }catch(error){if(revision===fileReadRevision[select])message(file.name+" を読み込めません: "+error.message);}
+    }catch(error){if(revision===fileReadRevision[select]){
+      if(select==="source"&&!sourceFile&&$("source").value==="file")$("source").value=previousGeneratedSource;
+      message(file.name+" を読み込めません: "+error.message);
+    }}
     finally{if(revision===fileReadRevision[select])$(id).value="";}
   };
 }
@@ -617,3 +629,4 @@ for(const id of spectralFields.filter(id=>id!=="ir-spectral-scrub"))$(id).onchan
 };
 window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();player?.dispose();void ctx?.close();},{once:true});
 controls();
+

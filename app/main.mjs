@@ -503,7 +503,11 @@ async function applyPreparation(job,next){
         Math.max(0,destinationTimeline.frameAtTime(previousTimeline.timeAtFrame(value))));
       const rangeStartFrame=Math.min(axisLength-1,mapFrame(axis.rangeStartFrame));
       const rangeEndFrame=Math.max(rangeStartFrame+1,mapFrame(axis.rangeEndFrame));
-      return [name,{...axis,frame:mapFrame(axis.frame),rangeStartFrame,rangeEndFrame}];
+      const mapped={...axis,frame:mapFrame(axis.frame),rangeStartFrame,rangeEndFrame};
+      if(next.progressive&&mapped.loopStyle==="pingpong"){
+        mapped.loopStyle="repeat";mapped.returning=false;
+      }
+      return [name,mapped];
     })):undefined;
     if(positions?.source)positions.source.frame=frame;
     let accepted=await loadMode(next,nextMode,{frame,resume,reset:true,positions});

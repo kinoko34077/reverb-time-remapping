@@ -57,6 +57,42 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
     }));
     assert.ok(shortenedRange.start<shortenedRange.end,JSON.stringify(shortenedRange));
     assert.ok(shortenedRange.end<=shortenedRange.max,JSON.stringify(shortenedRange));
+
+    await page.$eval("#ir-length",element=>{element.value="1.5";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
+    await page.evaluate(async()=>{
+      const sampleRate=48000,channels=2,frames=sampleRate*6,dataBytes=frames*channels*2;
+      const wav=new Uint8Array(44+dataBytes),view=new DataView(wav.buffer);
+      const ascii=(offset,value)=>[...value].forEach((char,index)=>view.setUint8(offset+index,char.charCodeAt(0)));
+      ascii(0,"RIFF");view.setUint32(4,36+dataBytes,true);ascii(8,"WAVE");ascii(12,"fmt ");
+      view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,channels,true);
+      view.setUint32(24,sampleRate,true);view.setUint32(28,sampleRate*channels*2,true);
+      view.setUint16(32,channels*2,true);view.setUint16(34,16,true);ascii(36,"data");view.setUint32(40,dataBytes,true);
+      for(let frame=0;frame<frames;frame++)for(let channel=0;channel<channels;channel++){
+        const value=Math.round(Math.sin(2*Math.PI*(220+channel*55)*frame/sampleRate)*12000);
+        view.setInt16(44+(frame*channels+channel)*2,value,true);
+      }
+      const transfer=new DataTransfer();transfer.items.add(new File([wav],"six-second-stereo.wav",{type:"audio/wav"}));
+      const input=document.querySelector("#source-file");input.files=transfer.files;input.dispatchEvent(new Event("change"));
+    });
+    await page.waitForFunction(()=>document.querySelector("#source").value==="file"&&
+      document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
+    assert.equal(await page.$eval("#status",element=>element.textContent.includes("長尺逐次再生")),false);
+    await page.$eval("#wet-loop-style",element=>{element.value="pingpong";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.$eval("#wet-repeat",element=>{element.checked=true;element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.$eval("#ir-length",element=>{element.value="12";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
+      document.querySelector("#status").textContent.includes("長尺逐次再生"),{timeout:30000})
+      .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
+    const progressiveLoop=await page.evaluate(()=>({
+      style:document.querySelector("#wet-loop-style").value,
+      repeat:document.querySelector("#wet-repeat").checked,
+      status:document.querySelector("#status").textContent
+    }));
+    assert.equal(progressiveLoop.style,"repeat",JSON.stringify(progressiveLoop));
+    assert.equal(progressiveLoop.repeat,true,JSON.stringify(progressiveLoop));
     assert.deepEqual(errors,[]);
   }finally{
     await cleanupTestProcesses(browser,[server],"source-file-selection test server");

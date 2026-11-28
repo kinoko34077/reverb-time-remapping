@@ -8,6 +8,7 @@ import {createWetMixBinding,mountWetMixField} from "../src/wet-mix.mjs";
 import {createSourceWaveView} from "./source-wave-view.mjs";
 import {createIRWaveView} from "./ir-wave-view.mjs";
 import {createWetWaveView} from "./wet-wave-view.mjs";
+import {createOutputSpectrumView} from "./output-spectrum-view.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../src/progressive-material.mjs";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
@@ -19,6 +20,7 @@ let activeWaveSource=null,activeSourceReader=null,activeIRSource=null,activeIRKe
 let appliedSourceKey=null,appliedSourceType="impulse",stopRevision=0,wetApplyTimer=null;
 let explicitStopIntent=false,stopping=false,activeTimeline=null;
 const status=$("status"),seek=$("seek");
+const outputSpectrum=createOutputSpectrumView({canvas:$("output-spectrum"),summary:$("output-spectrum-summary")});
 let savedAxes={};const dragging=new Set();
 let pendingWave=null,waveSeekWork=false,pendingWetWave=null,wetWaveSeekWork=false;
 const wave=createSourceWaveView({
@@ -303,6 +305,7 @@ async function run(fn){
 async function audio(){
   if(!ctx){ctx=new AudioContext();player=createPreviewPlayer(ctx,{onState:s=>{
     if(s.error){message("再生エラー: "+s.error);return;}
+    if(s.running)outputSpectrum.start(player.getOutputAnalyser());else outputSpectrum.stop();
     show(s.position);showAxes(s.axes);showCalibration(s.calibration);wave.refresh();wetWave.refresh();
     if(s.event?.type==="render-applied"&&s.event.missingFramesInBlock===0)
       status.dataset.renderApplied=String(s.event.requestId);
@@ -606,5 +609,5 @@ for(const id of spectralFields.filter(id=>id!=="ir-spectral-scrub"))$(id).onchan
   if(id==="ir-spectral-start")$("ir-spectral-scrub").value=$(id).value;
   requestWindow("ir-spectral");
 };
-window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();player?.dispose();void ctx?.close();},{once:true});
+window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();player?.dispose();void ctx?.close();},{once:true});
 controls();

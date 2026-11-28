@@ -31,6 +31,11 @@
 <div class="wave-detail-ruler" aria-hidden="true" hidden><span data-ruler-tick="0"></span><span data-ruler-tick="1"></span><span data-ruler-tick="2"></span><span data-ruler-tick="3"></span><span data-ruler-tick="4"></span></div>
 <span class="wave-center-head" aria-hidden="true"></span><span id="wave-a-marker" class="wave-marker" hidden aria-hidden="true">A</span><span id="wave-b-marker" class="wave-marker wave-marker-b" hidden aria-hidden="true">B</span><span id="wave-overview-selection" hidden></span></div>
 <p class="note" id="source-wave-note">素材内時刻（0始点）。比較区間の時刻とは区別します。</p></div>
+<div class="output-spectrum-panel" aria-label="出力スペクトル">
+<div class="wave-editor-toolbar"><strong>出力スペクトル</strong><output id="output-spectrum-summary" aria-live="off">再生すると表示します</output></div>
+<canvas id="output-spectrum" role="img" aria-label="出力安全段後の音声を20 Hzから可聴上限まで表示する周波数スペクトル" aria-describedby="output-spectrum-summary"></canvas>
+<p class="note">20 Hz–可聴上限 / dBFS · 出力安全段後</p>
+</div>
 <div class="fields">
 <label>出力音量 (%)<input id="master-volume" type="range" min="0" max="100" step="any" value="100"><output id="master-volume-value">100%</output></label>
 <label>Wet (%)<input id="wet" inputmode="decimal" type="text"></label>

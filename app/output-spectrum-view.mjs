@@ -57,18 +57,28 @@ export function createOutputSpectrumView({canvas,summary}){
       context.strokeStyle="#66e0bf";context.lineWidth=1.5;context.beginPath();
       let peakDb=-Infinity,peakHz=0;
       const maxBin=Math.min(frequencyData.length-1,Math.floor(maxHz/nyquist*frequencyData.length));
-      for(let x=0;x<=right-left;x++){
-        const hz=10**(logMin+(x/Math.max(1,right-left))*(logMax-logMin));
-        const bin=clamp(Math.round(hz/nyquist*frequencyData.length),1,maxBin);
+      for(let bin=1;bin<=maxBin;bin++){
         const db=frequencyData[bin];
         if(Number.isFinite(db)&&db>peakDb){peakDb=db;peakHz=bin*nyquist/frequencyData.length;}
+      }
+      for(let x=0;x<=right-left;x++){
+        const leftHz=10**(logMin+(x/Math.max(1,right-left))*(logMax-logMin));
+        const rightHz=10**(logMin+(Math.min(x+1,right-left)/Math.max(1,right-left))*(logMax-logMin));
+        let firstBin=clamp(Math.ceil(leftHz/nyquist*frequencyData.length),1,maxBin);
+        let lastBin=clamp(Math.floor(rightHz/nyquist*frequencyData.length),1,maxBin);
+        if(lastBin<firstBin){
+          firstBin=lastBin=clamp(Math.round(((leftHz+rightHz)/2)/nyquist*frequencyData.length),1,maxBin);
+        }
+        let db=-Infinity;
+        for(let bin=firstBin;bin<=lastBin;bin++)db=Math.max(db,frequencyData[bin]);
+        if(!Number.isFinite(db))db=-100;
         const y=bottom-(clamp(Number.isFinite(db)?db:-100,-100,-20)+100)/80*(bottom-top);
         if(x===0)context.moveTo(left+x,y);else context.lineTo(left+x,y);
       }
       context.stroke();
       if(now-lastSummaryAt>500){
         lastMeasurement=peakDb<=-95?"出力は無音または極小":
-          `最大成分 ${peakHz<1000?Math.round(peakHz):+(peakHz/1000).toFixed(2)+" kHz"} · ${peakDb.toFixed(0)} dBFS`;
+          `最大成分 ${peakHz<1000?Math.round(peakHz)+" Hz":+(peakHz/1000).toFixed(2)+" kHz"} · ${peakDb.toFixed(0)} dBFS`;
         summary.textContent=lastMeasurement;
         lastSummaryAt=now;
       }

@@ -33,6 +33,13 @@ test("output spectrum follows the audible dry signal on a narrow viewport",async
     assert.ok(hz>=400&&hz<=480,{peak,hz});
     await page.click("#pause");
     await page.waitForFunction(()=>document.querySelector("#output-spectrum-summary").textContent.startsWith("停止 ·"));
+    await page.$eval("#frequency",element=>{element.value="10000";element.dispatchEvent(new Event("change",{bubbles:true}));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み:"),{timeout:30000});
+    await page.click("#play");
+    await page.waitForFunction(()=>/最大成分 \d+\.\d+ kHz/.test(document.querySelector("#output-spectrum-summary").textContent),{timeout:10000});
+    const highPeak=await page.$eval("#output-spectrum-summary",element=>element.textContent);
+    const khz=Number(highPeak.match(/最大成分 (\d+\.\d+) kHz/)?.[1]);
+    assert.ok(khz>=9.5&&khz<=10.5,{highPeak,khz});
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

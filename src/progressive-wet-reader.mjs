@@ -26,17 +26,21 @@ async function matchKernelRate(Context,sourceRate,kernel){
 
 // Wet PCM is rendered only for requested source-time windows. The shared ATF
 // cache bounds resident output PCM; the input remains the original bounded reader.
-export async function createProgressiveWetPCMReader(source,kernel,{predelaySeconds=0,
+export async function createProgressiveWetPCMReader(source,kernel,{predelaySeconds=0,processingRate=source?.sampleRate,
   windowFrames=65_536,maxCachedWindows=2,maxReadFrames=source?.maxReadFrames??windowFrames*4,
   Context=globalThis.OfflineAudioContext}={}){
   if(!source||typeof source.read!=="function"||!Number.isSafeInteger(source.sourceFrames)||
      source.sourceFrames<1||![1,2].includes(source.channelCount)||
      !Number.isFinite(source.sampleRate)||source.sampleRate<=0||
+     !Number.isFinite(processingRate)||processingRate<=0||
      !Number.isFinite(predelaySeconds)||predelaySeconds<0||predelaySeconds>60)
     throw new RangeError("長尺Wet参照の素材情報またはPredelayが不正です");
   const ir=validatePCM(kernel);
   if(ir.origin!==0)throw new RangeError("IRは0始点である必要があります");
-  const matched=await matchKernelRate(Context,source.sampleRate,ir);
+  const resampled=await matchKernelRate(Context,source.sampleRate,ir);
+  const amplitudeScale=processingRate/source.sampleRate;
+  const matched={...resampled,channels:resampled.channels.map(channel=>
+    amplitudeScale===1?channel:Float32Array.from(channel,sample=>sample*amplitudeScale))};
   const channels=Math.max(source.channelCount,matched.channels.length);
   const delayFrames=Math.round(predelaySeconds*source.sampleRate);
   const outputFrames=source.sourceFrames+matched.channels[0].length-1+delayFrames;

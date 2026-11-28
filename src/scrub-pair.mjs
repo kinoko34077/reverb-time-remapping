@@ -48,7 +48,8 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
   if(!isScrubMode(mode)||wetLength<length||wet.sampleRate!==sr||wet.origin!==dry.origin)
     throw RangeError("共通座標のWetキャッシュが必要です");
   const progressiveWet=wet.source&&typeof wet.source.read==="function"&&wet.mode==="normal"?
-    await createProgressiveWetPCMReader(wet.source,wet.ir,{predelaySeconds:wet.predelay,Context:globalThis.OfflineAudioContext}):null;
+    await createProgressiveWetPCMReader(wet.source,wet.ir,{predelaySeconds:wet.predelay,
+      processingRate:wet.processingRate??ctx.sampleRate,Context:globalThis.OfflineAudioContext}):null;
   let wetSignal=wet;
   if(progressiveWet){
     if(wet.wetOutputFrames&&wet.wetOutputFrames!==progressiveWet.sourceFrames){
@@ -60,7 +61,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
   }
   let closed=false,running=false,connected=false;
   let wetCalibration=validateCalibration(calibration),calibrationFrame=null,calibrationScale=1;
-  const localLevel=progressiveWet?null:createLocalRMSCalibration(wet.channels,Math.max(1,Math.round(.05*sr)));
+  const localLevel=progressiveWet||wet.source?.read?null:createLocalRMSCalibration(wet.channels,Math.max(1,Math.round(.05*sr)));
   const tracks={},routes=new Set(),stagedRoutes=new Set(),nodes=[],gains=scrubGains(mix,solo);
   const state=()=>Object.fromEntries(Object.entries(tracks).map(([k,t])=>[k,{
     frame:t.config.speed===0?t.anchor:t.frame,speed:t.config.speed,repeat:t.config.repeat,

@@ -83,11 +83,22 @@ test("three-minute stereo MP3 uses the bounded progressive Wet reader with PV pl
       wet:Number(document.querySelector("#wet-seek").value)}));
     assert.ok(frozen.source>playing.source,JSON.stringify({playing,frozen}));
     assert.ok(Math.abs(frozen.wet-anchor)<=1,JSON.stringify({anchor,frozen}));
-    stage="negative predelay falls back safely from Wet Spectral";
+    stage="negative predelay keeps Wet Spectral available on the signed output timeline";
     await page.$eval("#predelay",element=>{element.value="-20";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
-      document.querySelector('[data-mode="dry"]').getAttribute("aria-pressed")==="true",{timeout:30000});
-    assert.equal(await page.$eval("#status",element=>element.textContent.includes("負Predelay")),true);
+      document.querySelector('[data-mode="wet-spectral"]').getAttribute("aria-pressed")==="true",{timeout:30000});
+    assert.equal(await page.$eval('[data-mode="dry"]',element=>element.getAttribute("aria-pressed")),"false");
+    const signedStart=await page.evaluate(()=>({time:document.querySelector("#time").textContent,
+      source:Number(document.querySelector("#source-seek").value),wet:Number(document.querySelector("#wet-seek").value),
+      wetSpeed:Number(document.querySelector("#wet-speed").value)}));
+    assert.ok(Number.parseFloat(signedStart.time)>160,JSON.stringify(signedStart));
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    const negative=await page.evaluate(()=>({source:Number(document.querySelector("#source-seek").value),
+      wet:Number(document.querySelector("#wet-seek").value),
+      renderedFrames:Number(document.querySelector("#status").dataset.renderedFrames)}));
+    assert.ok(negative.source>signedStart.source,JSON.stringify({signedStart,negative}));
+    assert.ok(Math.abs(negative.wet-signedStart.wet)<=1,JSON.stringify({signedStart,negative}));
+    assert.ok(negative.renderedFrames>256,JSON.stringify(negative));
     stage="stop and collect browser errors";
     await page.click("#stop");
     assert.deepEqual(errors,[]);

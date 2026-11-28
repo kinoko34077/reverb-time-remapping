@@ -247,6 +247,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   async function configureAxis(name,config){ensure();if(!current?.configure)throw Error("この方式は独立軸を使用しません");return current.configure(name,config);}
   function setCalibration(mode){if(!current?.setCalibration)return false;return current.setCalibration(mode);}
   function setMix(mix,solo){
+    if(currentSignal?.mode==="signed-mix"&&currentSignal.source?.setMix)
+      return currentSignal.source.setMix(mix,solo);
     if(currentGraph){currentGraph.setMix(mix,solo);if(currentHistory)currentHistory.wetGain=wetAmount(mix,solo);
       if(currentHistory?.gainNode&&currentHistory.wetGain>0)
         currentHistory.gainNode.gain.setTargetAtTime(currentHistory.wetGain,ctx.currentTime,.005);

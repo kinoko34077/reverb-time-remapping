@@ -100,6 +100,24 @@ test("progressive Reverse timeline retains the full Dry source under long predel
   negative.dispose();
 });
 
+test("progressive negative Predelay retains the complete shifted Dry beyond a short IR tail",async()=>{
+  const input=Float32Array.from([.1,.2,.3,.4,.5]);
+  const source={sourceFrames:input.length,channelCount:1,sampleRate:48_000,maxReadFrames:3,
+    async read(startFrame,frameCount){return {startFrame,channels:[input.slice(startFrame,startFrame+frameCount)]};}};
+  const ir={origin:0,sampleRate:48_000,channels:[Float32Array.of(.5,.25,-.1)]};
+  const session=createProgressiveSession(source,ir,{predelay:-8/48_000});
+  const output=session.outputFor("normal");
+  assert.equal(output.timeline.start,-8);
+  assert.equal(output.timeline.end,5);
+  assert.equal(output.timeline.length,13);
+  assert.deepEqual(output.requiredSourceRange(0,1),{start:0,end:1,lookaheadFrames:0,tailFrames:2});
+  const dry=await session.select("dry"),parts=[];
+  for(let start=0;start<dry.sourceFrames;start+=3)
+    parts.push(...(await dry.source.read(start,Math.min(3,dry.sourceFrames-start))).channels[0]);
+  assert.deepEqual(Float32Array.from(parts),Float32Array.of(0,0,0,0,0,0,0,0,.1,.2,.3,.4,.5));
+  session.dispose();
+});
+
 test("progressive Reverse matches convolution amplitude to the shared processing clock",async()=>{
   class OfflineContext{
     constructor(channels,frames,sampleRate){this.channels=channels;this.frames=frames;this.sampleRate=sampleRate;this.destination={};}

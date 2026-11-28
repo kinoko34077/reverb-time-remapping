@@ -77,13 +77,14 @@ function pumpWave(){
   void run(async()=>{
     if(job.edge){
       const current=player.state.axes.source;
-      const frame=Math.min(session.length,Math.max(0,job.frame));
-      const start=job.edge==="a"?Math.min(frame,session.length-1):Math.max(0,Math.min(current.rangeStartFrame,frame-1));
-      const end=job.edge==="b"?Math.max(1,frame):Math.min(session.length,Math.max(current.rangeEndFrame,start+1));
+      const axisLength=activeTimeline?.length??session.length;
+      const frame=Math.min(axisLength,Math.max(0,job.frame));
+      const start=job.edge==="a"?Math.min(frame,axisLength-1):Math.max(0,Math.min(current.rangeStartFrame,frame-1));
+      const end=job.edge==="b"?Math.max(1,frame):Math.min(axisLength,Math.max(current.rangeEndFrame,start+1));
       await player.configureAxis("source",{rangeStartFrame:start,rangeEndFrame:end});
       const axis=player.state.axes.source;
-      $("source-range-start").value=String((session.interval.start+axis.rangeStartFrame)/session.sampleRate);
-      $("source-range-end").value=String((session.interval.start+axis.rangeEndFrame)/session.sampleRate);
+      $("source-range-start").value=String(((activeTimeline?.start??session.interval.start)+axis.rangeStartFrame)/session.sampleRate);
+      $("source-range-end").value=String(((activeTimeline?.start??session.interval.start)+axis.rangeEndFrame)/session.sampleRate);
       showAxes(player.state.axes);
     }else if(isScrubMode(job.mode)){await player.configureAxis("source",{frame:job.frame});showAxes(player.state.axes);}
     else await player.seek(job.frame);
@@ -216,7 +217,8 @@ function pumpWindow(){
           if(job.revision!==windowRevision||mode!==job.mode)return;
           const accepted=await player.load(await next.select(mode,binding.value,$("solo").value),next.gain.applied,{crossfade:true});
           if(!accepted)return;
-          session=next;if(base!==next)base.dispose?.();pendingWave=null;syncComparisonRange(next);wave.setInterval(next);
+          session=next;if(base!==next)base.dispose?.();pendingWave=null;syncComparisonRange(next);
+          wave.setInterval({interval:activeTimeline});
           showWindow(next,{latest:job.mode==="ir-window"&&job.revision===windowRevision});
           if(!next.progressive)showSpectral(next,{latest:job.mode==="ir-spectral"&&job.revision===windowRevision});show(player.state.position);
           if(job.mode==="ir-spectral")showSpectral(next,{latest:job.revision===windowRevision});
@@ -232,12 +234,12 @@ function showAxes(axes){
     const axis=axes[name];if(!axis)continue;
     savedAxes[name]={frame:Math.round(axis.frame),speed:axis.speed,repeat:axis.repeat,
       rangeStartFrame:axis.rangeStartFrame,rangeEndFrame:axis.rangeEndFrame,loopStyle:axis.loopStyle,returning:axis.returning};
-    const seconds=frame=>(session.interval.start+frame)/session.sampleRate;
+    const seconds=frame=>((activeTimeline?.start??session.interval.start)+frame)/session.sampleRate;
     $(name+"-range-applied").textContent=(axis.repeat?(axis.loopStyle==="pingpong"?"往復中: ":"反復中: "):"反復範囲: ")+
       seconds(axis.rangeStartFrame).toFixed(4)+" – "+seconds(axis.rangeEndFrame).toFixed(4)+" s";
     if(!dragging.has(name)){
       $(name+"-seek").value=String(Math.round(axis.frame));
-      $(name+"-position").textContent=((session.interval.start+axis.frame)/session.sampleRate).toFixed(3)+" s";
+      $(name+"-position").textContent=seconds(axis.frame).toFixed(3)+" s";
     }
   }
 }
@@ -275,13 +277,20 @@ function controls(){
     $(name+"-"+suffix).disabled=busy||!session||!isScrubMode(appliedMode)||
       session.progressive&&suffix==="loop-style";
 }
+function outputTimeline(target,nextMode){
+  if(target.progressive&&nextMode==="reverse")return target.outputFor("reverse").timeline;
+  if(target.progressive&&target.predelay<0)return target.outputFor(nextMode==="dry"?"normal":nextMode).timeline;
+  return target.timeline;
+}
 function syncComparisonRange(next,{reset=false}={}){
-  activeTimeline=next.progressive&&appliedMode==="reverse"?next.outputFor("reverse").timeline:next.timeline;
+  activeTimeline=outputTimeline(next,appliedMode);
   seek.max=String(activeTimeline.length);
-  const a=next.timeline.timeAtFrame(0);
+  const signedOutput=next.progressive&&next.predelay<0;
+  const axisTimeline=signedOutput?activeTimeline:next.timeline;
+  const a=axisTimeline.timeAtFrame(0);
   for(const name of ["source","wet"]){
-    const frames=name==="wet"&&next.progressive?next.wetOutputFrames:next.length;
-    const b=next.timeline.timeAtFrame(frames);
+    const frames=signedOutput?activeTimeline.length:name==="wet"&&next.progressive?next.wetOutputFrames:next.length;
+    const b=axisTimeline.timeAtFrame(frames);
     $(name+"-seek").max=String(frames-1);
     for(const suffix of ["range-start","range-end"]){
       $(name+"-"+suffix).min=String(a);$(name+"-"+suffix).max=String(b);
@@ -371,7 +380,7 @@ async function choose(next){
     target=await target.withIRSpectral(readSpectral(target.irSampleRate),spectralWorker.render);
   }
   const oldTimeline=activeTimeline??session.timeline;
-  const nextTimeline=session.progressive&&next==="reverse"?session.outputFor("reverse").timeline:session.timeline;
+  const nextTimeline=outputTimeline(target,next);
   const currentTime=oldTimeline.timeAtFrame(player.state.position);
   const frame=nextTimeline.clampFrame(nextTimeline.frameAtTime(currentTime));
   if((next!==mode||!isScrubMode(next)||!player.setMix(binding.value,$("solo").value))&&
@@ -472,15 +481,11 @@ async function applyPreparation(job,next){
       nextMode=job.predelay<0?"dry":"normal";
       fallbackReason=`長尺音源では${mode}が未対応のため${nextMode==="dry"?"Dry":"Normal"}へ切替`;
     }
-    if(next.progressive&&job.predelay<0&&["normal","ir-window","wet-buffer","wet-spectral","ir-spectral"].includes(nextMode)){
-      nextMode="dry";
-      fallbackReason="長尺音源の負Predelayは先読み処理が未実装のためDryへ切替";
-    }
     if(next.progressive&&nextMode==="ir-spectral"){
       if(!next.irSpectral)initializeProgressiveSpectralControls(next);
       next=await next.withIRSpectral(readSpectral(next.irSampleRate),spectralWorker.render);
     }
-    const destinationTimeline=next.progressive&&nextMode==="reverse"?next.outputFor("reverse").timeline:next.timeline;
+    const destinationTimeline=outputTimeline(next,nextMode);
     const frame=sourceChanged||stoppedSinceRequest?0:
       destinationTimeline.clampFrame(destinationTimeline.frameAtTime(previousTime));
     let accepted=await loadMode(next,nextMode,{frame,resume,reset:true});
@@ -582,11 +587,11 @@ seek.addEventListener("input",()=>{seeking=true;show(Number(seek.value));});
 seek.addEventListener("change",()=>{const frame=Number(seek.value);seeking=false;void run(()=>player.seek(frame));});
 for(const name of ["source","wet"]){
   const slider=$(name+"-seek"),speed=$(name+"-speed"),repeat=$(name+"-repeat");
-  slider.oninput=()=>{dragging.add(name);$(name+"-position").textContent=((session.interval.start+Number(slider.value))/session.sampleRate).toFixed(3)+" s（要求）";};
+  slider.oninput=()=>{dragging.add(name);$(name+"-position").textContent=(((activeTimeline?.start??session.interval.start)+Number(slider.value))/session.sampleRate).toFixed(3)+" s（要求）";};
   slider.onchange=()=>{const frame=Number(slider.value);dragging.delete(name);void run(async()=>{await player.configureAxis(name,{frame});showAxes(player.state.axes);});};
   speed.onchange=()=>run(async()=>{if(!speed.value.trim())throw Error("速度を入力してください");await player.configureAxis(name,{speed:Number(speed.value)});showAxes(player.state.axes);});
   const applyRange=()=>run(async()=>{
-    const toFrame=id=>secondsToFrames(readNumber(id),session.sampleRate)-session.interval.start;
+    const toFrame=id=>secondsToFrames(readNumber(id),session.sampleRate)-(activeTimeline?.start??session.interval.start);
     await player.configureAxis(name,{repeat:repeat.checked,loopStyle:$(name+"-loop-style").value,
       rangeStartFrame:toFrame(name+"-range-start"),rangeEndFrame:toFrame(name+"-range-end")});
     showAxes(player.state.axes);message(name+" の反復区間を適用");

@@ -2,7 +2,8 @@ import {validatePCM} from "./convolution.mjs";
 import {extractIRWindow} from "./ir-window.mjs";
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
 import {createProgressiveReversePCMReader} from "./progressive-reverse-reader.mjs";
-import {createProgressiveShiftedSourceReader,createProgressiveSignedComparisonReader} from "./progressive-signed-reader.mjs";
+import {createProgressivePaddedReader,createProgressiveShiftedSourceReader,
+  createProgressiveSignedComparisonReader} from "./progressive-signed-reader.mjs";
 import {createProgressiveWetPCMReader} from "./progressive-wet-reader.mjs";
 import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
 
@@ -65,7 +66,7 @@ export function createProgressiveSession(source,ir,{predelay=0,
     const selectedIRFrames=Math.max(1,Math.round(selectedKernel.channels[0].length*sampleRate/selectedKernel.sampleRate));
     const selectedDelay=mode==="reverse"?reverseDelayFrames:signedDelayFrames;
     const outputInterval=mode==="reverse"?reverseInterval:mode==="dry"?interval:
-      predelay<0?{start:selectedDelay,end:length+selectedDelay+selectedIRFrames-1}:
+      predelay<0?{start:selectedDelay,end:Math.max(length,length+selectedDelay+selectedIRFrames-1)}:
         {start:0,end:length+selectedDelay+selectedIRFrames-1};
     const timeline=createComparisonTimeline({interval:outputInterval,sampleRate});
     return createModeOutputContract({mode,timeline,sourceFrames:length,sourceSampleRate:sampleRate,
@@ -113,7 +114,8 @@ export function createProgressiveSession(source,ir,{predelay=0,
         }
         if(mode==="wet-buffer"||mode==="wet-spectral"){
           let reader=outputReaders.get("signed-wet");
-          if(!reader){reader=await createProgressiveWetPCMReader(source,kernel,{predelaySeconds:0});
+          if(!reader){const wetReader=await createProgressiveWetPCMReader(source,kernel,{predelaySeconds:0});
+            reader=createProgressivePaddedReader(wetReader,{outputFrames:frameCount});
             outputReaders.set("signed-wet",reader);}
           return {source:reader,sourceFrames:reader.sourceFrames,sampleRate,mode:"signed-wet",origin,
             output:outputFor(mode),ir:kernel,mix,solo,predelay};
@@ -123,7 +125,8 @@ export function createProgressiveSession(source,ir,{predelay=0,
         const key=`signed-mix:${mode}`;
         let reader=outputReaders.get(key);
         if(!reader){
-          const wetReader=await createProgressiveWetPCMReader(source,selectedKernel,{predelaySeconds:0});
+          const wetPCM=await createProgressiveWetPCMReader(source,selectedKernel,{predelaySeconds:0});
+          const wetReader=createProgressivePaddedReader(wetPCM,{outputFrames:frameCount});
           reader=createProgressiveSignedComparisonReader(source,wetReader,{originFrame:origin,mix,solo});
           outputReaders.set(key,reader);
         }else reader.setMix(mix,solo);

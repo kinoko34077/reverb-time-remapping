@@ -241,6 +241,10 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     assert.doesNotMatch(negativePlayback.status,/負Predelay.*Dryへ切替/);
     await page.click("#stop");
     await page.waitForFunction(()=>document.querySelector("#time").textContent==="-0.010 s",{timeout:10000});
+    await page.click('[data-mode="ir-spectral"]');
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
+      document.querySelector('[data-mode="ir-spectral"]').getAttribute("aria-pressed")==="true",{timeout:30000});
+    assert.equal(await page.$eval('[data-mode="dry"]',button=>button.getAttribute("aria-pressed")),"false");
     await page.click('[data-mode="wet-buffer"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="wet-buffer"]').getAttribute("aria-pressed")==="true",
       {timeout:30000});

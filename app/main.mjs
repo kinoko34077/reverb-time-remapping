@@ -379,7 +379,7 @@ async function choose(next){
     target=await target.withIRSpectral(readSpectral(target.irSampleRate),spectralWorker.render);
   }
   const oldTimeline=activeTimeline??session.timeline;
-  const nextTimeline=outputTimeline(session,next);
+  const nextTimeline=outputTimeline(target,next);
   const currentTime=oldTimeline.timeAtFrame(player.state.position);
   const frame=nextTimeline.clampFrame(nextTimeline.frameAtTime(currentTime));
   if((next!==mode||!isScrubMode(next)||!player.setMix(binding.value,$("solo").value))&&

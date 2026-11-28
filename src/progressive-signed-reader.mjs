@@ -10,6 +10,32 @@ function validateRange(reader,startFrame,frameCount){
     throw new RangeError("signed PCM範囲が不正です");
 }
 
+// Extend or truncate a bounded reader to a shared output interval. Samples
+// beyond the wrapped output are silence, which keeps Dry reachable when a
+// negative Predelay is longer than the rendered IR tail.
+export function createProgressivePaddedReader(reader,{outputFrames,
+  maxReadFrames=reader?.maxReadFrames??262_144}={}){
+  validateReader(reader,"PCM");
+  if(!Number.isSafeInteger(outputFrames)||outputFrames<1||!Number.isSafeInteger(maxReadFrames)||maxReadFrames<1)
+    throw new RangeError("signed PCM出力範囲が不正です");
+  async function read(startFrame,frameCount,options={}){
+    validateRange({sourceFrames:outputFrames},startFrame,frameCount);
+    if(frameCount>maxReadFrames)throw new RangeError("signed PCM読取が上限を超えています");
+    const channels=Array.from({length:reader.channelCount},()=>new Float32Array(frameCount));
+    const end=Math.min(reader.sourceFrames,startFrame+frameCount);
+    if(end>startFrame){
+      const block=await reader.read(startFrame,end-startFrame,options);
+      if(block?.startFrame!==startFrame||block.channels?.length!==reader.channelCount||
+        !block.channels.every(channel=>channel instanceof Float32Array&&channel.length===end-startFrame))
+        throw Error("signed PCM readerが要求範囲のPCMを返しませんでした");
+      block.channels.forEach((channel,index)=>channels[index].set(channel));
+    }
+    return {startFrame,channels};
+  }
+  return Object.freeze({sourceFrames:outputFrames,channelCount:reader.channelCount,sampleRate:reader.sampleRate,
+    maxReadFrames,read,stats:()=>reader.stats?.()??null,dispose(){reader.dispose?.();}});
+}
+
 // Present a zero-based Source in a signed output-time frame space. Samples
 // before Source time zero and after its end are silence; no whole-track PCM is
 // materialized or retained here.

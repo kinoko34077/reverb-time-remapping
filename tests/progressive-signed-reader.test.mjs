@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createProgressiveShiftedSourceReader,createProgressiveSignedComparisonReader} from "../src/progressive-signed-reader.mjs";
+import {createProgressivePaddedReader,createProgressiveShiftedSourceReader,
+  createProgressiveSignedComparisonReader} from "../src/progressive-signed-reader.mjs";
 
 function reader(channels,sampleRate=10,maxReadFrames=16){
   return {sourceFrames:channels[0].length,channelCount:channels.length,sampleRate,maxReadFrames,
@@ -15,6 +16,15 @@ test("signed Source reader inserts leading silence and preserves bounded range r
   const first=await shifted.read(0,4),second=await shifted.read(4,3);
   assert.deepEqual([...first.channels[0],...second.channels[0]],[0,0,1,2,3,4,0]);
   await assert.rejects(shifted.read(0,5),/上限/);
+});
+
+test("signed output padding preserves Wet PCM range reads and zero-fills the short tail",async()=>{
+  const wet=reader([Float32Array.of(1,2,3)]);
+  const padded=createProgressivePaddedReader(wet,{outputFrames:6,maxReadFrames:4});
+  const a=await padded.read(1,4),b=await padded.read(5,1);
+  assert.deepEqual([...a.channels[0]],[2,3,0,0]);
+  assert.deepEqual([...b.channels[0]],[0]);
+  await assert.rejects(padded.read(0,5),/上限/);
 });
 
 test("signed comparison aligns Wet to negative origin, mixes Source at its real time, and updates mix live",async()=>{

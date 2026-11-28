@@ -4,6 +4,7 @@ import {renderIRSpectral} from "./ir-spectral.mjs";
 import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
 export const MODES=["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"];
+const AVAILABLE_MODES=Object.freeze([...MODES]);
 export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PCM_BUDGET_BYTES,renderMono,irWindow}={}){
   const delay=secondsToFrames(predelay,input.sampleRate);
   const initialInterval=comparisonInterval(input,ir,delay),count=Math.max(input.channels.length,ir.channels.length);
@@ -45,7 +46,7 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
         sourceSampleRate:input.sampleRate,irFrames:selectedKernel,
         delayFrames:delay,sourceRevision,irRevision,mixRevision});
     }
-    return Object.freeze({signals,interval,sampleRate:input.sampleRate,length,
+    return Object.freeze({signals,availableModes:AVAILABLE_MODES,interval,sampleRate:input.sampleRate,length,
       timeline:createComparisonTimeline({interval,sampleRate:input.sampleRate}),outputFor,gain,irWindow:window.range,
       irFrames,irCalibration:window.calibration,irScale:window.scale,
       irSpectral:spectral.trajectory,irSpectralCalibration:spectral.calibration,irSpectralScale:spectral.scale,

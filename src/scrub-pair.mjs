@@ -164,7 +164,8 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     const t=tracks[name],axisLength=signalLength(t.signal),next={...t.config,frame:state()[name].frame,returning:t.returning,...config};
     next.frame=Math.min(axisLength,Math.max(0,Math.round(next.frame)));
     let source=axisSource(t.signal,next,t.processingMode),plan=source.plan;
-    const prior=t.config,priorPlan=axisPlan({...prior,frame:Math.round(state()[name].frame)},axisLength,sr,t.processingMode);
+    const prior=t.config,priorSource=axisSource(t.signal,
+      {...prior,frame:Math.round(state()[name].frame)},t.processingMode),priorPlan=priorSource.plan;
     const old=t.route;
     const sameReader=!!old.reader===!!source.reader&&(!old.reader||
       old.reader.startFrame===source.reader.startFrame&&old.reader.endFrame===source.reader.endFrame);
@@ -211,18 +212,18 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     }
     let receipt;
     if(old.reader){
-      const loopChanged=plan.loop!==priorPlan.loop||plan.a!==priorPlan.a||plan.b!==priorPlan.b;
+      const loopChanged=source.loop!==priorSource.loop||source.a!==priorSource.a||source.b!==priorSource.b;
       const rawFreeze=t.processingMode==="raw"&&(plan.frozen||priorPlan.frozen);
-      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(plan.a,plan.b,plan.loop);
+      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(source.a,source.b,source.loop);
       if(Object.hasOwn(config,"frame")||rawFreeze&&(plan.frozen!==priorPlan.frozen||loopChanged))
-        receipt=await old.bridge.scrub(Math.min(axisLength-1,plan.frame),plan.speed);
+        receipt=await old.bridge.scrub(Math.min((source.reader?.sourceFrames??axisLength)-1,source.frame),plan.speed);
       else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
     }else{
-      const loopChanged=plan.loop!==priorPlan.loop||plan.a!==priorPlan.a||plan.b!==priorPlan.b;
+      const loopChanged=source.loop!==priorSource.loop||source.a!==priorSource.a||source.b!==priorSource.b;
       const rawFreeze=t.processingMode==="raw"&&(plan.frozen||priorPlan.frozen);
-      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(plan.a,plan.b,plan.loop);
+      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(source.a,source.b,source.loop);
       if(Object.hasOwn(config,"frame")||rawFreeze&&(plan.frozen!==priorPlan.frozen||loopChanged))
-        receipt=await old.bridge.scrub(Math.min(axisLength-1,plan.frame),plan.speed);
+        receipt=await old.bridge.scrub(Math.min((source.reader?.sourceFrames??axisLength)-1,source.frame),plan.speed);
       else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
     }
     if(receipt?.stale)return receipt;

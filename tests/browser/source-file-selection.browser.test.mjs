@@ -91,8 +91,23 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
       repeat:document.querySelector("#wet-repeat").checked,
       status:document.querySelector("#status").textContent
     }));
-    assert.equal(progressiveLoop.style,"repeat",JSON.stringify(progressiveLoop));
+    assert.equal(progressiveLoop.style,"pingpong",JSON.stringify(progressiveLoop));
     assert.equal(progressiveLoop.repeat,true,JSON.stringify(progressiveLoop));
+    assert.equal(await page.$eval("#wet-loop-style",element=>element.disabled),false,
+      "long audio should retain the user's loop mode control");
+    await page.$eval("#wet-seek",element=>{
+      element.value=String(Math.round(3.19*48000));element.dispatchEvent(new Event("change"));
+    });
+    await page.waitForFunction(()=>document.querySelector("#wet-position").textContent==="3.190 s",
+      {timeout:5000});
+    await page.click("#play");
+    const positions=[];
+    for(let i=0;i<16;i++){
+      await new Promise(resolve=>setTimeout(resolve,50));
+      positions.push(await page.$eval("#wet-position",element=>Number.parseFloat(element.textContent)));
+    }
+    assert.ok(positions.some((value,index)=>index>0&&value<positions[index-1]-0.0001),
+      `Wet position should reverse at the ping-pong turn: ${positions.join(",")}`);
     assert.deepEqual(errors,[]);
   }finally{
     await cleanupTestProcesses(browser,[server],"source-file-selection test server");

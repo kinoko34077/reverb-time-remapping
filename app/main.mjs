@@ -275,8 +275,7 @@ function controls(){
   $("scrub-axes").hidden=!isScrubMode(appliedMode);
   $("wet-calibration").disabled=busy||!session||!isScrubMode(appliedMode)||session.progressive;
   for(const name of ["source","wet"])for(const suffix of ["seek","speed","repeat","range-start","range-end","loop-style"])
-    $(name+"-"+suffix).disabled=busy||!session||!isScrubMode(appliedMode)||
-      session.progressive&&suffix==="loop-style";
+    $(name+"-"+suffix).disabled=busy||!session||!isScrubMode(appliedMode);
 }
 function outputTimeline(target,nextMode){
   if(target.progressive&&nextMode==="reverse")return target.outputFor("reverse").timeline;
@@ -504,9 +503,6 @@ async function applyPreparation(job,next){
       const rangeStartFrame=Math.min(axisLength-1,mapFrame(axis.rangeStartFrame));
       const rangeEndFrame=Math.max(rangeStartFrame+1,mapFrame(axis.rangeEndFrame));
       const mapped={...axis,frame:mapFrame(axis.frame),rangeStartFrame,rangeEndFrame};
-      if(next.progressive&&mapped.loopStyle==="pingpong"){
-        mapped.loopStyle="repeat";mapped.returning=false;
-      }
       return [name,mapped];
     })):undefined;
     if(positions?.source)positions.source.frame=frame;

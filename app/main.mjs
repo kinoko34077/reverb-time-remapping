@@ -496,9 +496,12 @@ async function applyPreparation(job,next){
     const positions=preserveAxes?Object.fromEntries(["source","wet"].map(name=>{
       const axis=savedAxes[name];
       if(!axis)return [name,{frame}];
-      const mapFrame=value=>destinationTimeline.clampFrame(
-        destinationTimeline.frameAtTime(previousTimeline.timeAtFrame(value)));
-      const rangeStartFrame=Math.min(destinationTimeline.length-1,mapFrame(axis.rangeStartFrame));
+      const signedOutput=next.progressive&&next.predelay<0;
+      const axisLength=signedOutput?destinationTimeline.length:
+        name==="wet"&&next.progressive?next.wetOutputFrames:next.length;
+      const mapFrame=value=>Math.min(axisLength,
+        Math.max(0,destinationTimeline.frameAtTime(previousTimeline.timeAtFrame(value))));
+      const rangeStartFrame=Math.min(axisLength-1,mapFrame(axis.rangeStartFrame));
       const rangeEndFrame=Math.max(rangeStartFrame+1,mapFrame(axis.rangeEndFrame));
       return [name,{...axis,frame:mapFrame(axis.frame),rangeStartFrame,rangeEndFrame}];
     })):undefined;

@@ -194,6 +194,27 @@ test("progressive IR Spectral uses the finite remapped kernel with the existing 
   session.dispose();remapped.dispose();changedWindow.dispose();
 });
 
+test("progressive Wet modes are declared once and retain a streaming Source reader",async()=>{
+  const input=Float32Array.from([1,.5,-.25,.75,.1,-.2,.4,.3]);
+  const reads=[];
+  const source={sourceFrames:input.length,channelCount:1,sampleRate:48_000,maxReadFrames:3,
+    async read(startFrame,frameCount){reads.push([startFrame,frameCount]);
+      return {startFrame,channels:[input.slice(startFrame,startFrame+frameCount)]};}};
+  const ir={origin:0,sampleRate:48_000,channels:[Float32Array.of(.5,.25,.125)]};
+  const session=createProgressiveSession(source,ir);
+  assert.ok(session.availableModes.includes("wet-buffer"));
+  assert.ok(session.availableModes.includes("wet-spectral"));
+  const wet=await session.select("wet-spectral",.75,"wet");
+  assert.equal(wet.mode,"normal","the bounded Wet reader consumes the existing convolution route");
+  assert.equal(wet.source,source,"long Source remains a range reader");
+  assert.equal(wet.output.mode,"wet-spectral");
+  assert.deepEqual(wet.output.requiredSourceRange(2,3),{
+    start:0,end:5,lookaheadFrames:0,tailFrames:2
+  });
+  assert.deepEqual(reads,[],"selecting Wet Spectral does not materialize Source PCM");
+  session.dispose();
+});
+
 test("progressive preview gain bounds both Normal and compensated IR Window convolution",async()=>{
   const source={sourceFrames:3*48_000,channelCount:2,sampleRate:48_000,async read(){}};
   const samples=new Float32Array(100_000);

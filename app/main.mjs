@@ -248,8 +248,8 @@ function message(s){status.textContent=s;}
 const abModes={a:"dry",b:"normal"};
 function controls(){
   for(const id of ["source","source-file","ir","ir-file","frequency","ir-length","predelay","ir-window-start","ir-window-length","ir-calibration","prepare","wet","solo"])$(id).disabled=busy;
-  for(const b of document.querySelectorAll("[data-mode]")){b.disabled=busy||!session||(session.progressive&&!['dry','normal','reverse','ir-window','wet-buffer','ir-spectral'].includes(b.dataset.mode));b.setAttribute("aria-pressed",String(b.dataset.mode===appliedMode));}
-  const available=mode=>!!session&&(!session.progressive||["dry","normal","reverse","ir-window","wet-buffer","ir-spectral"].includes(mode));
+  for(const b of document.querySelectorAll("[data-mode]")){b.disabled=busy||!session||!session.availableModes.includes(b.dataset.mode);b.setAttribute("aria-pressed",String(b.dataset.mode===appliedMode));}
+  const available=mode=>!!session&&session.availableModes.includes(mode);
   for(const slot of ["a","b"]){
     const other=slot==="a"?"b":"a",select=$("ab-"+slot+"-mode"),button=$("ab-listen-"+slot);
     select.disabled=busy;
@@ -350,7 +350,7 @@ async function loadMode(target,next,options={}){
       source:{...savedAxes.source,frame:sourceFrame}};
     const mix=binding.value,solo=$("solo").value;
     const dry=target.progressive?await target.select("dry",mix,solo):target.signals.dry;
-    const wet=target.progressive?await target.select("normal",mix,solo):target.signals.normal;
+    const wet=target.progressive?await target.select(next,mix,solo):target.signals.normal;
     return await player.load(dry,target.gain.applied,{...options,
       preserveFrame:options.preserveFrame??(options.frame!==undefined&&next!==appliedMode),
       scrub:{wet,mode:next,mix,solo,calibration:$("wet-calibration").value},positions});
@@ -465,7 +465,7 @@ async function applyPreparation(job,next){
       next=next.withProcessingRate(ctx.sampleRate);
     const resume=wasRunning&&stopRevision===stopToken;
     let nextMode=mode,fallbackReason="";
-    if(next.progressive&&!['dry','normal','reverse','ir-window','wet-buffer','ir-spectral'].includes(nextMode)){
+    if(!next.availableModes.includes(nextMode)){
       nextMode=job.predelay<0?"dry":"normal";
       fallbackReason=`長尺音源では${mode}が未対応のため${nextMode==="dry"?"Dry":"Normal"}へ切替`;
     }

@@ -4,7 +4,8 @@ import {createComparisonTimeline,createModeOutputContract} from "./comparison-ti
 import {createProgressiveReversePCMReader} from "./progressive-reverse-reader.mjs";
 import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
 
-const PROGRESSIVE_MODES=new Set(["dry","normal","reverse","ir-window","ir-spectral"]);
+const PROGRESSIVE_MODES=new Set(["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"]);
+const AVAILABLE_MODES=Object.freeze([...PROGRESSIVE_MODES]);
 const PREVIEW_REQUESTED_GAIN=.25;
 const PREVIEW_CEILING=.9;
 
@@ -54,7 +55,7 @@ export function createProgressiveSession(source,ir,{predelay=0,
   const reverseTimeline=createComparisonTimeline({interval:reverseInterval,sampleRate});
   const outputReaders=new Map();
   function outputFor(mode,{sourceRevision=0,irRevision=0,mixRevision=0}={}){
-    if(!["dry","normal","reverse","ir-window","wet-buffer","ir-spectral"].includes(mode))
+    if(!PROGRESSIVE_MODES.has(mode))
       throw new RangeError("方式別出力契約が未定義です");
     if(mode==="ir-spectral"&&!spectralKernel)throw new Error("IR Spectral kernel is not prepared");
     const selectedKernel=mode==="ir-window"?window:mode==="ir-spectral"?spectralKernel:kernel;
@@ -67,7 +68,7 @@ export function createProgressiveSession(source,ir,{predelay=0,
       irFrames:selectedIRFrames,delayFrames:selectedDelay,sourceRevision,irRevision,mixRevision});
   }
   return Object.freeze({
-    progressive:true,source,ir:kernel,length,sampleRate,processingRate,
+    progressive:true,availableModes:AVAILABLE_MODES,source,ir:kernel,length,sampleRate,processingRate,
     interval,timeline:createComparisonTimeline({interval,sampleRate}),wetOutputFrames,irFrames:kernel.channels[0].length,irSampleRate:kernel.sampleRate,
     irWindow:window.range,irCalibration:window.calibration,irScale:window.scale,
     irSpectral:spectralKernel?.trajectory??null,irSpectralCalibration,irSpectralScale,
@@ -111,6 +112,13 @@ export function createProgressiveSession(source,ir,{predelay=0,
         // the full Source through it without materializing the Source PCM.
         return {source,sourceFrames:length,wetOutputFrames:length+delayFrames+spectralKernel.length-1,
           sampleRate,mode:"normal",output:outputFor(mode),ir:spectralKernel,mix,solo,predelay};
+      }
+      if(mode==="wet-buffer"||mode==="wet-spectral"){
+        // Wet scrubbing owns a second, independent time axis. The shared
+        // progressive reader supplies bounded convolution windows; the scrub
+        // pair selects raw or PV playback from the requested mode.
+        return {source,sourceFrames:length,wetOutputFrames,sampleRate,mode:"normal",
+          output:outputFor(mode),ir:kernel,mix,solo,predelay};
       }
       return {source,sourceFrames:length,wetOutputFrames, sampleRate,mode,
         output:outputFor(mode),

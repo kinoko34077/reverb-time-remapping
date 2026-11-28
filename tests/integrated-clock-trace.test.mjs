@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createIntegratedClockTrace} from "../src/integrated-clock-trace.mjs";
+import {integratedRaw} from "./helpers/time-reference.mjs";
 
 test("compact clock keeps decimal-speed hard boundaries exact across long spans",()=>{
   const frames=180*48_000;
@@ -23,6 +24,15 @@ test("clock age follows piecewise speed and applies seek at its boundary",()=>{
   assert.equal(clock.at(20),5);
   assert.equal(clock.at(30),5);
   assert.equal(clock.ageAt(30,20),0);
+});
+
+test("decimal trace keeps the raw-oracle IR lower boundary consistent",()=>{
+  const clock=createIntegratedClockTrace([{start:0,end:12,speed:"0.1"}]);
+  const samples=Float64Array.from({length:12},(_,frame)=>clock.at(frame));
+  const result=integratedRaw([1,...Array(11).fill(0)],[0,1,.5],samples,
+    {range:{lo:1,hi:3,boundary:"zero"}});
+  assert.equal(clock.ageAt(10,0),1);
+  assert.equal(result.samples[10],1);
 });
 
 test("trace rejects gaps, malformed rates, unsafe frames and out-of-range queries",()=>{

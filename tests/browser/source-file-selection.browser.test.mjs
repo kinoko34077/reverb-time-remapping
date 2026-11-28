@@ -47,6 +47,10 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="source の反復区間を適用");
     await page.$eval("#source-range-end",element=>{element.value="3.2";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="source の反復区間を適用");
+    await page.$eval("#wet-range-start",element=>{element.value="3";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.$eval("#wet-range-end",element=>{element.value="3.2";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
     await page.$eval("#ir-length",element=>{element.value="0.1";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000})
       .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
@@ -99,7 +103,13 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
       element.value=String(Math.round(3.19*48000));element.dispatchEvent(new Event("change"));
     });
     await page.waitForFunction(()=>document.querySelector("#wet-position").textContent==="3.190 s",
-      {timeout:5000});
+      {timeout:5000}).catch(async error=>{
+        const state=await page.evaluate(()=>({position:document.querySelector("#wet-position").textContent,
+          frame:document.querySelector("#wet-seek").value,rangeStart:document.querySelector("#wet-range-start").value,
+          rangeEnd:document.querySelector("#wet-range-end").value,rangeApplied:document.querySelector("#wet-range-applied").textContent,
+          status:document.querySelector("#status").textContent}));
+        throw Error(`${error.message}; seek state=${JSON.stringify(state)}; page errors=${errors.join(" | ")}`);
+      });
     await page.click("#play");
     const positions=[];
     for(let i=0;i<16;i++){

@@ -68,10 +68,10 @@ export function createOutputSpectrumView({canvas,summary}){
       for(let x=0;x<=right-left;x++){
         const leftHz=10**(logMin+(x/Math.max(1,right-left))*(logMax-logMin));
         const rightHz=10**(logMin+(Math.min(x+1,right-left)/Math.max(1,right-left))*(logMax-logMin));
-        let firstBin=clamp(Math.ceil(leftHz/nyquist*frequencyData.length),1,maxBin);
-        let lastBin=clamp(Math.floor(rightHz/nyquist*frequencyData.length),1,maxBin);
+        let firstBin=clamp(Math.ceil(leftHz/nyquist*binCount),1,maxBin);
+        let lastBin=clamp(Math.floor(rightHz/nyquist*binCount),1,maxBin);
         if(lastBin<firstBin){
-          firstBin=lastBin=clamp(Math.round(((leftHz+rightHz)/2)/nyquist*frequencyData.length),1,maxBin);
+          firstBin=lastBin=clamp(Math.round(((leftHz+rightHz)/2)/nyquist*binCount),1,maxBin);
         }
         let db=-Infinity;
         for(let bin=firstBin;bin<=lastBin;bin++)

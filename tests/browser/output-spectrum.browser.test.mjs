@@ -40,6 +40,19 @@ test("output spectrum follows the audible dry signal on a narrow viewport",async
     const highPeak=await page.$eval("#output-spectrum-summary",element=>element.textContent);
     const khz=Number(highPeak.match(/最大成分 (\d+\.\d+) kHz/)?.[1]);
     assert.ok(khz>=9.5&&khz<=10.5,{highPeak,khz});
+    const highCurve=await page.$eval("#output-spectrum",canvas=>{
+      const ctx=canvas.getContext("2d"),pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      const scale=canvas.width/canvas.clientWidth,left=36,right=canvas.clientWidth-8;
+      const x=(left+Math.log10(10000/20)/Math.log10(20000/20)*(right-left))*scale;
+      const yLimit=(canvas.clientHeight-24-4)*scale;let hits=0;
+      for(let px=Math.max(0,Math.floor(x-6*scale));px<Math.min(canvas.width,Math.ceil(x+6*scale));px++)
+        for(let py=0;py<yLimit;py++){
+          const offset=(py*canvas.width+px)*4;
+          if(pixels[offset+1]>150&&pixels[offset+1]>pixels[offset]*1.5&&pixels[offset+2]>pixels[offset])hits++;
+        }
+      return hits;
+    });
+    assert.ok(highCurve>2,"10 kHz peak must appear above the spectrum floor");
     await page.click("#pause");
     await page.waitForFunction(()=>document.querySelector("#output-spectrum-summary").textContent.startsWith("停止 ·"));
     await page.evaluate(()=>{

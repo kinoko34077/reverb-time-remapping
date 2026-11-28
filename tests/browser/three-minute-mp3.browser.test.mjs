@@ -101,7 +101,8 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       {timeout:30000}).catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
     assert.equal(await page.$eval("#wet-wave-panel",element=>element.hidden),false);
     assert.equal(await page.$eval("#wet-calibration",element=>element.disabled),true);
-    assert.equal(await page.$eval("#wet-loop-style",element=>element.disabled),true);
+    assert.equal(await page.$eval("#wet-loop-style",element=>element.disabled),false,
+      "progressive Wet loop modes remain user-configurable");
     const axisBounds=await page.evaluate(()=>({sourceMax:Number(document.querySelector("#source-seek").max),
       wetMax:Number(document.querySelector("#wet-seek").max)}));
     assert.ok(axisBounds.wetMax>axisBounds.sourceMax,JSON.stringify(axisBounds));

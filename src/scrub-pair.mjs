@@ -3,6 +3,7 @@ import {validatePlaybackSpeed} from "../shared/atf/source-timeline.mjs";
 import {createReflectedPCMSource} from "../shared/atf/reflected-pcm-source.mjs";
 import {createLocalRMSCalibration,validateCalibration} from "./level-calibration.mjs";
 import {createProgressiveWetPCMReader} from "./progressive-wet-reader.mjs";
+import {createProgressiveReflectedPCMReader} from "./progressive-reflected-reader.mjs";
 
 export const isScrubMode=mode=>mode==="wet-buffer"||mode==="wet-spectral";
 export function scrubGains(wet,solo){
@@ -34,11 +35,12 @@ export function axisSource(signal,config,processingMode){
   const length=signal.sourceFrames??signal.channels?.[0]?.length;
   const plan=axisPlan(config,length,signal.sampleRate,processingMode);
   if(!["repeat","pingpong"].includes(config.loopStyle??"repeat"))throw RangeError("反復方式が不正です");
-  if(reader&&config.repeat&&config.loopStyle==="pingpong")throw Error("長尺readerの往復ループは未対応です");
   // Freeze uses original context (not a reflected, possibly one-sample buffer).
   if(!config.repeat||config.loopStyle!=="pingpong"||plan.frozen)
     return {plan,reader:reader??null,frame:plan.frame,a:plan.a,b:plan.b,loop:plan.loop};
-  const reflected=createReflectedPCMSource({channels:signal.channels,startFrame:plan.a,endFrame:plan.b});
+  const reflected=reader?
+    createProgressiveReflectedPCMReader({source:reader,startFrame:plan.a,endFrame:plan.b}):
+    createReflectedPCMSource({channels:signal.channels,startFrame:plan.a,endFrame:plan.b});
   return {plan,reader:reflected,frame:reflected.toVirtualFrame(plan.frame,{returning:!!config.returning}),
     a:0,b:reflected.sourceFrames,loop:true};
 }
@@ -162,7 +164,8 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     const t=tracks[name],axisLength=signalLength(t.signal),next={...t.config,frame:state()[name].frame,returning:t.returning,...config};
     next.frame=Math.min(axisLength,Math.max(0,Math.round(next.frame)));
     let source=axisSource(t.signal,next,t.processingMode),plan=source.plan;
-    const prior=t.config,priorPlan=axisPlan({...prior,frame:Math.round(state()[name].frame)},axisLength,sr,t.processingMode);
+    const prior=t.config,priorSource=axisSource(t.signal,
+      {...prior,frame:Math.round(state()[name].frame)},t.processingMode),priorPlan=priorSource.plan;
     const old=t.route;
     const sameReader=!!old.reader===!!source.reader&&(!old.reader||
       old.reader.startFrame===source.reader.startFrame&&old.reader.endFrame===source.reader.endFrame);
@@ -209,18 +212,18 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     }
     let receipt;
     if(old.reader){
-      const loopChanged=plan.loop!==priorPlan.loop||plan.a!==priorPlan.a||plan.b!==priorPlan.b;
+      const loopChanged=source.loop!==priorSource.loop||source.a!==priorSource.a||source.b!==priorSource.b;
       const rawFreeze=t.processingMode==="raw"&&(plan.frozen||priorPlan.frozen);
-      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(plan.a,plan.b,plan.loop);
+      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(source.a,source.b,source.loop);
       if(Object.hasOwn(config,"frame")||rawFreeze&&(plan.frozen!==priorPlan.frozen||loopChanged))
-        receipt=await old.bridge.scrub(Math.min(axisLength-1,plan.frame),plan.speed);
+        receipt=await old.bridge.scrub(Math.min((source.reader?.sourceFrames??axisLength)-1,source.frame),plan.speed);
       else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
     }else{
-      const loopChanged=plan.loop!==priorPlan.loop||plan.a!==priorPlan.a||plan.b!==priorPlan.b;
+      const loopChanged=source.loop!==priorSource.loop||source.a!==priorSource.a||source.b!==priorSource.b;
       const rawFreeze=t.processingMode==="raw"&&(plan.frozen||priorPlan.frozen);
-      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(plan.a,plan.b,plan.loop);
+      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(source.a,source.b,source.loop);
       if(Object.hasOwn(config,"frame")||rawFreeze&&(plan.frozen!==priorPlan.frozen||loopChanged))
-        receipt=await old.bridge.scrub(Math.min(axisLength-1,plan.frame),plan.speed);
+        receipt=await old.bridge.scrub(Math.min((source.reader?.sourceFrames??axisLength)-1,source.frame),plan.speed);
       else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
     }
     if(receipt?.stale)return receipt;

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {axisPlan,axisSource,scrubGains,isScrubMode} from "../src/scrub-pair.mjs";
+import {createProgressiveReflectedPCMReader} from "../src/progressive-reflected-reader.mjs";
 
 test("raw freeze keeps the reference anchor and loops a finite local carrier",()=>{
   const p=axisPlan({frame:10000,speed:0},48000,48000,"raw");
@@ -52,4 +53,51 @@ test("pingpong uses original coordinates, and freeze retains original PCM contex
   }
   const normal=axisSource(signal,{...config,repeat:false},"raw");
   assert.equal(normal.reader,null);assert.equal(normal.frame,12002);
+});
+
+test("progressive pingpong reads only mapped windows and preserves turn coordinates",async()=>{
+  const samples=Float32Array.from({length:10},(_,i)=>i),requests=[];
+  const source={sourceFrames:10,channelCount:1,async read(start,count,options){
+    requests.push({start,count,options});
+    return {startFrame:start,channels:[samples.slice(start,start+count)]};
+  }};
+  const reader=createProgressiveReflectedPCMReader({source,startFrame:2,endFrame:7});
+  assert.equal(reader.sourceFrames,8);
+  assert.deepEqual(Array.from((await reader.read(0,8,{priority:"playback"})).channels[0]),[2,3,4,5,6,5,4,3]);
+  assert.equal(requests.length,2,"a bounded read is split only at the reflection point");
+  assert.ok(requests.every(({count})=>count<=5));
+  assert.deepEqual(requests[0].options,{priority:"playback"});
+  assert.equal(reader.toSourceFrame(4),6);
+  assert.equal(reader.toSourceFrame(5),5);
+  assert.equal(reader.toVirtualFrame(5,{returning:true}),5);
+  assert.equal(reader.isReturning(4),false);
+  assert.equal(reader.isReturning(5),true);
+});
+
+test("axisSource keeps pingpong semantics for a progressive signal",async()=>{
+  const frames=Float32Array.from({length:10},(_,i)=>i);
+  const source={sourceFrames:10,channelCount:1,async read(start,count){
+    return {startFrame:start,channels:[frames.slice(start,start+count)]};
+  }};
+  const route=axisSource({sampleRate:48000,source,sourceFrames:10},
+    {frame:5,speed:-1,repeat:true,loopStyle:"pingpong",rangeStartFrame:2,rangeEndFrame:7,returning:true},"pv");
+  assert.equal(route.loop,true);
+  assert.equal(route.reader.sourceFrames,8);
+  assert.equal(route.frame,5);
+  assert.equal(route.reader.toSourceFrame(route.frame),5);
+  assert.equal(route.reader.isReturning(route.frame),true);
+  assert.deepEqual(Array.from((await route.reader.read(4,4)).channels[0]),[6,5,4,3]);
+});
+
+test("progressive pingpong handles a one-frame interval and rejects invalid windows",async()=>{
+  const source={sourceFrames:4,channelCount:2,async read(start,count){
+    return {startFrame:start,channels:[new Float32Array(count).fill(7),new Float32Array(count).fill(-3)]};
+  }};
+  const reader=createProgressiveReflectedPCMReader({source,startFrame:2,endFrame:3});
+  assert.equal(reader.sourceFrames,1);
+  const result=await reader.read(0,1);
+  assert.deepEqual(Array.from(result.channels[0]),[7]);
+  assert.deepEqual(Array.from(result.channels[1]),[-3]);
+  await assert.rejects(reader.read(1,1),/invalid virtual read range/);
+  assert.throws(()=>createProgressiveReflectedPCMReader({source,startFrame:3,endFrame:3}),/invalid progressive/);
 });

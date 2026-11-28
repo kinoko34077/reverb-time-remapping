@@ -83,6 +83,11 @@ test("three-minute stereo MP3 uses the bounded progressive Wet reader with PV pl
       wet:Number(document.querySelector("#wet-seek").value)}));
     assert.ok(frozen.source>playing.source,JSON.stringify({playing,frozen}));
     assert.ok(Math.abs(frozen.wet-anchor)<=1,JSON.stringify({anchor,frozen}));
+    stage="negative predelay falls back safely from Wet Spectral";
+    await page.$eval("#predelay",element=>{element.value="-20";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み")&&
+      document.querySelector('[data-mode="dry"]').getAttribute("aria-pressed")==="true",{timeout:30000});
+    assert.equal(await page.$eval("#status",element=>element.textContent.includes("負Predelay")),true);
     stage="stop and collect browser errors";
     await page.click("#stop");
     assert.deepEqual(errors,[]);

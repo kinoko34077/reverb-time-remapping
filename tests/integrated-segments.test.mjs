@@ -70,3 +70,19 @@ test("clock segmentation fails closed on an undisclosed speed change",async()=>{
     segments:[{start:0,end:4,speed:1}],convolve:directConvolve
   }),/not affine/);
 });
+
+test("non-dyadic equal anchors retain their onset contribution across a frozen segment",async()=>{
+  const input=pcm([[1,0]]),ir=pcm([[1,.5]]),clock=Float64Array.of(2/3,2/3);
+  const actual=await renderIntegratedSegmentsRaw(input,ir,clock,{segments:[
+    {start:0,end:1,speed:0},{start:1,end:2,speed:0}
+  ],convolve:directConvolve});
+  assert.deepEqual(Array.from(actual.channels[0]),[1,1]);
+});
+
+test("large clock offsets do not hide an unreported whole-frame seek",async()=>{
+  const input=pcm([[1,0,0]]),ir=pcm([[1,.5,.25,.125]]);
+  const clock=Float64Array.of(1_000_000_000,1_000_000_001,1_000_000_003);
+  await assert.rejects(()=>renderIntegratedSegmentsRaw(input,ir,clock,{
+    segments:[{start:0,end:3,speed:1}],convolve:directConvolve
+  }),/not affine/);
+});

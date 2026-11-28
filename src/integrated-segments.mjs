@@ -25,11 +25,15 @@ function normalizeSegments(segments,clock,clockOrigin){
     const anchor=clock[start-clockOrigin];
     if(!Number.isFinite(anchor))throw new RangeError("segment begins outside clock history");
     // The UI clock is accumulated from a constant speed within each segment.
-    // Permit only floating-point accumulation noise, not an unreported seek.
+    // Compare against the same recurrence: a relative tolerance based directly
+    // on a large absolute clock offset can otherwise admit whole-frame jumps.
+    let expected=anchor;
     for(let frame=start;frame<end;frame++){
-      const expected=anchor+speed*(frame-start),actual=clock[frame-clockOrigin];
-      if(!Number.isFinite(actual)||Math.abs(actual-expected)>1e-9*Math.max(1,Math.abs(expected)))
+      const actual=clock[frame-clockOrigin];
+      const tolerance=4*Number.EPSILON*Math.max(1,Math.abs(expected),Math.abs(actual));
+      if(!Number.isFinite(actual)||!Number.isFinite(expected)||Math.abs(actual-expected)>tolerance)
         throw new RangeError(`clock segment ${index} is not affine at frame ${frame}`);
+      expected+=speed;
     }
     next=end;
     return {start,end,speed,anchor};
@@ -112,8 +116,7 @@ function inputAt(group,frame,channel){
 }
 
 function addHistoryAt(sums,maps,clockValue,range,irChannels){
-  const shifted=clockValue;
-  const integer=Math.floor(shifted),phase=shifted-integer;
+  const {integer,phase}=framePhase(clockValue);
   for(const map of maps){
     const delta=phase-map.phase;
     for(let channel=0;channel<sums.length;channel++){

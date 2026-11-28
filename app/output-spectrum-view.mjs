@@ -4,7 +4,7 @@ export function createOutputSpectrumView({canvas,summary}){
   if(!canvas||!summary)throw TypeError("output spectrum elements are required");
   const context=canvas.getContext("2d");
   if(!context)throw Error("output spectrum canvas is unavailable");
-  let analyser=null,frequencyData=null,request=0,lastSummaryAt=0,running=false,lastMeasurement="";
+  let analysers=[],frequencyData=[],request=0,lastSummaryAt=0,running=false,lastMeasurement="";
   const margin={left:36,right:8,top:8,bottom:24};
   const frequencies=[20,100,1000,10000,20000];
   const dbLevels=[-100,-80,-60,-40,-20];
@@ -43,23 +43,27 @@ export function createOutputSpectrumView({canvas,summary}){
 
   function frame(now){
     request=0;
-    if(!running||!analyser)return;
+    if(!running||!analysers.length)return;
     const size=resize();
     if(size){
-      const {width,height}=size,nyquist=analyser.context.sampleRate/2;
+      const {width,height}=size,nyquist=analysers[0].context.sampleRate/2;
       const maxHz=Math.min(20000,nyquist),left=margin.left,top=margin.top;
       const right=width-margin.right,bottom=height-margin.bottom;
       const logMin=Math.log10(20),logMax=Math.log10(maxHz);
-      if(!frequencyData||frequencyData.length!==analyser.frequencyBinCount)
-        frequencyData=new Float32Array(analyser.frequencyBinCount);
-      analyser.getFloatFrequencyData(frequencyData);
+      if(frequencyData.length!==analysers.length||frequencyData.some((data,index)=>data.length!==analysers[index].frequencyBinCount))
+        frequencyData=analysers.map(analyser=>new Float32Array(analyser.frequencyBinCount));
+      analysers.forEach((analyser,index)=>analyser.getFloatFrequencyData(frequencyData[index]));
       drawAxes(width,height,maxHz);
       context.strokeStyle="#66e0bf";context.lineWidth=1.5;context.beginPath();
-      let peakDb=-Infinity,peakHz=0;
-      const maxBin=Math.min(frequencyData.length-1,Math.floor(maxHz/nyquist*frequencyData.length));
-      for(let bin=1;bin<=maxBin;bin++){
-        const db=frequencyData[bin];
-        if(Number.isFinite(db)&&db>peakDb){peakDb=db;peakHz=bin*nyquist/frequencyData.length;}
+      let peakDb=-Infinity,peakHz=0,peakChannel=0;
+      const binCount=frequencyData[0].length;
+      const minBin=Math.max(1,Math.ceil(20/nyquist*binCount));
+      const maxBin=Math.min(binCount-1,Math.floor(maxHz/nyquist*binCount));
+      for(let bin=minBin;bin<=maxBin;bin++){
+        for(let channel=0;channel<frequencyData.length;channel++){
+          const db=frequencyData[channel][bin];
+          if(Number.isFinite(db)&&db>peakDb){peakDb=db;peakHz=bin*nyquist/binCount;peakChannel=channel;}
+        }
       }
       for(let x=0;x<=right-left;x++){
         const leftHz=10**(logMin+(x/Math.max(1,right-left))*(logMax-logMin));
@@ -70,7 +74,8 @@ export function createOutputSpectrumView({canvas,summary}){
           firstBin=lastBin=clamp(Math.round(((leftHz+rightHz)/2)/nyquist*frequencyData.length),1,maxBin);
         }
         let db=-Infinity;
-        for(let bin=firstBin;bin<=lastBin;bin++)db=Math.max(db,frequencyData[bin]);
+        for(let bin=firstBin;bin<=lastBin;bin++)
+          for(const channel of frequencyData)db=Math.max(db,channel[bin]);
         if(!Number.isFinite(db))db=-100;
         const y=bottom-(clamp(Number.isFinite(db)?db:-100,-100,-20)+100)/80*(bottom-top);
         if(x===0)context.moveTo(left+x,y);else context.lineTo(left+x,y);
@@ -78,7 +83,7 @@ export function createOutputSpectrumView({canvas,summary}){
       context.stroke();
       if(now-lastSummaryAt>500){
         lastMeasurement=peakDb<=-95?"出力は無音または極小":
-          `最大成分 ${peakHz<1000?Math.round(peakHz)+" Hz":+(peakHz/1000).toFixed(2)+" kHz"} · ${peakDb.toFixed(0)} dBFS`;
+          `最大成分 ${peakHz<1000?Math.round(peakHz)+" Hz":+(peakHz/1000).toFixed(2)+" kHz"} · ${peakDb.toFixed(0)} dBFS (${peakChannel===0?"L":"R"})`;
         summary.textContent=lastMeasurement;
         lastSummaryAt=now;
       }
@@ -87,16 +92,16 @@ export function createOutputSpectrumView({canvas,summary}){
   }
 
   return {
-    start(nextAnalyser){
-      if(!nextAnalyser)return;
-      analyser=nextAnalyser;running=true;
+    start(nextAnalysers){
+      if(!nextAnalysers)return;
+      analysers=Array.isArray(nextAnalysers)?nextAnalysers:[nextAnalysers];running=true;
       if(!lastMeasurement)summary.textContent="測定中…";
-      if(!frequencyData||frequencyData.length!==analyser.frequencyBinCount)
-        frequencyData=new Float32Array(analyser.frequencyBinCount);
+      if(frequencyData.length!==analysers.length||frequencyData.some((data,index)=>data.length!==analysers[index].frequencyBinCount))
+        frequencyData=analysers.map(analyser=>new Float32Array(analyser.frequencyBinCount));
       if(!request)request=requestAnimationFrame(frame);
     },
     stop(){running=false;if(request){cancelAnimationFrame(request);request=0;}
       if(lastMeasurement)summary.textContent="停止 · "+lastMeasurement;},
-    dispose(){this.stop();analyser=null;frequencyData=null;}
+    dispose(){this.stop();analysers=[];frequencyData=[];}
   };
 }

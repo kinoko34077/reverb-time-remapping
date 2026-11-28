@@ -305,7 +305,7 @@ async function run(fn){
 async function audio(){
   if(!ctx){ctx=new AudioContext();player=createPreviewPlayer(ctx,{onState:s=>{
     if(s.error){message("再生エラー: "+s.error);return;}
-    if(s.running)outputSpectrum.start(player.getOutputAnalyser());else outputSpectrum.stop();
+    if(s.running)outputSpectrum.start(player.getOutputAnalysers());else outputSpectrum.stop();
     show(s.position);showAxes(s.axes);showCalibration(s.calibration);wave.refresh();wetWave.refresh();
     if(s.event?.type==="render-applied"&&s.event.missingFramesInBlock===0)
       status.dataset.renderApplied=String(s.event.requestId);

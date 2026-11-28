@@ -40,6 +40,32 @@ test("output spectrum follows the audible dry signal on a narrow viewport",async
     const highPeak=await page.$eval("#output-spectrum-summary",element=>element.textContent);
     const khz=Number(highPeak.match(/最大成分 (\d+\.\d+) kHz/)?.[1]);
     assert.ok(khz>=9.5&&khz<=10.5,{highPeak,khz});
+    await page.click("#pause");
+    await page.waitForFunction(()=>document.querySelector("#output-spectrum-summary").textContent.startsWith("停止 ·"));
+    await page.evaluate(()=>{
+      const sampleRate=48000,frames=sampleRate,dataBytes=frames*4,buffer=new ArrayBuffer(44+dataBytes),view=new DataView(buffer);
+      const write=(offset,value)=>{for(let i=0;i<value.length;i++)view.setUint8(offset+i,value.charCodeAt(i));};
+      write(0,"RIFF");view.setUint32(4,36+dataBytes,true);write(8,"WAVE");write(12,"fmt ");
+      view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,2,true);
+      view.setUint32(24,sampleRate,true);view.setUint32(28,sampleRate*4,true);
+      view.setUint16(32,4,true);view.setUint16(34,16,true);write(36,"data");view.setUint32(40,dataBytes,true);
+      for(let i=0;i<frames;i++){
+        const sample=Math.round(Math.sin(2*Math.PI*440*i/sampleRate)*12000);
+        view.setInt16(44+i*4,sample,true);view.setInt16(46+i*4,-sample,true);
+      }
+      const file=new File([buffer],"opposed-stereo.wav",{type:"audio/wav"}),transfer=new DataTransfer();
+      transfer.items.add(file);const input=document.querySelector("#source-file");input.files=transfer.files;
+      input.dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("比較音を更新中"),{timeout:10000});
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
+      !document.querySelector("#play").disabled,{timeout:30000});
+    await page.click("#play");
+    await page.waitForFunction(()=>/最大成分 4\d\d Hz/.test(document.querySelector("#output-spectrum-summary").textContent),{timeout:10000});
+    const stereoPeak=await page.$eval("#output-spectrum-summary",element=>element.textContent);
+    const stereoHz=Number(stereoPeak.match(/最大成分 (\d+) Hz/)?.[1]);
+    assert.ok(stereoHz>=400&&stereoHz<=480,{stereoPeak,stereoHz});
+    assert.match(stereoPeak,/\((L|R)\)/);
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

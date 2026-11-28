@@ -86,7 +86,8 @@ test("three-minute stereo MP3 uses the bounded progressive Wet reader with PV pl
     stage="negative predelay keeps Wet Spectral available on the signed output timeline";
     await page.$eval("#predelay",element=>{element.value="-20";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
-      document.querySelector('[data-mode="wet-spectral"]').getAttribute("aria-pressed")==="true",{timeout:30000});
+      document.querySelector('[data-mode="wet-spectral"]').getAttribute("aria-pressed")==="true",{timeout:30000})
+      .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
     assert.equal(await page.$eval('[data-mode="dry"]',element=>element.getAttribute("aria-pressed")),"false");
     const signedStart=await page.evaluate(()=>({time:document.querySelector("#time").textContent,
       source:Number(document.querySelector("#source-seek").value),wet:Number(document.querySelector("#wet-seek").value),

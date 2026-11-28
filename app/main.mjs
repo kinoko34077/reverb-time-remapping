@@ -359,8 +359,8 @@ $("wet").addEventListener("blur",applyPendingWetEdit);
 async function loadMode(target,next,options={}){
   if(isScrubMode(next)){
     const sourceFrame=options.frame!==undefined&&next!==appliedMode?options.frame:Math.round(player.state.position);
-    const positions=options.reset?{}:{...savedAxes,
-      source:{...savedAxes.source,frame:sourceFrame}};
+    const positions=options.positions??(options.reset?{}:{...savedAxes,
+      source:{...savedAxes.source,frame:sourceFrame}});
     const mix=binding.value,solo=$("solo").value;
     const dry=target.progressive?await target.select("dry",mix,solo):target.signals.dry;
     const wet=target.progressive?await target.select(next,mix,solo):target.signals.normal;
@@ -409,6 +409,7 @@ function preparationJob(revision){
 }
 function requestPreparation(){
   const revision=++preparationRevision;
+  status.dataset.prepared="false";
   queuedPreparation=null;cancelWindowRequests();spectralWorker.cancel();
   let job;
   try{job=preparationJob(revision);}
@@ -489,21 +490,33 @@ async function applyPreparation(job,next){
     const destinationTimeline=outputTimeline(next,nextMode);
     const frame=sourceChanged||stoppedSinceRequest?0:
       destinationTimeline.clampFrame(destinationTimeline.frameAtTime(previousTime));
-    let accepted=await loadMode(next,nextMode,{frame,resume,reset:true});
+    const previousTimeline=activeTimeline??session?.timeline;
+    const preserveAxes=!sourceChanged&&!stoppedSinceRequest&&previousTimeline&&
+      isScrubMode(appliedMode)&&isScrubMode(nextMode);
+    const positions=preserveAxes?Object.fromEntries(["source","wet"].map(name=>{
+      const axis=savedAxes[name];
+      if(!axis)return [name,{frame}];
+      const mapFrame=value=>destinationTimeline.clampFrame(
+        destinationTimeline.frameAtTime(previousTimeline.timeAtFrame(value)));
+      return [name,{...axis,frame:mapFrame(axis.frame),
+        rangeStartFrame:mapFrame(axis.rangeStartFrame),rangeEndFrame:mapFrame(axis.rangeEndFrame)}];
+    })):undefined;
+    if(positions?.source)positions.source.frame=frame;
+    let accepted=await loadMode(next,nextMode,{frame,resume,reset:true,positions});
     if(!accepted&&stopRevision!==stopToken)
-      accepted=await loadMode(next,nextMode,{frame:0,resume:false,reset:true});
+      accepted=await loadMode(next,nextMode,{frame:0,resume:false,reset:true,positions:{}});
     if(!accepted)return;
     if(stopRevision!==stopToken)await player.stop();
     mode=appliedMode=nextMode;
     wetApplyRequested=false;clearTimeout(wetApplyTimer);wetApplyTimer=null;
     const priorSession=session,priorProgressive=session?.progressive?session.source:null;
     const priorReader=activeSourceReader,waveSourceChanged=sourceChanged||activeWaveSource!==job.waveSource;
-    session=next;appliedSourceKey=job.sourceKey;appliedSourceType=job.sourceType;savedAxes={};pendingWave=null;
+    session=next;appliedSourceKey=job.sourceKey;appliedSourceType=job.sourceType;savedAxes=positions??{};pendingWave=null;
     if(priorSession&&priorSession!==next)priorSession.dispose?.();
     activeWaveSource=job.waveSource;
     activeSourceReader=job.sourceType==="file"&&typeof job.source?.read==="function"?job.source:null;
     if(queuedWindow?.mode==="ir-spectral")queuedWindow={...queuedWindow,settings:readSpectral()};
-    syncComparisonRange(next,{reset:true});show(player.state.position);
+    syncComparisonRange(next,{reset:!preserveAxes});show(player.state.position);
     if(waveSourceChanged)wave.setSource(job.waveSource,next);
     wave.setInterval({interval:activeTimeline});
     if(activeIRKey!==job.irKey){activeIRKey=job.irKey;irWave.setIR(job.ir);}
@@ -517,7 +530,14 @@ async function applyPreparation(job,next){
     else if(priorProgressive&&priorProgressive!==next.source&&priorProgressive!==sourceFile)
       priorProgressive.dispose();
     for(const name of ["source","wet"]){
-      $(name+"-speed").value="1";$(name+"-repeat").checked=false;$(name+"-loop-style").value="repeat";
+      const axis=positions?.[name];
+      $(name+"-speed").value=String(axis?.speed??1);
+      $(name+"-repeat").checked=axis?.repeat??false;
+      $(name+"-loop-style").value=axis?.loopStyle??"repeat";
+      if(axis){
+        $(name+"-range-start").value=String(destinationTimeline.timeAtFrame(axis.rangeStartFrame));
+        $(name+"-range-end").value=String(destinationTimeline.timeAtFrame(axis.rangeEndFrame));
+      }
     }
     showAxes(player.state.axes);showCalibration(player.state.calibration);
     wetWave.setSignal(isScrubMode(nextMode)?player.state.wetSignal:null);

@@ -5,7 +5,7 @@ import {matchKernelSampleRate,renderConvolutionHistory} from "./progressive-conv
 
 // Routes are independently attenuated before a shared preview-only ceiling.
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
-  restoreHistory=renderConvolutionHistory}={}){
+  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser()}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false,lastReadyEvent=null;
   const retiring=new Set();
@@ -14,7 +14,19 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   const ceiling=ctx.createWaveShaper();
   ceiling.curve=Float32Array.from({length:2049},(_,i)=>Math.max(-.9,Math.min(.9,i/1024-1)));
   const volume=ctx.createGain();volume.gain.value=1;
-  gain.connect(volume);volume.connect(ceiling);ceiling.connect(ctx.destination);
+  const outputAnalysers=[createAnalyser(),createAnalyser()];
+  for(const analyser of outputAnalysers){
+    analyser.fftSize=2048;analyser.minDecibels=-100;analyser.maxDecibels=-20;
+    analyser.smoothingTimeConstant=.55;
+  }
+  const outputSplitter=ctx.createChannelSplitter(2),analysisMute=ctx.createGain();
+  analysisMute.gain.value=0;
+  gain.connect(volume);volume.connect(ceiling);
+  // Keep the stereo output route intact; the silent tap branch measures L/R separately.
+  ceiling.connect(ctx.destination);ceiling.connect(outputSplitter);
+  outputSplitter.connect(outputAnalysers[0],0);outputSplitter.connect(outputAnalysers[1],1);
+  for(const analyser of outputAnalysers)analyser.connect(analysisMute);
+  analysisMute.connect(ctx.destination);
   const report=(extra={})=>onState({position,running,wetSignal:current?.wetSignal,...extra});
   function ensure(){if(disposed)throw Error("再生機構は終了済みです");}
   function stopHistory(history){
@@ -251,7 +263,9 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(disposed)return;disposed=true;++revision;release(current,route,currentGraph,currentHistory);
     current=null;route=null;currentGraph=null;currentHistory=null;
     for(const prior of retiring)release(prior.bridge,prior.node,prior.graph,prior.history);retiring.clear();
-    gain.disconnect();volume.disconnect();ceiling.disconnect();
+    gain.disconnect();volume.disconnect();ceiling.disconnect();outputSplitter.disconnect();
+    for(const analyser of outputAnalysers)analyser.disconnect();analysisMute.disconnect();
   }
-  return {load,play,pause,stop,seek,configureAxis,setMix,setCalibration,setVolume,dispose,get state(){return {position,running,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
+  return {load,play,pause,stop,seek,configureAxis,setMix,setCalibration,setVolume,
+    getOutputAnalysers:()=>outputAnalysers,dispose,get state(){return {position,running,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

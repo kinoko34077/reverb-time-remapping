@@ -38,26 +38,28 @@ export function createIntegratedClockTrace(segments,{origin=0,initial="0"}={}){
   if(!Array.isArray(segments)||segments.length===0)throw new RangeError("clock segments required");
   const base=decimal(initial,"initial clock");
   let next=origin;
+  let prefix=base,previous=null;
   const normalized=segments.map((item,index)=>{
     const start=safeFrame(item?.start,"segment start"),end=safeFrame(item?.end,"segment end");
     if(start!==next||end<=start)throw new RangeError("clock segments must be contiguous and nonempty");
     const speed=decimal(item.speed,"speed"),seek=index===0?rational(0n):decimal(item.seek??"0","seek");
+    if(previous)prefix=add(add(prefix,multiplyInteger(previous.speed,previous.end-previous.start)),seek);
     next=end;
-    return Object.freeze({start,end,speed,seek});
+    const segment=Object.freeze({start,end,speed,seek,prefix});
+    previous=segment;
+    return segment;
   });
   const end=next;
   function at(frame){
     safeFrame(frame,"clock frame");
     if(frame<origin||frame>end)throw new RangeError("clock frame outside trace");
-    let value=base;
-    for(let i=0;i<normalized.length;i++){
-      const segment=normalized[i];
-      if(frame<segment.start)break;
-      if(i>0)value=add(value,segment.seek);
-      value=add(value,multiplyInteger(segment.speed,Math.min(frame,segment.end)-segment.start));
-      if(frame<segment.end||i===normalized.length-1)break;
+    let low=0,high=normalized.length-1;
+    while(low<high){
+      const middle=Math.ceil((low+high)/2);
+      if(normalized[middle].start<=frame)low=middle;else high=middle-1;
     }
-    return value;
+    const segment=normalized[low];
+    return add(segment.prefix,multiplyInteger(segment.speed,frame-segment.start));
   }
   return Object.freeze({origin,end,segmentCount:normalized.length,clockSamples:0,
     at(frame){const value=at(frame),result=Number(value.n)/Number(value.d);

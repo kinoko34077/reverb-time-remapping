@@ -32,7 +32,7 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     assert.equal(beforeImport.fileInputDisabled,false,JSON.stringify(beforeImport));
     assert.equal(beforeImport.fileOptionDisabled,false,JSON.stringify(beforeImport));
     assert.match(beforeImport.fileOptionText,/音声ファイルを選ぶ/);
-    assert.match(beforeImport.fileInputLabel,/読み込む/);
+    assert.match(beforeImport.fileInputLabel,/ファイルを選ぶ/);
     await page.evaluate(()=>{
       const input=document.querySelector("#source-file");
       input.click=()=>{window.__sourcePickerOpened=true;};
@@ -268,4 +268,3 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });
-

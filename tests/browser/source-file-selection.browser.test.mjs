@@ -10,7 +10,7 @@ test("source file mode is selectable and cancel returns to the prior source",asy
     {stdio:"ignore",windowsHide:true});
   let browser;
   try{
-    browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN,headless:true,
+    browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,
       args:["--no-sandbox","--disable-dev-shm-usage"]});
     const page=await browser.newPage(),errors=[];
     page.on("pageerror",error=>errors.push(error.message));
@@ -42,4 +42,3 @@ test("source file mode is selectable and cancel returns to the prior source",asy
     await cleanupTestProcesses(browser,[server],"source-file-selection test server");
   }
 });
-

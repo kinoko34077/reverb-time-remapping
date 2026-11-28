@@ -27,6 +27,9 @@ test("progressive Wet reader matches convolution while retaining a bounded PCM c
       const reader=await createProgressiveWetPCMReader(source,{origin:0,sampleRate,channels:[ir]},
         {windowFrames:64,maxCachedWindows:2,maxReadFrames:256});
       const a=await reader.read(0,64),b=await reader.read(64,64),c=await reader.read(320,64);
+      const scaled=await createProgressiveWetPCMReader(source,{origin:0,sampleRate,channels:[ir]},
+        {processingRate:sampleRate*2,windowFrames:64,maxCachedWindows:2,maxReadFrames:256});
+      const scaledBlock=await scaled.read(0,64);
       const tail=await reader.read(512,40);
       const delayed=await createProgressiveWetPCMReader(source,{origin:0,sampleRate,channels:[ir]},
         {predelaySeconds:.002,windowFrames:64,maxCachedWindows:2,maxReadFrames:256});
@@ -50,6 +53,7 @@ test("progressive Wet reader matches convolution while retaining a bounded PCM c
       releases.splice(0).forEach(resolve=>resolve());
       const cancellation=await Promise.allSettled([lowA,lowB,urgent]);
       return {sampleRate,a:Array.from(a.channels[0]),b:Array.from(b.channels[0]),c:Array.from(c.channels[0]),
+        scaled:Array.from(scaledBlock.channels[0]),
         tail:Array.from(tail.channels[0]),d:Array.from(d.channels[0]),delayedTail:Array.from(delayedTail.channels[0]),
         outputFrames:reader.sourceFrames,delayedOutputFrames:delayed.sourceFrames,
         stats:reader.stats(),delayedStats:delayed.stats(),channels:reader.channelCount,
@@ -61,6 +65,8 @@ test("progressive Wet reader matches convolution while retaining a bounded PCM c
     for(const [start,actual] of [[0,result.a],[64,result.b],[320,result.c]])
       for(let i=0;i<actual.length;i++)assert.ok(Math.abs(actual[i]-reference.samples[start+i])<2e-4,
         `sample ${start+i}: ${actual[i]} != ${reference.samples[start+i]}`);
+    for(let i=0;i<result.a.length;i++)assert.ok(Math.abs(result.scaled[i]-2*result.a[i])<2e-4,
+      `processing-clock gain at ${i}: ${result.scaled[i]} != ${2*result.a[i]}`);
     const delayedKernel=Float32Array.from([...new Float32Array(96),...Float32Array.from({length:41},(_,i)=>
       Math.exp(-i/10)*Math.cos(i*.31))]);
     const delayedReference=referenceConvolution(Float32Array.from({length:512},(_,i)=>i%71===0?Math.sin(i):0),delayedKernel);

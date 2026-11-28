@@ -114,24 +114,24 @@ export function createProgressiveSession(source,ir,{predelay=0,
         }
         if(mode==="wet-buffer"||mode==="wet-spectral"){
           let reader=outputReaders.get("signed-wet");
-          if(!reader){const wetReader=await createProgressiveWetPCMReader(source,kernel,{predelaySeconds:0});
+          if(!reader){const wetReader=await createProgressiveWetPCMReader(source,kernel,{predelaySeconds:0,processingRate});
             reader=createProgressivePaddedReader(wetReader,{outputFrames:frameCount});
             outputReaders.set("signed-wet",reader);}
           return {source:reader,sourceFrames:reader.sourceFrames,sampleRate,mode:"signed-wet",origin,
-            output:outputFor(mode),ir:kernel,mix,solo,predelay};
+            output:outputFor(mode),ir:kernel,mix,solo,predelay,processingRate};
         }
         const selectedKernel=mode==="ir-window"?window:mode==="ir-spectral"?spectralKernel:kernel;
         if(mode==="ir-spectral"&&!selectedKernel)throw Error("IR Spectral kernel is not prepared");
         const key=`signed-mix:${mode}`;
         let reader=outputReaders.get(key);
         if(!reader){
-          const wetPCM=await createProgressiveWetPCMReader(source,selectedKernel,{predelaySeconds:0});
+          const wetPCM=await createProgressiveWetPCMReader(source,selectedKernel,{predelaySeconds:0,processingRate});
           const wetReader=createProgressivePaddedReader(wetPCM,{outputFrames:frameCount});
           reader=createProgressiveSignedComparisonReader(source,wetReader,{originFrame:origin,mix,solo});
           outputReaders.set(key,reader);
         }else reader.setMix(mix,solo);
         return {source:reader,sourceFrames:reader.sourceFrames,sampleRate,mode:"signed-mix",origin,
-          output:outputFor(mode),ir:selectedKernel,mix,solo,predelay};
+          output:outputFor(mode),ir:selectedKernel,mix,solo,predelay,processingRate};
       }
       if(mode==="reverse"){
         let reader=outputReaders.get(mode);
@@ -153,7 +153,7 @@ export function createProgressiveSession(source,ir,{predelay=0,
         // progressive reader supplies bounded convolution windows; the scrub
         // pair selects raw or PV playback from the requested mode.
         return {source,sourceFrames:length,wetOutputFrames,sampleRate,mode:"normal",
-          output:outputFor(mode),ir:kernel,mix,solo,predelay};
+          output:outputFor(mode),ir:kernel,mix,solo,predelay,processingRate};
       }
       return {source,sourceFrames:length,wetOutputFrames, sampleRate,mode,
         output:outputFor(mode),

@@ -217,7 +217,8 @@ function pumpWindow(){
           if(job.revision!==windowRevision||mode!==job.mode)return;
           const accepted=await player.load(await next.select(mode,binding.value,$("solo").value),next.gain.applied,{crossfade:true});
           if(!accepted)return;
-          session=next;if(base!==next)base.dispose?.();pendingWave=null;syncComparisonRange(next);wave.setInterval(next);
+          session=next;if(base!==next)base.dispose?.();pendingWave=null;syncComparisonRange(next);
+          wave.setInterval({interval:activeTimeline});
           showWindow(next,{latest:job.mode==="ir-window"&&job.revision===windowRevision});
           if(!next.progressive)showSpectral(next,{latest:job.mode==="ir-spectral"&&job.revision===windowRevision});show(player.state.position);
           if(job.mode==="ir-spectral")showSpectral(next,{latest:job.revision===windowRevision});

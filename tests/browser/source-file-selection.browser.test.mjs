@@ -13,6 +13,7 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
     browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,
       args:["--no-sandbox","--disable-dev-shm-usage"]});
     const page=await browser.newPage(),errors=[];
+    const waitForUiIdle=()=>page.waitForFunction(()=>!document.querySelector("#wet-seek").disabled,{timeout:5000});
     page.on("pageerror",error=>errors.push(error.message));
     let ready=false;
     for(let i=0;i<30&&!ready;i++){
@@ -40,17 +41,22 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
 
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
+    await waitForUiIdle();
     await page.click('[data-mode="wet-buffer"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="wet-buffer"]').getAttribute("aria-pressed")==="true",
       {timeout:30000});
     await page.$eval("#source-range-start",element=>{element.value="3";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="source の反復区間を適用");
+    await waitForUiIdle();
     await page.$eval("#source-range-end",element=>{element.value="3.2";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="source の反復区間を適用");
+    await waitForUiIdle();
     await page.$eval("#wet-range-start",element=>{element.value="3";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await waitForUiIdle();
     await page.$eval("#wet-range-end",element=>{element.value="3.2";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await waitForUiIdle();
     await page.$eval("#ir-length",element=>{element.value="0.1";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000})
       .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
@@ -81,14 +87,18 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
     });
     await page.waitForFunction(()=>document.querySelector("#source").value==="file"&&
       document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
+    await waitForUiIdle();
     assert.equal(await page.$eval("#status",element=>element.textContent.includes("長尺逐次再生")),false);
     await page.$eval("#wet-loop-style",element=>{element.value="pingpong";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await waitForUiIdle();
     await page.$eval("#wet-repeat",element=>{element.checked=true;element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await waitForUiIdle();
     await page.$eval("#ir-length",element=>{element.value="12";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
       document.querySelector("#status").textContent.includes("長尺逐次再生"),{timeout:30000})
+    await waitForUiIdle();
       .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
     const progressiveLoop=await page.evaluate(()=>({
       style:document.querySelector("#wet-loop-style").value,

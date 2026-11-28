@@ -539,7 +539,8 @@ for(const [id,select,set] of [["source-file","source",v=>sourceFile=v],["ir-file
       if(revision!==fileReadRevision[select])return;
       set(data);
       if(select==="source")sourceFileRevision++;
-      const opt=$(select).querySelector('[value="file"]');opt.disabled=false;$(select).value="file";
+      const opt=$(select).querySelector('[value="file"]');opt.textContent=select==="source"?"読み込み済み音声":"読み込み済みIR";
+      opt.disabled=false;$(select).value="file";
       requestPreparation();
     }catch(error){if(revision===fileReadRevision[select])message(file.name+" を読み込めません: "+error.message);}
     finally{if(revision===fileReadRevision[select])$(id).value="";}

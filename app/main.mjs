@@ -498,8 +498,9 @@ async function applyPreparation(job,next){
       if(!axis)return [name,{frame}];
       const mapFrame=value=>destinationTimeline.clampFrame(
         destinationTimeline.frameAtTime(previousTimeline.timeAtFrame(value)));
-      return [name,{...axis,frame:mapFrame(axis.frame),
-        rangeStartFrame:mapFrame(axis.rangeStartFrame),rangeEndFrame:mapFrame(axis.rangeEndFrame)}];
+      const rangeStartFrame=Math.min(destinationTimeline.length-1,mapFrame(axis.rangeStartFrame));
+      const rangeEndFrame=Math.max(rangeStartFrame+1,mapFrame(axis.rangeEndFrame));
+      return [name,{...axis,frame:mapFrame(axis.frame),rangeStartFrame,rangeEndFrame}];
     })):undefined;
     if(positions?.source)positions.source.frame=frame;
     let accepted=await loadMode(next,nextMode,{frame,resume,reset:true,positions});

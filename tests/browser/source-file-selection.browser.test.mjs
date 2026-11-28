@@ -4,7 +4,7 @@ import {spawn} from "node:child_process";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
 
-test("source file mode is selectable and cancel returns to the prior source",async()=>{
+test("source file selection and timeline edits preserve usable scrub state",async()=>{
   const port=18769;
   const server=spawn(process.env.PYTHON_BIN||"python",["-m","http.server",String(port),"--bind","127.0.0.1"],
     {stdio:"ignore",windowsHide:true});
@@ -37,6 +37,26 @@ test("source file mode is selectable and cancel returns to the prior source",asy
     assert.equal(await page.evaluate(()=>window.__sourcePickerOpened),true);
     await page.evaluate(()=>document.querySelector("#source-file").dispatchEvent(new Event("cancel")));
     assert.equal(await page.$eval("#source",element=>element.value),"impulse");
+
+    await page.click("#prepare");
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
+    await page.click('[data-mode="wet-buffer"]');
+    await page.waitForFunction(()=>document.querySelector('[data-mode="wet-buffer"]').getAttribute("aria-pressed")==="true",
+      {timeout:30000});
+    await page.$eval("#source-range-start",element=>{element.value="3";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="source の反復区間を適用");
+    await page.$eval("#source-range-end",element=>{element.value="3.2";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="source の反復区間を適用");
+    await page.$eval("#ir-length",element=>{element.value="0.1";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000})
+      .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}`);});
+    const shortenedRange=await page.evaluate(()=>({
+      start:Number(document.querySelector("#source-range-start").value),
+      end:Number(document.querySelector("#source-range-end").value),
+      max:Number(document.querySelector("#source-range-end").max)
+    }));
+    assert.ok(shortenedRange.start<shortenedRange.end,JSON.stringify(shortenedRange));
+    assert.ok(shortenedRange.end<=shortenedRange.max,JSON.stringify(shortenedRange));
     assert.deepEqual(errors,[]);
   }finally{
     await cleanupTestProcesses(browser,[server],"source-file-selection test server");

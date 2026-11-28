@@ -13,7 +13,7 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
     browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,
       args:["--no-sandbox","--disable-dev-shm-usage"]});
     const page=await browser.newPage(),errors=[];
-    const waitForUiIdle=()=>page.waitForFunction(()=>!document.querySelector("#wet-seek").disabled,{timeout:5000});
+    const waitForUiIdle=()=>page.waitForFunction(()=>!document.querySelector("#play").disabled,{timeout:5000});
     page.on("pageerror",error=>errors.push(error.message));
     let ready=false;
     for(let i=0;i<30&&!ready;i++){

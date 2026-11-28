@@ -53,11 +53,11 @@ test("three-minute stereo MP3 uses the bounded progressive Wet reader with PV pl
     await page.waitForFunction(()=>document.querySelector("#wet-wave-panel").hidden===false,{timeout:10000});
     stage="seek independent Source and Wet axes";
     await page.$eval("#source-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("change"));},
-      Math.round(30*44100));
-    await page.waitForFunction(()=>document.querySelector("#source-position").textContent.includes("30."),{timeout:30000});
+      Math.round(165*44100));
+    await page.waitForFunction(()=>document.querySelector("#source-position").textContent.includes("165."),{timeout:30000});
     await page.$eval("#wet-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
-      element.dispatchEvent(new Event("change"));},Math.round(35*44100));
-    await page.waitForFunction(()=>document.querySelector("#wet-position").textContent.includes("35."),{timeout:30000});
+      element.dispatchEvent(new Event("change"));},Math.round(170*44100));
+    await page.waitForFunction(()=>document.querySelector("#wet-position").textContent.includes("170."),{timeout:30000});
     assert.ok(await page.evaluate(()=>window.__progressiveWetModes.includes("pv")),
       JSON.stringify(await page.evaluate(()=>window.__progressiveWetModes)));
     stage="start PV playback";
@@ -69,8 +69,8 @@ test("three-minute stereo MP3 uses the bounded progressive Wet reader with PV pl
     const playing=await page.evaluate(()=>({source:Number(document.querySelector("#source-seek").value),
       wet:Number(document.querySelector("#wet-seek").value),
       renderedFrames:Number(document.querySelector("#status").dataset.renderedFrames)}));
-    assert.ok(playing.source>Math.round(30*44100),JSON.stringify(playing));
-    assert.ok(playing.wet>Math.round(35*44100),JSON.stringify(playing));
+    assert.ok(playing.source>Math.round(165*44100),JSON.stringify(playing));
+    assert.ok(playing.wet>Math.round(170*44100),JSON.stringify(playing));
     assert.ok(playing.renderedFrames>256,JSON.stringify(playing));
 
     stage="freeze Wet while Source continues";

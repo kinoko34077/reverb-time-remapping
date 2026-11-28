@@ -1,0 +1,36 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createProgressiveShiftedSourceReader,createProgressiveSignedComparisonReader} from "../src/progressive-signed-reader.mjs";
+
+function reader(channels,sampleRate=10,maxReadFrames=16){
+  return {sourceFrames:channels[0].length,channelCount:channels.length,sampleRate,maxReadFrames,
+    async read(startFrame,frameCount){
+      return {startFrame,channels:channels.map(channel=>channel.slice(startFrame,startFrame+frameCount))};
+    }};
+}
+
+test("signed Source reader inserts leading silence and preserves bounded range reads",async()=>{
+  const source=reader([Float32Array.of(1,2,3,4)]);
+  const shifted=createProgressiveShiftedSourceReader(source,{originFrame:-2,outputFrames:7,maxReadFrames:4});
+  const first=await shifted.read(0,4),second=await shifted.read(4,3);
+  assert.deepEqual([...first.channels[0],...second.channels[0]],[0,0,1,2,3,4,0]);
+  await assert.rejects(shifted.read(0,5),/上限/);
+});
+
+test("signed comparison aligns Wet to negative origin, mixes Source at its real time, and updates mix live",async()=>{
+  const source=reader([Float32Array.of(10,20,30,40)]);
+  const wet=reader([Float32Array.of(1,2,3,4,5,6)]);
+  const comparison=createProgressiveSignedComparisonReader(source,wet,{originFrame:-2,mix:.5});
+  assert.deepEqual([...(await comparison.read(0,6)).channels[0]],[.5,1,6.5,12,17.5,23]);
+  comparison.setMix(1,"wet");
+  assert.deepEqual([...(await comparison.read(0,6)).channels[0]],[1,2,3,4,5,6]);
+});
+
+test("signed comparison keeps stereo sides and zero pads the source tail",async()=>{
+  const source=reader([Float32Array.of(1,2),Float32Array.of(3,4)]);
+  const wet=reader([Float32Array.of(5,6,7),Float32Array.of(8,9,10)]);
+  const comparison=createProgressiveSignedComparisonReader(source,wet,{originFrame:-1,mix:0});
+  const output=await comparison.read(0,3);
+  assert.deepEqual([...output.channels[0]],[0,1,2]);
+  assert.deepEqual([...output.channels[1]],[0,3,4]);
+});

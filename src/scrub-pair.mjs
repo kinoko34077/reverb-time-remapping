@@ -60,7 +60,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
   }
   let closed=false,running=false,connected=false;
   let wetCalibration=validateCalibration(calibration),calibrationFrame=null,calibrationScale=1;
-  const localLevel=progressiveWet?null:createLocalRMSCalibration(wet.channels,Math.max(1,Math.round(.05*sr)));
+  const localLevel=progressiveWet||wet.source?.read?null:createLocalRMSCalibration(wet.channels,Math.max(1,Math.round(.05*sr)));
   const tracks={},routes=new Set(),stagedRoutes=new Set(),nodes=[],gains=scrubGains(mix,solo);
   const state=()=>Object.fromEntries(Object.entries(tracks).map(([k,t])=>[k,{
     frame:t.config.speed===0?t.anchor:t.frame,speed:t.config.speed,repeat:t.config.repeat,

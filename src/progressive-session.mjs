@@ -2,6 +2,8 @@ import {validatePCM} from "./convolution.mjs";
 import {extractIRWindow} from "./ir-window.mjs";
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
 import {createProgressiveReversePCMReader} from "./progressive-reverse-reader.mjs";
+import {createProgressiveShiftedSourceReader,createProgressiveSignedComparisonReader} from "./progressive-signed-reader.mjs";
+import {createProgressiveWetPCMReader} from "./progressive-wet-reader.mjs";
 import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
 
 const PROGRESSIVE_MODES=new Set(["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"]);
@@ -35,7 +37,8 @@ export function createProgressiveSession(source,ir,{predelay=0,
     spectralKernel.trajectory.outputFrames!==spectralKernel.length))
     throw new RangeError("再合成IRの座標またはchが不正です");
   const window=extractIRWindow(kernel,irWindowSettings);
-  const delayFrames=Math.round(Math.max(0,predelay)*source.sampleRate);
+  const signedDelayFrames=Math.round(predelay*source.sampleRate);
+  const delayFrames=Math.max(0,signedDelayFrames);
   const irFramesAtSourceRate=Math.max(1,Math.round(kernel.channels[0].length*source.sampleRate/kernel.sampleRate));
   const wetOutputFrames=source.sourceFrames+delayFrames+irFramesAtSourceRate-1;
   // Normalized decoded PCM is bounded by one. The shared native preview gain
@@ -60,15 +63,16 @@ export function createProgressiveSession(source,ir,{predelay=0,
     if(mode==="ir-spectral"&&!spectralKernel)throw new Error("IR Spectral kernel is not prepared");
     const selectedKernel=mode==="ir-window"?window:mode==="ir-spectral"?spectralKernel:kernel;
     const selectedIRFrames=Math.max(1,Math.round(selectedKernel.channels[0].length*sampleRate/selectedKernel.sampleRate));
-    const selectedDelay=mode==="reverse"?reverseDelayFrames:Math.round(Math.max(0,predelay)*sampleRate);
-    const outputInterval=mode==="reverse"?reverseInterval:
-      mode==="dry"?interval:{start:0,end:length+selectedDelay+selectedIRFrames-1};
+    const selectedDelay=mode==="reverse"?reverseDelayFrames:signedDelayFrames;
+    const outputInterval=mode==="reverse"?reverseInterval:mode==="dry"?interval:
+      predelay<0?{start:selectedDelay,end:length+selectedDelay+selectedIRFrames-1}:
+        {start:0,end:length+selectedDelay+selectedIRFrames-1};
     const timeline=createComparisonTimeline({interval:outputInterval,sampleRate});
     return createModeOutputContract({mode,timeline,sourceFrames:length,sourceSampleRate:sampleRate,
       irFrames:selectedIRFrames,delayFrames:selectedDelay,sourceRevision,irRevision,mixRevision});
   }
   return Object.freeze({
-    progressive:true,availableModes:AVAILABLE_MODES,source,ir:kernel,length,sampleRate,processingRate,
+    progressive:true,availableModes:AVAILABLE_MODES,source,ir:kernel,length,sampleRate,processingRate,predelay,
     interval,timeline:createComparisonTimeline({interval,sampleRate}),wetOutputFrames,irFrames:kernel.channels[0].length,irSampleRate:kernel.sampleRate,
     irWindow:window.range,irCalibration:window.calibration,irScale:window.scale,
     irSpectral:spectralKernel?.trajectory??null,irSpectralCalibration,irSpectralScale,
@@ -98,6 +102,34 @@ export function createProgressiveSession(source,ir,{predelay=0,
     if(!PROGRESSIVE_MODES.has(mode)&&mode!=="reverse")throw Error("この長尺音源では選択方式の比較準備は未対応です");
       if(!Number.isFinite(mix)||mix<0||mix>1||!["mix","dry","wet"].includes(solo))
         throw new RangeError("無効な試聴比率");
+      if(predelay<0&&mode!=="reverse"){
+        const comparisonMode=mode==="dry"?"normal":mode==="wet-buffer"||mode==="wet-spectral"?"wet-buffer":mode;
+        const timeline=outputFor(comparisonMode).timeline,frameCount=timeline.length,origin=timeline.start;
+        if(mode==="dry"){
+          let reader=outputReaders.get("signed-dry");
+          if(!reader){reader=createProgressiveShiftedSourceReader(source,{originFrame:origin,outputFrames:frameCount});
+            outputReaders.set("signed-dry",reader);}
+          return {source:reader,sourceFrames:frameCount,sampleRate,mode:"signed-dry",origin,predelay};
+        }
+        if(mode==="wet-buffer"||mode==="wet-spectral"){
+          let reader=outputReaders.get("signed-wet");
+          if(!reader){reader=await createProgressiveWetPCMReader(source,kernel,{predelaySeconds:0});
+            outputReaders.set("signed-wet",reader);}
+          return {source:reader,sourceFrames:reader.sourceFrames,sampleRate,mode:"signed-wet",origin,
+            output:outputFor(mode),ir:kernel,mix,solo,predelay};
+        }
+        const selectedKernel=mode==="ir-window"?window:mode==="ir-spectral"?spectralKernel:kernel;
+        if(mode==="ir-spectral"&&!selectedKernel)throw Error("IR Spectral kernel is not prepared");
+        const key=`signed-mix:${mode}`;
+        let reader=outputReaders.get(key);
+        if(!reader){
+          const wetReader=await createProgressiveWetPCMReader(source,selectedKernel,{predelaySeconds:0});
+          reader=createProgressiveSignedComparisonReader(source,wetReader,{originFrame:origin,mix,solo});
+          outputReaders.set(key,reader);
+        }else reader.setMix(mix,solo);
+        return {source:reader,sourceFrames:reader.sourceFrames,sampleRate,mode:"signed-mix",origin,
+          output:outputFor(mode),ir:selectedKernel,mix,solo,predelay};
+      }
       if(mode==="reverse"){
         let reader=outputReaders.get(mode);
         if(!reader){reader=await createProgressiveReversePCMReader(source,kernel,outputFor(mode),

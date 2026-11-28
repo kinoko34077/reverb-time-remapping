@@ -65,6 +65,7 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     }));
     assert.ok(loaded.seekMax>7_800_000,JSON.stringify(loaded));
     assert.equal(loaded.waveMax,loaded.sourceMax,JSON.stringify(loaded));
+    assert.ok(loaded.seekMax>loaded.sourceMax+1,JSON.stringify(loaded));
     assert.equal(loaded.reverseDisabled,false,JSON.stringify(loaded));
     assert.equal(loaded.normalDisabled,false,JSON.stringify(loaded));
     assert.equal(loaded.irWindowDisabled,false,JSON.stringify(loaded));
@@ -223,8 +224,35 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>Number(document.querySelector("#seek").value)===0);
     await page.$eval("#predelay",element=>{element.value="-10";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み:")&&
-      document.querySelector("#status").textContent.includes("負Predelay"),{timeout:30000});
-    assert.equal(await page.$eval('[data-mode="dry"]',button=>button.getAttribute("aria-pressed")),"true");
+      document.querySelector("#status").textContent.includes("長尺逐次再生"),{timeout:30000});
+    assert.equal(await page.$eval('[data-mode="normal"]',button=>button.getAttribute("aria-pressed")),"true");
+    assert.equal(await page.$eval('[data-mode="dry"]',button=>button.getAttribute("aria-pressed")),"false");
+    assert.match(await page.$eval("#time",element=>element.textContent),/^-0\.010 s$/);
+    await page.click("#play");
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    const negativePlayback=await page.evaluate(()=>({
+      renderedFrames:Number(document.querySelector("#status").dataset.renderedFrames),
+      time:document.querySelector("#time").textContent,
+      normal:document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed"),
+      status:document.querySelector("#status").textContent
+    }));
+    assert.ok(negativePlayback.renderedFrames>256,JSON.stringify(negativePlayback));
+    assert.equal(negativePlayback.normal,"true",JSON.stringify(negativePlayback));
+    assert.doesNotMatch(negativePlayback.status,/負Predelay.*Dryへ切替/);
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#time").textContent==="-0.010 s",{timeout:10000});
+    await page.click('[data-mode="wet-buffer"]');
+    await page.waitForFunction(()=>document.querySelector('[data-mode="wet-buffer"]').getAttribute("aria-pressed")==="true",
+      {timeout:30000});
+    assert.equal(await page.$eval("#time",element=>element.textContent),"-0.010 s");
+    const signedAxes=await page.evaluate(()=>({sourceMax:Number(document.querySelector("#source-seek").max),
+      wetMax:Number(document.querySelector("#wet-seek").max)}));
+    assert.equal(signedAxes.sourceMax,signedAxes.wetMax,JSON.stringify(signedAxes));
+    await page.click("#play");
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    assert.ok(Number(await page.$eval("#status",element=>element.dataset.renderedFrames))>128);
+    await page.click("#stop");
+    await page.waitForFunction(()=>document.querySelector("#time").textContent==="-0.010 s",{timeout:10000});
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

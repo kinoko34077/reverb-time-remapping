@@ -13,6 +13,7 @@ import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} fro
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
 let ctx,player,session,mode="dry",appliedMode="dry",busy=false,seeking=false,sourceFile=null,irFile=null;
+let previousGeneratedSource="impulse";
 let sourceFileRevision=0,preparationRevision=0,preparationWork=null,queuedPreparation=null;
 const fileReadRevision={source:0,ir:0};
 const nativeSourceCache=new WeakMap();
@@ -358,8 +359,8 @@ $("wet").addEventListener("blur",applyPendingWetEdit);
 async function loadMode(target,next,options={}){
   if(isScrubMode(next)){
     const sourceFrame=options.frame!==undefined&&next!==appliedMode?options.frame:Math.round(player.state.position);
-    const positions=options.reset?{}:{...savedAxes,
-      source:{...savedAxes.source,frame:sourceFrame}};
+    const positions=options.positions??(options.reset?{}:{...savedAxes,
+      source:{...savedAxes.source,frame:sourceFrame}});
     const mix=binding.value,solo=$("solo").value;
     const dry=target.progressive?await target.select("dry",mix,solo):target.signals.dry;
     const wet=target.progressive?await target.select(next,mix,solo):target.signals.normal;
@@ -408,6 +409,7 @@ function preparationJob(revision){
 }
 function requestPreparation(){
   const revision=++preparationRevision;
+  status.dataset.prepared="false";
   queuedPreparation=null;cancelWindowRequests();spectralWorker.cancel();
   let job;
   try{job=preparationJob(revision);}
@@ -488,21 +490,41 @@ async function applyPreparation(job,next){
     const destinationTimeline=outputTimeline(next,nextMode);
     const frame=sourceChanged||stoppedSinceRequest?0:
       destinationTimeline.clampFrame(destinationTimeline.frameAtTime(previousTime));
-    let accepted=await loadMode(next,nextMode,{frame,resume,reset:true});
+    const previousTimeline=activeTimeline??session?.timeline;
+    const preserveAxes=!sourceChanged&&!stoppedSinceRequest&&previousTimeline&&
+      isScrubMode(appliedMode)&&isScrubMode(nextMode);
+    const positions=preserveAxes?Object.fromEntries(["source","wet"].map(name=>{
+      const axis=savedAxes[name];
+      if(!axis)return [name,{frame}];
+      const signedOutput=next.progressive&&next.predelay<0;
+      const axisLength=signedOutput?destinationTimeline.length:
+        name==="wet"&&next.progressive?next.wetOutputFrames:next.length;
+      const mapFrame=value=>Math.min(axisLength,
+        Math.max(0,destinationTimeline.frameAtTime(previousTimeline.timeAtFrame(value))));
+      const rangeStartFrame=Math.min(axisLength-1,mapFrame(axis.rangeStartFrame));
+      const rangeEndFrame=Math.max(rangeStartFrame+1,mapFrame(axis.rangeEndFrame));
+      const mapped={...axis,frame:mapFrame(axis.frame),rangeStartFrame,rangeEndFrame};
+      if(next.progressive&&mapped.loopStyle==="pingpong"){
+        mapped.loopStyle="repeat";mapped.returning=false;
+      }
+      return [name,mapped];
+    })):undefined;
+    if(positions?.source)positions.source.frame=frame;
+    let accepted=await loadMode(next,nextMode,{frame,resume,reset:true,positions});
     if(!accepted&&stopRevision!==stopToken)
-      accepted=await loadMode(next,nextMode,{frame:0,resume:false,reset:true});
+      accepted=await loadMode(next,nextMode,{frame:0,resume:false,reset:true,positions:{}});
     if(!accepted)return;
     if(stopRevision!==stopToken)await player.stop();
     mode=appliedMode=nextMode;
     wetApplyRequested=false;clearTimeout(wetApplyTimer);wetApplyTimer=null;
     const priorSession=session,priorProgressive=session?.progressive?session.source:null;
     const priorReader=activeSourceReader,waveSourceChanged=sourceChanged||activeWaveSource!==job.waveSource;
-    session=next;appliedSourceKey=job.sourceKey;appliedSourceType=job.sourceType;savedAxes={};pendingWave=null;
+    session=next;appliedSourceKey=job.sourceKey;appliedSourceType=job.sourceType;savedAxes=positions??{};pendingWave=null;
     if(priorSession&&priorSession!==next)priorSession.dispose?.();
     activeWaveSource=job.waveSource;
     activeSourceReader=job.sourceType==="file"&&typeof job.source?.read==="function"?job.source:null;
     if(queuedWindow?.mode==="ir-spectral")queuedWindow={...queuedWindow,settings:readSpectral()};
-    syncComparisonRange(next,{reset:true});show(player.state.position);
+    syncComparisonRange(next,{reset:!preserveAxes});show(player.state.position);
     if(waveSourceChanged)wave.setSource(job.waveSource,next);
     wave.setInterval({interval:activeTimeline});
     if(activeIRKey!==job.irKey){activeIRKey=job.irKey;irWave.setIR(job.ir);}
@@ -516,7 +538,14 @@ async function applyPreparation(job,next){
     else if(priorProgressive&&priorProgressive!==next.source&&priorProgressive!==sourceFile)
       priorProgressive.dispose();
     for(const name of ["source","wet"]){
-      $(name+"-speed").value="1";$(name+"-repeat").checked=false;$(name+"-loop-style").value="repeat";
+      const axis=positions?.[name];
+      $(name+"-speed").value=String(axis?.speed??1);
+      $(name+"-repeat").checked=axis?.repeat??false;
+      $(name+"-loop-style").value=axis?.loopStyle??"repeat";
+      if(axis){
+        $(name+"-range-start").value=String(destinationTimeline.timeAtFrame(axis.rangeStartFrame));
+        $(name+"-range-end").value=String(destinationTimeline.timeAtFrame(axis.rangeEndFrame));
+      }
     }
     showAxes(player.state.axes);showCalibration(player.state.calibration);
     wetWave.setSignal(isScrubMode(nextMode)?player.state.wetSignal:null);
@@ -528,11 +557,19 @@ async function applyPreparation(job,next){
   });
 }
 $("prepare").onclick=requestPreparation;
-$("source").onchange=()=>{fileReadRevision.source++;requestPreparation();};
+$("source").onchange=()=>{
+  const selected=$("source").value;
+  if(selected==="file"&&!sourceFile){$("source-file").click();return;}
+  if(selected!=="file")previousGeneratedSource=selected;
+  fileReadRevision.source++;requestPreparation();
+};
 $("ir").onchange=()=>{fileReadRevision.ir++;requestPreparation();};
 $("frequency").onchange=()=>{if($("source").value!=="file")requestPreparation();};
 $("ir-length").onchange=()=>{if($("ir").value!=="file")requestPreparation();};
 $("predelay").onchange=requestPreparation;
+$("source-file").addEventListener("cancel",()=>{
+  if(!sourceFile&&$("source").value==="file")$("source").value=previousGeneratedSource;
+});
 for(const [id,select,set] of [["source-file","source",v=>sourceFile=v],["ir-file","ir",v=>irFile=v]]){
   $(id).onchange=async()=>{
     const revision=++fileReadRevision[select];
@@ -547,7 +584,10 @@ for(const [id,select,set] of [["source-file","source",v=>sourceFile=v],["ir-file
       const opt=$(select).querySelector('[value="file"]');opt.textContent=select==="source"?"読み込み済み音声":"読み込み済みIR";
       opt.disabled=false;$(select).value="file";
       requestPreparation();
-    }catch(error){if(revision===fileReadRevision[select])message(file.name+" を読み込めません: "+error.message);}
+    }catch(error){if(revision===fileReadRevision[select]){
+      if(select==="source"&&!sourceFile&&$("source").value==="file")$("source").value=previousGeneratedSource;
+      message(file.name+" を読み込めません: "+error.message);
+    }}
     finally{if(revision===fileReadRevision[select])$(id).value="";}
   };
 }

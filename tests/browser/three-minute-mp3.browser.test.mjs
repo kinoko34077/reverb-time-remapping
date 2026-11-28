@@ -30,9 +30,17 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       fileInputLabel:document.querySelector("#source-file").labels[0].textContent
     }));
     assert.equal(beforeImport.fileInputDisabled,false,JSON.stringify(beforeImport));
-    assert.equal(beforeImport.fileOptionDisabled,true,JSON.stringify(beforeImport));
-    assert.match(beforeImport.fileOptionText,/ファイル選択後/);
-    assert.match(beforeImport.fileInputLabel,/読み込む/);
+    assert.equal(beforeImport.fileOptionDisabled,false,JSON.stringify(beforeImport));
+    assert.match(beforeImport.fileOptionText,/音声ファイルを選ぶ/);
+    assert.match(beforeImport.fileInputLabel,/ファイルを選ぶ/);
+    await page.evaluate(()=>{
+      const input=document.querySelector("#source-file");
+      input.click=()=>{window.__sourcePickerOpened=true;};
+    });
+    await page.select("#source","file");
+    assert.equal(await page.evaluate(()=>window.__sourcePickerOpened),true);
+    await page.evaluate(()=>document.querySelector("#source-file").dispatchEvent(new Event("cancel")));
+    assert.equal(await page.$eval("#source",element=>element.value),"impulse");
     await page.click('[data-mode="reverse"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="reverse"]').getAttribute("aria-pressed")==="true");
     await page.evaluate(async()=>{
@@ -97,6 +105,21 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     const axisBounds=await page.evaluate(()=>({sourceMax:Number(document.querySelector("#source-seek").max),
       wetMax:Number(document.querySelector("#wet-seek").max)}));
     assert.ok(axisBounds.wetMax>axisBounds.sourceMax,JSON.stringify(axisBounds));
+    const wetTailRange={start:180.5,end:181.2};
+    await page.$eval("#wet-range-start",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.start);
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.$eval("#wet-range-end",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.end);
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.click("#prepare");
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
+    const retainedWetTailRange=await page.evaluate(()=>({
+      start:Number(document.querySelector("#wet-range-start").value),
+      end:Number(document.querySelector("#wet-range-end").value),
+      max:Number(document.querySelector("#wet-range-end").max)
+    }));
+    assert.ok(retainedWetTailRange.start>180&&retainedWetTailRange.start<retainedWetTailRange.end,
+      JSON.stringify(retainedWetTailRange));
+    assert.ok(retainedWetTailRange.end<=retainedWetTailRange.max,JSON.stringify(retainedWetTailRange));
     await page.$eval("#source-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("change"));},
       Math.round(150*44100));
     await page.waitForFunction(()=>document.querySelector("#source-position").textContent.includes("150."),{timeout:30000});

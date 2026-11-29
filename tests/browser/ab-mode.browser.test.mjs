@@ -4,7 +4,7 @@ import {spawn} from "node:child_process";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
 
-test("A/B selects switch the existing modes without changing comparison settings",async()=>{
+test("A/B assignment reuses mode choice and switches without changing comparison settings",async()=>{
   const port=18768,server=spawn(process.env.PYTHON_BIN||"python3",["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
   let browser;
   try{
@@ -20,10 +20,11 @@ test("A/B selects switch the existing modes without changing comparison settings
     assert.ok(ready);
     await page.select("#source","sine");await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled);
-    await page.click(".ab-configuration summary");
-    assert.equal(await page.$eval("#ab-a-mode",element=>element.value),"dry");
-    assert.equal(await page.$eval("#ab-b-mode",element=>element.value),"normal");
     assert.match(await page.$eval("#ab-state",element=>element.textContent),/A: Dry \/ B: Normal/);
+    assert.equal(await page.$("#ab-a-mode"),null);
+    assert.equal(await page.$("#ab-b-mode"),null);
+    assert.equal(await page.$eval("#ab-listen-a",element=>getComputedStyle(element).visibility),"visible");
+    assert.equal(await page.$eval("#ab-listen-b",element=>getComputedStyle(element).visibility),"visible");
     const mix=await page.$eval("#wet",element=>element.value);
 
     await page.click("#ab-listen-b");
@@ -42,10 +43,22 @@ test("A/B selects switch the existing modes without changing comparison settings
     assert.equal(await page.$eval("#wet",element=>element.value),mix);
     assert.equal(await page.$eval("#source",element=>element.value),"sine");
 
-    await page.focus("#ab-a-mode");await page.keyboard.press("ArrowDown");await page.keyboard.press("Enter");
-    assert.equal(await page.$eval("#ab-a-mode",element=>element.value),"reverse");
-    await page.focus("#ab-listen-a");await page.keyboard.press("Enter");
+    await page.click('[data-mode="reverse"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="reverse"]').getAttribute("aria-pressed")==="true");
+    await page.waitForFunction(()=>!document.querySelector("#ab-assign-a").disabled);
+    await page.click(".ab-configuration summary");
+    await page.focus("#ab-assign-a");await page.keyboard.press("Enter");
+    assert.match(await page.$eval("#ab-state",element=>element.textContent),/A: Reverse \/ B: Normal/);
+    await page.click('[data-mode="normal"]');
+    await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true");
+    await page.waitForFunction(()=>!document.querySelector("#ab-assign-a").disabled);
+    await page.click("#ab-assign-a");
+    assert.match(await page.$eval("#ab-state",element=>element.textContent),/A: Normal \/ B: Reverse/);
+    await page.click("#ab-listen-b");
+    await page.waitForFunction(()=>document.querySelector('[data-mode="reverse"]').getAttribute("aria-pressed")==="true");
+    assert.equal(await page.$eval("#ab-listen-b",element=>element.getAttribute("aria-pressed")),"true");
+    await page.focus("#ab-listen-a");await page.keyboard.press("Enter");
+    await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true");
     assert.equal(await page.$eval("#ab-listen-a",element=>element.getAttribute("aria-pressed")),"true");
     assert.equal(await page.$eval("#wet",element=>element.value),mix);
     assert.equal(await page.$eval("#source",element=>element.value),"sine");

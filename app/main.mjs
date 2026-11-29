@@ -308,15 +308,15 @@ function controls(){
   for(const id of ["source","source-file","ir","ir-file","frequency","ir-length","predelay","ir-window-start","ir-window-length","ir-calibration","prepare","wet","solo"])$(id).disabled=busy;
   for(const b of document.querySelectorAll("[data-mode]")){b.disabled=busy||!session||!session.availableModes.includes(b.dataset.mode);b.setAttribute("aria-pressed",String(b.dataset.mode===appliedMode));}
   const available=mode=>!!session&&session.availableModes.includes(mode);
-  for(const slot of ["a","b"]){
-    const other=slot==="a"?"b":"a",select=$("ab-"+slot+"-mode"),button=$("ab-listen-"+slot);
-    select.disabled=busy;
-    for(const option of select.options)option.disabled=(session?.progressive&&!available(option.value))||option.value===abModes[other];
-    button.disabled=busy||!available(abModes[slot]);
-    button.setAttribute("aria-pressed",String(!!session&&appliedMode===abModes[slot]));
-  }
   const describe=mode=>document.querySelector(`[data-mode="${mode}"]`)?.textContent.trim()??mode;
-  $("ab-state").textContent=`${session?`現在 ${describe(appliedMode)}`:"未準備"} / A: ${describe(abModes.a)} / B: ${describe(abModes.b)}`;
+  for(const slot of ["a","b"]){
+    const button=$("ab-listen-"+slot),assign=$("ab-assign-"+slot),label=slot.toUpperCase();
+    button.disabled=busy||!available(abModes[slot]);
+    button.textContent=`${label}: ${describe(abModes[slot])}を聴く`;
+    button.setAttribute("aria-pressed",String(!!session&&appliedMode===abModes[slot]));
+    assign.disabled=busy||!available(appliedMode);
+  }
+  $("ab-state").textContent=`${session?`現在: ${describe(appliedMode)}`:"未準備"} / A: ${describe(abModes.a)} / B: ${describe(abModes.b)}`;
   $("play").disabled=busy||!session||stopping;
   for(const id of ["pause","seek"])$(id).disabled=busy||!session;
   $("stop").disabled=!session;
@@ -382,15 +382,13 @@ async function audio(){
 }
 const binding=createWetMixBinding();
 for(const slot of ["a","b"]){
-  const select=$("ab-"+slot+"-mode");
-  for(const button of document.querySelectorAll("[data-mode]")){
-    const option=document.createElement("option");option.value=button.dataset.mode;option.textContent=button.textContent.trim();select.add(option);
-  }
-  select.value=abModes[slot];
-  select.onchange=()=>{
-    const other=slot==="a"?"b":"a",otherSelect=$("ab-"+other+"-mode"),previous=abModes[slot];
-    if(select.value===abModes[other])otherSelect.value=previous;
-    abModes[slot]=select.value;abModes[other]=otherSelect.value;controls();
+  $("ab-assign-"+slot).onclick=()=>{
+    if(!session||busy||!session.availableModes.includes(appliedMode))return;
+    const other=slot==="a"?"b":"a",previous=abModes[slot];
+    if(appliedMode===abModes[other])abModes[other]=previous;
+    abModes[slot]=appliedMode;controls();
+    const describe=mode=>document.querySelector(`[data-mode="${mode}"]`)?.textContent.trim()??mode;
+    message(`A/Bを更新: A ${describe(abModes.a)} / B ${describe(abModes.b)}`);
   };
   $("ab-listen-"+slot).onclick=()=>run(()=>choose(abModes[slot]));
 }

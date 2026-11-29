@@ -264,6 +264,32 @@ test("real Wet Buffer/PV Worklets keep independent axes and non-DC freeze output
     const sourceHeld=await pos("source");await page.mouse.up();await page.click("#pause");await enabled();
     assert.equal(await pos("source"),sourceHeld,"Wet waveform drag leaves the held Source frame unchanged");
     assert.equal(await page.$eval("#source-speed",el=>Number(el.value)),0);
+    await field("source-speed",1);
+    await page.$eval("#wave-detail",el=>el.addEventListener("pointerdown",event=>{window.__wavePointerId=event.pointerId;},{once:true}));
+    await page.$eval("#wave-detail",el=>el.scrollIntoView({block:"center"}));
+    const cancelDrag=await page.evaluate(()=>{
+      const c=document.querySelector("#wave-detail"),r=c.getBoundingClientRect();
+      const markers=["#wave-a-marker","#wave-b-marker"].map(selector=>{
+        const marker=document.querySelector(selector),m=marker.getBoundingClientRect();
+        return getComputedStyle(marker).display==="none"?-Infinity:m.x+m.width/2;
+      });
+      const x=[.08,.2,.32,.44,.56,.68,.8,.92].map(f=>r.left+r.width*f)
+        .sort((a,b)=>Math.min(...markers.map(m=>Math.abs(b-m)))-Math.min(...markers.map(m=>Math.abs(a-m))))[0];
+      return {x,y:r.y+r.height/2,w:r.width};
+    });
+    const beforeCancel=await pos("source");
+    await page.mouse.move(cancelDrag.x,cancelDrag.y);await page.mouse.down();
+    await page.mouse.move(cancelDrag.x+cancelDrag.w*.08,cancelDrag.y,{steps:5});
+    await page.waitForFunction(before=>Number(document.querySelector("#source-seek").value)!==before,
+      {timeout:3000},beforeCancel);
+    await audible();
+    const pointerId=await page.evaluate(()=>window.__wavePointerId);
+    await page.$eval("#wave-detail",(el,id)=>el.dispatchEvent(new PointerEvent("pointercancel",
+      {bubbles:true,pointerId:id,pointerType:"mouse"})),pointerId);
+    await new Promise(resolve=>setTimeout(resolve,180));
+    const afterCancel=await pos("source");await new Promise(resolve=>setTimeout(resolve,180));
+    await page.mouse.up();
+    assert.equal(await pos("source"),afterCancel,"cancel returns to the pre-gesture paused state");
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}

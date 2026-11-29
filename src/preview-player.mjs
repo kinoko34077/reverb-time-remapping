@@ -40,7 +40,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   function beginWaveGesture(name){
     ensure();if(!["source","wet"].includes(name))throw new RangeError("波形スクラブ軸が不正です");
-    const gesture=gestureFor(name);
+    const gesture=gestureFor(name);gesture.wasRunning=running;
     ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);gesture.raf=0;
     armedWaveGestures.add(name);
   }
@@ -126,7 +126,15 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       gesture.inFlight=work;
       try{return await work;}finally{if(gesture.inFlight===work)gesture.inFlight=null;}
     }
-    if(phase==="cancel")return cancelWaveGesture(name);
+    if(phase==="cancel"){
+      const wasRunning=gesture.wasRunning,target=current;
+      await cancelWaveGesture(name);
+      if(!wasRunning&&running&&target&&target===current){
+        const receipt=await target.pause();
+        if(target===current&&!disposed){position=receipt?.sourceFrame??position;running=false;report({phase:"accepted"});}
+      }
+      return;
+    }
     const from=scaleScrubInertia(releaseScrubSpeed(speed,0));
     const requested=requestedSpeed(name),duration=scrubReturnDuration(from,1),started=performance.now();
     const tick=async()=>{

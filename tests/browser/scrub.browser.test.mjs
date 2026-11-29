@@ -246,7 +246,11 @@ test("real Wet Buffer/PV Worklets keep independent axes and non-DC freeze output
       {timeout:2000},beforeGesture.source);
     assert.notEqual(await pos("source"),beforeGesture.source,"Source waveform drag changes the live Source frame");
     assert.equal(await pos("wet"),beforeGesture.wet,"Source waveform drag leaves the held Wet frame unchanged");
-    await audible();await page.mouse.up();await page.click("#pause");await enabled();
+    await audible();await page.mouse.up();
+    const afterRelease=await pos("source");
+    await page.waitForFunction(before=>Number(document.querySelector("#source-seek").value)>before+128,
+      {timeout:3000},afterRelease);
+    await page.click("#pause");await enabled();
     assert.equal(await page.$eval("#source-speed",el=>Number(el.value)),.75,"temporary drag speed must not overwrite the control");
     assert.equal(await page.$eval("#wet-speed",el=>Number(el.value)),0);
     await field("source-speed",0);await page.click("#play");await enabled();
@@ -290,6 +294,46 @@ test("real Wet Buffer/PV Worklets keep independent axes and non-DC freeze output
     const afterCancel=await pos("source");await new Promise(resolve=>setTimeout(resolve,180));
     await page.mouse.up();
     assert.equal(await pos("source"),afterCancel,"cancel returns to the pre-gesture paused state");
+
+    await page.click("#play");await enabled();
+    const beforeHold=await pos("source");
+    await page.waitForFunction(before=>Number(document.querySelector("#source-seek").value)>before+128,
+      {timeout:3000},beforeHold);
+    const holdPoint=await page.evaluate(()=>{
+      const c=document.querySelector("#wave-detail"),r=c.getBoundingClientRect();
+      const markers=["#wave-a-marker","#wave-b-marker"].map(selector=>{
+        const marker=document.querySelector(selector),m=marker.getBoundingClientRect();
+        return getComputedStyle(marker).display==="none"?-Infinity:m.x+m.width/2;
+      });
+      const x=[.08,.2,.32,.44,.56,.68,.8,.92].map(f=>r.left+r.width*f)
+        .sort((a,b)=>Math.min(...markers.map(m=>Math.abs(b-m)))-Math.min(...markers.map(m=>Math.abs(a-m))))[0];
+      return {x,y:r.y+r.height/2};
+    });
+    await page.mouse.move(holdPoint.x,holdPoint.y);await page.mouse.down();
+    await new Promise(resolve=>setTimeout(resolve,180));
+    const heldAt=await pos("source");await new Promise(resolve=>setTimeout(resolve,180));
+    assert.ok(Math.abs(await pos("source")-heldAt)<=512,"stationary press freezes the active Source axis");
+    await page.mouse.up();
+    await page.waitForFunction(before=>Number(document.querySelector("#source-seek").value)>before+128,
+      {timeout:3000},heldAt);
+    await page.click("#pause");await enabled();
+
+    const cdp=await page.createCDPSession();
+    await page.$eval("#wave-detail",el=>el.scrollIntoView({block:"center"}));
+    const pinchPoint=await page.$eval("#wave-detail",el=>{
+      const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width};
+    });
+    const beforePinch=await pos("source"),left=pinchPoint.x-pinchPoint.w*.08,right=pinchPoint.x+pinchPoint.w*.08;
+    const touch=(x,id)=>({x,y:pinchPoint.y,id,radiusX:5,radiusY:5,force:1});
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[touch(left,1),touch(right,2)]});
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[touch(left+12,1),touch(right+12,2)]});
+    await page.waitForFunction(before=>Number(document.querySelector("#source-seek").value)!==before,
+      {timeout:3000},beforePinch);
+    await audible();
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[touch(left+12,1)]});
+    await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+    await page.click("#pause");await enabled();
+    await cdp.detach();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}

@@ -30,7 +30,7 @@ export async function readWetOverviewPeak(reader,start,end,{isCurrent=()=>true}=
 
 // The waveform reads the same bounded Wet source used by playback. Wet frame
 // zero is its own output origin and may extend past the Source's final frame.
-export function createWetWaveView({getFrame,onSeek,onStart=()=>{},onScrubMotion=()=>{}}){
+export function createWetWaveView({getFrame,onSeek,onStart=()=>{},onGestureState=()=>{},onScrubMotion=()=>{}}){
   const $=id=>document.getElementById(id);
   const canvas=$("wet-wave-detail"),wrap=$("wet-wave-detail-wrap"),panel=$("wet-wave-panel");
   let signal=null,signalIdentity=null,waveSource=null,request=null,closed=false,
@@ -65,7 +65,7 @@ export function createWetWaveView({getFrame,onSeek,onStart=()=>{},onScrubMotion=
       onScrubMotion(speed,phase,gestureFrame);
       if(phase==="cancel")gestureFrame=null;
     },
-    onScrubState:active=>{gesture=active;if(!active)request=null;},
+    onScrubState:active=>{gesture=active;if(!active)request=null;onGestureState(active);},
     onAB:()=>({a:-length()-1,b:2*length()+1,enabled:false})
   });
   const resize=new ResizeObserver(()=>{if(!closed)editor.refresh(true);});resize.observe(wrap);

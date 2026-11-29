@@ -44,18 +44,22 @@ const wave=createSourceWaveView({
     if(!session||!isScrubMode(appliedMode))return;
     pendingWave={session,mode:appliedMode,edge,frame};pumpWave();
   },
-  onStart:()=>{player?.beginWaveGesture("source");void startWaveGesturePlayback("source").catch(error=>message("波形試聴を開始できません: "+error.message));},
+  onGestureState:active=>{if(active)player?.beginWaveGesture("source");},
   onScrubMotion:(speed,phase,frame)=>{
     if(!session)return;
+    if(phase==="move"&&!player?.state.running)
+      void startWaveGesturePlayback("source").catch(error=>message("波形試聴を開始できません: "+error.message));
     pendingWave={session,mode:appliedMode,frame,speed,phase};pumpWave();
   }
 });
 const wetWave=createWetWaveView({
   getFrame:()=>player?.state.axes?.wet?.frame??0,
   onSeek:frame=>{if(!session)return;pendingWetWave={session,mode:appliedMode,frame};pumpWetWave();},
-  onStart:()=>{player?.beginWaveGesture("wet");void startWaveGesturePlayback("wet").catch(error=>message("Wet波形試聴を開始できません: "+error.message));},
+  onGestureState:active=>{if(active)player?.beginWaveGesture("wet");},
   onScrubMotion:(speed,phase,frame)=>{
     if(!session)return;
+    if(phase==="move"&&!player?.state.running)
+      void startWaveGesturePlayback("wet").catch(error=>message("Wet波形試聴を開始できません: "+error.message));
     pendingWetWave={session,mode:appliedMode,frame,speed,phase};pumpWetWave();
   }
 });

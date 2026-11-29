@@ -1,7 +1,7 @@
 import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
 // One persistent editor instance. It displays material-local frames, while
 // the player owns the signed comparison coordinates. No duplicated gestures.
-export function createSourceWaveView({getFrame,getRange,onSeek,onRange,onStart=()=>{},onScrubMotion=()=>{}}){
+export function createSourceWaveView({getFrame,getRange,onSeek,onRange,onStart=()=>{},onGestureState=()=>{},onScrubMotion=()=>{}}){
   const $=id=>document.getElementById(id);
   const canvas=$("wave-detail"),wrap=$("wave-detail-wrap");
   let source=null,interval=null,request=null,gesture=false,gestureFrame=null,closed=false;
@@ -30,7 +30,7 @@ export function createSourceWaveView({getFrame,getRange,onSeek,onRange,onStart=(
       onScrubMotion(speed,phase,gestureFrame);
       if(phase==="cancel")gestureFrame=null;
     },
-    onScrubState:active=>{gesture=active;if(!active)request=null;},
+    onScrubState:active=>{gesture=active;if(!active)request=null;onGestureState(active);},
     onAB:(edge,frame)=>{
       const range=getRange(),n=length();
       if(edge&&range&&source){onRange(edge,Math.round(frame)+offset());}

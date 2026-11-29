@@ -78,6 +78,36 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     }
     return receipt;
   }
+  async function applyWaveGestureSpeed(name,speed,gesture){
+    const target=current;
+    if(!target||!currentSignal)throw Error("比較音が準備されていません");
+    let receipt;
+    if(typeof target.setScrubAxisSpeed==="function"){
+      receipt=await target.setScrubAxisSpeed(name,speed);
+      if(target===current&&!receipt?.stale){
+        position=target.axes?.source?.frame??position;report({phase:"wave-scrub",axis:name});
+      }
+      gesture.speed=speed;return receipt;
+    }
+    if(name!=="source"||typeof target.setSpeed!=="function"||
+       typeof target.setLoopConfiguration!=="function")
+      throw Error("この再生方式では波形速度の連続復帰を利用できません");
+    const length=gestureLength(name);
+    if(length<1)throw new RangeError("波形スクラブ範囲がありません");
+    const frame=Math.max(0,Math.min(length-1,Math.round(gesture.frame)));
+    const plan=axisPlan({frame,speed,rangeStartFrame:0,rangeEndFrame:length},
+      length,currentSignal.sampleRate,"raw");
+    if(!gesture.loop||gesture.loop.a!==plan.a||gesture.loop.b!==plan.b||gesture.loop.enabled!==plan.loop){
+      await target.setLoopConfiguration(plan.a,plan.b,plan.loop);
+      gesture.loop={a:plan.a,b:plan.b,enabled:plan.loop};
+    }
+    receipt=await target.setSpeed(plan.speed);
+    if(target===current&&!receipt?.stale){
+      position=receipt?.sourceFrame??target.latest?.sourceFrame??position;
+      gesture.frame=position;report({phase:"wave-scrub",axis:name});
+    }
+    gesture.speed=speed;return receipt;
+  }
   async function restoreWaveGesture(name,gesture){
     if(gesture.speed===null)return;
     const target=current;if(!target)return;
@@ -141,7 +171,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       if(token!==gesture.token)return;
       const elapsed=performance.now()-started;
       const next=returnToPlaySpeed(from,requested,elapsed,duration);
-      const work=applyWaveGesture(name,gesture.frame,next,gesture);gesture.inFlight=work;
+      const work=applyWaveGestureSpeed(name,next,gesture);gesture.inFlight=work;
       try{await work;}catch(error){if(token===gesture.token){report({error:error.message});await cancelWaveGesture(name);}return;}
       finally{if(gesture.inFlight===work)gesture.inFlight=null;}
       if(token!==gesture.token)return;

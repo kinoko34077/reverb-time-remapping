@@ -2,6 +2,8 @@ import {createProgressivePCMCache} from "../shared/atf/progressive-source-cache.
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {validatePCM} from "./convolution.mjs";
 
+const SOURCE_PRIORITY_BY_CACHE_RANK=Object.freeze({0:"background",2:"playback",3:"scrub"});
+
 function throwIfAborted(signal){
   if(signal?.aborted){
     const error=Error("PCM window decode aborted");
@@ -47,7 +49,7 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
   if(!Number.isSafeInteger(outputFrames)||outputFrames<source.sourceFrames)
     throw new RangeError("Wet参照の出力範囲が不正です");
 
-  async function renderWindow(start,length,{signal:abortSignal}={}){
+  async function renderWindow(start,length,{signal:abortSignal,priority=0}={}){
     throwIfAborted(abortSignal);
     const result=Array.from({length:channels},()=>new Float32Array(length));
     const inputStart=Math.max(0,start-delayFrames-(matched.channels[0].length-1));
@@ -57,7 +59,10 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
     const maxSourceRead=source.maxReadFrames??windowFrames*4;
     for(let offset=0;offset<inputEnd-inputStart;){
       const count=Math.min(maxSourceRead,inputEnd-inputStart-offset);
-      const read=await source.read(inputStart+offset,count,{priority:"scrub"});
+      // Keep the original Source cache's scheduling contract. Wet playback is
+      // a playback read; only an actual Wet scrub should preempt playback.
+      const sourcePriority=SOURCE_PRIORITY_BY_CACHE_RANK[priority]??"background";
+      const read=await source.read(inputStart+offset,count,{priority:sourcePriority});
       if(read?.startFrame!==inputStart+offset||read.channels?.length!==source.channelCount||
          !read.channels.every(channel=>channel instanceof Float32Array&&channel.length===count))
         throw Error("Wet参照のSource PCM範囲が不正です");

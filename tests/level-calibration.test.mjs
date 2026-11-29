@@ -35,5 +35,13 @@ test("bounded progressive calibration measures the selected Source/Wet second",a
   assert.deepEqual(offsetMeasurement.windowStarts,[45]);
   assert.equal(offsetMeasurement.scale,2);
   assert.deepEqual(offsetWet.reads,[{startFrame:52,frameCount:10,priority:"playback"}]);
+  const noOverlapSource=makeReader(Float32Array.from({length:100},()=>1));
+  const noOverlapWet=makeReader(Float32Array.from({length:100},()=>.5));
+  const noOverlap=await measureProgressiveRMSCorrection(noOverlapSource,noOverlapWet,
+    {windowFrames:10,centerFrame:50,wetFrameOffset:100,priority:"playback"});
+  assert.equal(noOverlap.scale,1,"nonoverlapping signed Wet keeps its natural level");
+  assert.equal(noOverlap.noOverlap,true);
+  assert.equal(noOverlap.sampleCount,0);
+  assert.deepEqual(noOverlapSource.reads,[]);assert.deepEqual(noOverlapWet.reads,[]);
   assert.equal(rmsCorrection(0,1),1,"silent reference does not attenuate a valid signal");
 });

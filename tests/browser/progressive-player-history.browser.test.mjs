@@ -21,10 +21,16 @@ test("progressive replacement and resume restore convolution at the final transp
     const result=await page.evaluate(async()=>{
       const {createPreviewPlayer}=await import("/src/preview-player.mjs");
       const ctx=new AudioContext();await ctx.resume();
-      const createBufferSource=ctx.createBufferSource.bind(ctx),historyStarts=[];
+      const createBufferSource=ctx.createBufferSource.bind(ctx),historyStarts=[],historyGains=[],historyGainUpdates=[];
       ctx.createBufferSource=()=>{
-        const node=createBufferSource(),start=node.start.bind(node);
+        const node=createBufferSource(),start=node.start.bind(node),connect=node.connect.bind(node);
         node.start=(...args)=>{if(args.length>1)historyStarts.push(args);return start(...args);};
+        node.connect=target=>{
+          if(target?.gain){const param=target.gain,setTarget=param.setTargetAtTime.bind(param);
+            param.setTargetAtTime=(value,...args)=>{historyGainUpdates.push(value);return setTarget(value,...args);};
+            historyGains.push(param);}
+          return connect(target);
+        };
         return node;
       };
       const createGain=ctx.createGain.bind(ctx),routeMuteTargets=[];
@@ -86,9 +92,15 @@ test("progressive replacement and resume restore convolution at the final transp
       await entered;
       const stopMutedBeforeReplacement=routeMuteTargets.includes(0)&&!bridges.at(-1).latest.running;
       releaseBridgeCreation();holdNextBridge=false;await stopping;
+      const stoppedFrame=player.state.position;
+      const calibratedSignal={...signal,wetCalibrationScale:3};
+      await player.load(calibratedSignal,1,{frame:12000,resume:true,reset:true});
+      const calibratedHistoryGainBefore=historyGains.at(-1)?.value;
+      player.setMix(.25,"mix");
+      const calibratedHistoryGainAfter=historyGainUpdates.at(-1);
       const result={restored,seekTargets,playingDuringRestore,historyStarts,replacementFrame,pauseFrame,readsBeforeResume,
         readsAfterResume,bridgesBeforePause:beforePause,bridgesAfterResume:afterResume,resumeHistoryFrame,
-        resumedFrame,stopMutedBeforeReplacement,stoppedFrame:player.state.position};
+        resumedFrame,stopMutedBeforeReplacement,stoppedFrame,calibratedHistoryGainBefore,calibratedHistoryGainAfter};
       player.dispose();await ctx.close();return result;
     });
     assert.ok(result.replacementFrame>0,JSON.stringify(result));
@@ -103,5 +115,7 @@ test("progressive replacement and resume restore convolution at the final transp
     assert.ok(result.resumedFrame>result.pauseFrame,JSON.stringify(result));
     assert.ok(result.stopMutedBeforeReplacement,JSON.stringify(result));
     assert.equal(result.stoppedFrame,0,JSON.stringify(result));
+    assert.ok(Math.abs(result.calibratedHistoryGainBefore-1.5)<1e-6,JSON.stringify(result));
+    assert.ok(Math.abs(result.calibratedHistoryGainAfter-.75)<1e-6,JSON.stringify(result));
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

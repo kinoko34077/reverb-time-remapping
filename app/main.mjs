@@ -437,7 +437,8 @@ async function loadMode(target,next,options={}){
       const calibrationFrame=options.frame??player.state.position;
       const timeline=target.progressive?target.outputFor("normal").timeline:target.timeline;
       $("normal-calibration-applied").textContent=$("normal-calibration").value==="natural"?
-        "自然減衰 ×1":`原音RMS補正 ×${(calibration?.scale??selected.wetCalibrationScale??1).toFixed(2)} / 1秒 @ ${timeline.timeAtFrame(calibrationFrame).toFixed(1)}秒`;
+        "自然減衰 ×1":calibration?.noOverlap?"原音とWetに共通区間なし（補正なし ×1）":
+          `原音RMS補正 ×${(calibration?.scale??selected.wetCalibrationScale??1).toFixed(2)} / 1秒 @ ${timeline.timeAtFrame(calibrationFrame).toFixed(1)}秒`;
     }
     return accepted;
   }

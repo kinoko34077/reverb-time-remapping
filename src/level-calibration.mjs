@@ -54,8 +54,9 @@ export async function measureProgressiveRMSCorrection(referenceReader,wetReader,
      !["background","playback","scrub"].includes(priority))
     throw new RangeError("逐次RMS補正の計測条件が不正です");
   const span=Math.min(referenceReader.sourceFrames,wetReader.sourceFrames-wetFrameOffset);
+  if(span<1)return Object.freeze({scale:1,referenceRMS:0,wetRMS:0,referencePeak:0,wetPeak:0,
+    windowFrames:0,windowStarts:Object.freeze([]),sampleCount:0,noOverlap:true});
   const frames=Math.min(windowFrames,span);
-  if(frames<1)throw new RangeError("逐次RMS補正の共通範囲がありません");
   const last=span-frames;
   const selectedStart=centerFrame===undefined?null:Math.max(0,Math.min(last,
     Math.round(centerFrame)-Math.floor(frames/2)));

@@ -52,6 +52,7 @@ main{max-width:1280px}
 .audition .modes button{flex:initial;min-height:46px;white-space:normal;overflow-wrap:anywhere}
 .player-workspace{display:grid;grid-template-columns:minmax(250px,.78fr) minmax(0,1.22fr);gap:12px;align-items:start;min-width:0}
 .listen-controls,.workspace-visuals{display:grid;gap:10px;min-width:0}
+.transport-state{margin:0;font-size:.9rem;min-height:1.5em}
 .audition .transport-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
 .transport-actions button{min-height:44px;padding-inline:6px}
 .basic-mix-controls{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}

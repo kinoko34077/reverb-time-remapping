@@ -49,6 +49,9 @@ const wave=createSourceWaveView({
     if(!session)return;
     if(phase==="move"&&!player?.state.running)
       void startWaveGesturePlayback("source").catch(error=>message("波形試聴を開始できません: "+error.message));
+    // A tap queues its discrete seek before pointer-up reports cancellation.
+    // Keep that seek when the preceding hold transaction is still in flight.
+    if(phase==="cancel"&&pendingWave?.session===session&&pendingWave.mode===appliedMode&&!pendingWave.phase)return;
     pendingWave={session,mode:appliedMode,frame,speed,phase};pumpWave();
   }
 });
@@ -60,6 +63,8 @@ const wetWave=createWetWaveView({
     if(!session)return;
     if(phase==="move"&&!player?.state.running)
       void startWaveGesturePlayback("wet").catch(error=>message("Wet波形試聴を開始できません: "+error.message));
+    // Preserve a tap seek queued just before the editor's cancel callback.
+    if(phase==="cancel"&&pendingWetWave?.session===session&&pendingWetWave.mode===appliedMode&&!pendingWetWave.phase)return;
     pendingWetWave={session,mode:appliedMode,frame,speed,phase};pumpWetWave();
   }
 });

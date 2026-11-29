@@ -251,7 +251,17 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
     await page.$eval("#wet-range-start",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.start);
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
-    const tailPlaybackStart=Math.round(178.5*44100);
+    // Hold Source at its final frame before the test Play. This isolates the
+    // contract under test: Wet must remain independently playable after Source
+    // has ended, regardless of timing variation earlier in the long fixture.
+    await page.$eval("#source-speed",element=>{element.value="0";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled&&
+      Number(document.querySelector("#source-speed").value)===0,{timeout:30000});
+    await page.$eval("#source-seek",(element,max)=>{element.value=String(max-1);element.dispatchEvent(new Event("change"));},
+      axisBounds.sourceMax);
+    await page.waitForFunction(max=>Number(document.querySelector("#source-seek").value)>=max-5000,
+      {timeout:30000},axisBounds.sourceMax);
+    const tailPlaybackStart=Math.round(176*44100);
     await page.$eval("#wet-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
       element.dispatchEvent(new Event("change"));},tailPlaybackStart);
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)===frame,
@@ -276,6 +286,9 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       JSON.stringify({axisBounds,tailPlaybackStart,tailPlayback}));
     await page.click("#stop");
     await page.waitForFunction(()=>Number(document.querySelector("#source-seek").value)===0,{timeout:10000});
+    await page.$eval("#source-speed",element=>{element.value="1";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled&&
+      Number(document.querySelector("#source-speed").value)===1,{timeout:30000});
 
     await page.click('[data-mode="normal"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true");

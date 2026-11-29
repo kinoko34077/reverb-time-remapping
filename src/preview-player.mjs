@@ -47,7 +47,11 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   function requestedSpeed(name){return current?.axes?.[name]?.speed??1;}
   function gestureLength(name){
     if(name==="source")return currentSignal?.sourceFrames??currentSignal?.channels?.[0]?.length??0;
-    return current?.axes?.[name]?.rangeEndFrame??0;
+    if(name==="wet"){
+      const signal=current?.wetSignal;
+      return signal?.sourceFrames??signal?.channels?.[0]?.length??current?.axes?.wet?.rangeEndFrame??0;
+    }
+    return 0;
   }
   async function applyWaveGesture(name,frame,speed,gesture){
     const target=current;

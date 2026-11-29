@@ -86,8 +86,12 @@ test("regular entry prepares audio, switches comparison, seeks and retains last 
     await page.mouse.move(rect.x+rect.w*.65,rect.y+rect.h*.65);
     await page.mouse.down();await page.mouse.move(rect.x+rect.w*.4,rect.y+rect.h*.65,{steps:5});await page.mouse.up();
     await page.waitForFunction(()=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))>4800&&!document.querySelector("#seek").disabled);
-    const dragged=Number(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")));
-    assert.equal(Number(await page.$eval("#seek",el=>el.value)),71999+dragged);
+    await page.$eval("#pause",element=>{if(!element.disabled)element.click();});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止"||
+      document.querySelector("#pause").disabled);
+    const aligned=await page.evaluate(()=>({common:Number(document.querySelector("#seek").value),
+      local:Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))}));
+    assert.equal(aligned.common,71999+aligned.local,JSON.stringify(aligned));
     await page.focus("#wave-detail");await page.keyboard.press("Home");await page.waitForFunction(()=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))===0&&!document.querySelector("#seek").disabled);
     await page.keyboard.press("ArrowRight");await page.waitForFunction(()=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))===4800&&!document.querySelector("#seek").disabled);
     await page.click("#wave-zoom-in");

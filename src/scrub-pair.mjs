@@ -65,13 +65,18 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
   let wetCalibration=validateCalibration(calibration),calibrationFrame=null,calibrationScale=1;
   const localLevel=progressiveWet||wet.source?.read?null:createLocalRMSCalibration(wet.channels,Math.max(1,Math.round(.05*sr)));
   const tracks={},routes=new Set(),stagedRoutes=new Set(),nodes=[],gains=scrubGains(mix,solo);
-  const state=()=>Object.fromEntries(Object.entries(tracks).map(([k,t])=>[k,{
-    frame:t.config.speed===0?t.anchor:t.frame,speed:t.config.speed,repeat:t.config.repeat,
-    rangeStartFrame:t.config.rangeStartFrame,rangeEndFrame:t.config.rangeEndFrame,
-    loopStyle:t.config.loopStyle,returning:t.returning,ended:t.ended}]));
+  const activeConfig=t=>t.gestureConfig??t.config;
+  const state=()=>Object.fromEntries(Object.entries(tracks).map(([k,t])=>{
+    const active=activeConfig(t);
+    return [k,{frame:active.speed===0?t.anchor:t.frame,speed:t.config.speed,
+      gestureSpeed:t.gestureConfig?.speed??null,repeat:t.config.repeat,
+      rangeStartFrame:t.config.rangeStartFrame,rangeEndFrame:t.config.rangeEndFrame,
+      loopStyle:t.config.loopStyle,returning:t.returning,ended:t.ended}];
+  }));
   function applyCalibration(force=false){
     const t=tracks.wet;if(!t)return;
-    const frame=Math.round(t.config.speed===0?t.anchor:t.frame);
+    const active=activeConfig(t);
+    const frame=Math.round(active.speed===0?t.anchor:t.frame);
     if(!force&&frame===calibrationFrame)return;
     calibrationFrame=frame;
     const scale=localLevel?.scaleAt(frame,wetCalibration)??1;
@@ -149,7 +154,8 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     const gain=ctx.createGain();gain.gain.value=value;nodes.push(gain);
     const level=name==="wet"?ctx.createGain():null;
     if(level){level.gain.value=1;gain.connect(level);nodes.push(level);}
-    const t={name,signal:{...signal,sourceFrames:axisLength},config,anchor:plan.anchor,frame:plan.frame,returning:config.returning,
+    const t={name,signal:{...signal,sourceFrames:axisLength},config,gestureConfig:null,
+      anchor:plan.anchor,frame:plan.frame,returning:config.returning,
       ended:false,gain,level,processingMode,route:null};
     tracks[name]=t;
     t.route=await prepareRoute(t,config,source);
@@ -159,12 +165,13 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
   function dispose(){if(closed)return;closed=true;for(const route of [...routes])release(route);for(const node of nodes)node.disconnect();progressiveWet?.dispose();}
   try{await setup("source",dry,"raw",gains[0]);await setup("wet",wet,mode==="wet-spectral"?"pv":"raw",gains[1]);}
   catch(error){dispose();throw error;}
-  async function configure(name,config){
+  async function configure(name,config,{temporary=false}={}){
     ensure();if(!tracks[name])throw Error("参照軸がありません");
-    const t=tracks[name],axisLength=signalLength(t.signal),next={...t.config,frame:state()[name].frame,returning:t.returning,...config};
+    const t=tracks[name],axisLength=signalLength(t.signal),prior=activeConfig(t),
+      next={...t.config,frame:state()[name].frame,returning:t.returning,...config};
     next.frame=Math.min(axisLength,Math.max(0,Math.round(next.frame)));
     let source=axisSource(t.signal,next,t.processingMode),plan=source.plan;
-    const prior=t.config,priorSource=axisSource(t.signal,
+    const priorSource=axisSource(t.signal,
       {...prior,frame:Math.round(state()[name].frame)},t.processingMode),priorPlan=priorSource.plan;
     const old=t.route;
     const sameReader=!!old.reader===!!source.reader&&(!old.reader||
@@ -198,7 +205,10 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
           }else candidateFrame=candidate.bridge.latest?.sourceFrame??source.frame;
         }
         ensure();
-        t.route=candidate;t.config=next;t.anchor=plan.anchor;t.ended=false;
+        t.route=candidate;
+        if(temporary)t.gestureConfig=next;
+        else{t.config=next;t.gestureConfig=null;}
+        t.anchor=plan.anchor;t.ended=false;
         updateFrame(t,candidate,candidateFrame);
         if(running){
           const now=ctx.currentTime,end=now+.025;
@@ -227,15 +237,25 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
       else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
     }
     if(receipt?.stale)return receipt;
-    t.config=next;
+    if(temporary)t.gestureConfig=next;
+    else{t.config=next;t.gestureConfig=null;}
     if(plan.frozen)t.anchor=t.processingMode==="raw"?plan.anchor:receipt?.sourceFrame??t.frame;
     if(receipt){updateFrame(t,old,receipt.sourceFrame);t.ended=false;}
     report({type:"axis-accepted",axis:name});return receipt;
   }
+  async function endScrubAxis(name){
+    const t=tracks[name];if(!t?.gestureConfig)return {stale:false};
+    return configure(name,{frame:state()[name].frame,speed:t.config.speed});
+  }
+  function setScrubAxisSpeed(name,speed){
+    if(!Number.isFinite(speed))return Promise.reject(new RangeError("一時スクラブ速度が不正です"));
+    return configure(name,{speed},{temporary:true});
+  }
   return {
     connect(destination){for(const t of Object.values(tracks))(t.level??t.gain).connect(destination);connected=true;},
     async play(){await Promise.all(Object.values(tracks).map(t=>t.route.bridge.play()));running=true;report({type:"pair-accepted"});},
-    async pause(){const active=Object.values(tracks),activeRoutes=new Set(active.map(t=>t.route));
+    async pause(){await Promise.all(Object.keys(tracks).map(endScrubAxis));
+      const active=Object.values(tracks),activeRoutes=new Set(active.map(t=>t.route));
       const staged=[...stagedRoutes].filter(route=>routes.has(route)&&!activeRoutes.has(route));
       const receipts=await Promise.all([
         ...active.map(t=>t.route.bridge.pause()),
@@ -246,6 +266,12 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
       report({type:"pair-accepted"});return {sourceFrame:state().source.frame};},
     async seek(frame){await Promise.all(["source","wet"].map(name=>
       configure(name,{frame:Math.min(signalLength(tracks[name].signal),frame)})));return {sourceFrame:state().source.frame};},
+    scrubAxis(name,frame,speed){
+      if(!Number.isSafeInteger(frame)||!Number.isFinite(speed))
+        return Promise.reject(new RangeError("一時スクラブ位置が不正です"));
+      return configure(name,{frame,speed},{temporary:true});
+    },
+    setScrubAxisSpeed,endScrubAxis,
     configure,dispose,get axes(){return state();},get calibration(){return calibrationState();},get wetSignal(){return wetSignal;},
     setCalibration(mode){ensure();wetCalibration=validateCalibration(mode);applyCalibration(true);report({type:"axis-accepted",axis:"wet"});return true;},
     setMix(mix,solo){const values=scrubGains(mix,solo);Object.values(tracks).forEach((t,i)=>t.gain.gain.setTargetAtTime(values[i],ctx.currentTime,.005));}

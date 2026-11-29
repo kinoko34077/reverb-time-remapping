@@ -30,11 +30,12 @@ export async function readWetOverviewPeak(reader,start,end,{isCurrent=()=>true}=
 
 // The waveform reads the same bounded Wet source used by playback. Wet frame
 // zero is its own output origin and may extend past the Source's final frame.
-export function createWetWaveView({getFrame,onSeek}){
+export function createWetWaveView({getFrame,onSeek,onStart=()=>{},onGestureState=()=>{},onScrubMotion=()=>{}}){
   const $=id=>document.getElementById(id);
   const canvas=$("wet-wave-detail"),wrap=$("wet-wave-detail-wrap"),panel=$("wet-wave-panel");
   let signal=null,signalIdentity=null,waveSource=null,request=null,closed=false,
-    overviewTask=null,overviewTimer=null,overviewRevision=0,overviewRetryAfter=0,overviewReady=0;
+    overviewTask=null,overviewTimer=null,overviewRevision=0,overviewRetryAfter=0,overviewReady=0,
+    gestureFrame=null,gesture=false;
   // Matches the bounded-wide-view cutoff used by the pinned ATF editor.
   const OVERVIEW_BINS=512,DETAIL_READ_FRAMES=32_768,DETAIL_MAX_READS=64;
   const length=()=>signal?.sourceFrames??signal?.channels?.[0]?.length??0;
@@ -45,13 +46,26 @@ export function createWetWaveView({getFrame,onSeek}){
     zoomIn:$("wet-wave-zoom-in"),zoomOut:$("wet-wave-zoom-out"),zoomLabel:$("wet-wave-zoom-label"),
     rulerTicks:[...wrap.querySelectorAll("[data-ruler-tick]")],
     getPosition:()=>signal?(request??getFrame())/signal.sampleRate:0,
-    onPosition:seconds=>{
+    onPosition:(seconds,options={})=>{
       if(closed||!signal)return;
       request=Math.max(0,Math.min(length()-1,Math.round(seconds*signal.sampleRate)));
-      onSeek(request);
+      if(!options.scrub)onSeek(request);
     },
-    onStart:()=>{},onScrubMotion:()=>{},
-    onScrubState:()=>{},
+    onStart:seconds=>{
+      if(closed||!signal||!Number.isFinite(seconds))return;
+      onStart(Math.max(0,Math.min(length()-1,Math.round(seconds*signal.sampleRate))));
+    },
+    onScrubMotion:(speed,phase,frame)=>{
+      if(closed||!signal)return;
+      if(Number.isFinite(frame)){
+        gestureFrame=Math.max(0,Math.min(length()-1,Math.round(frame)));
+        request=gestureFrame;
+      }
+      if(phase==="release"&&gestureFrame===null)return;
+      onScrubMotion(speed,phase,gestureFrame);
+      if(phase==="cancel")gestureFrame=null;
+    },
+    onScrubState:active=>{gesture=active;if(!active)request=null;onGestureState(active);},
     onAB:()=>({a:-length()-1,b:2*length()+1,enabled:false})
   });
   const resize=new ResizeObserver(()=>{if(!closed)editor.refresh(true);});resize.observe(wrap);
@@ -121,6 +135,7 @@ export function createWetWaveView({getFrame,onSeek}){
       if(overviewTimer!==null){clearTimeout(overviewTimer);overviewTimer=null;}
       overviewTask=null;overviewRetryAfter=0;overviewReady=0;
       signal=next;signalIdentity=value??null;
+      gestureFrame=null;gesture=false;
       panel.hidden=!signal;
       request=null;
       const reader=signal?.source??signal?.reader;
@@ -132,6 +147,6 @@ export function createWetWaveView({getFrame,onSeek}){
     },
     refresh,
     commit(){request=null;refresh(true);},
-    dispose(){closed=true;overviewRevision++;if(overviewTimer!==null)clearTimeout(overviewTimer);zoomObserver.disconnect();resize.disconnect();editor.setSource(null,signal?.sampleRate??48000);signal=null;signalIdentity=null;waveSource=null;panel.hidden=true;}
+    dispose(){closed=true;gestureFrame=null;gesture=false;overviewRevision++;if(overviewTimer!==null)clearTimeout(overviewTimer);zoomObserver.disconnect();resize.disconnect();editor.setSource(null,signal?.sampleRate??48000);signal=null;signalIdentity=null;waveSource=null;panel.hidden=true;}
   };
 }

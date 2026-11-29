@@ -113,9 +113,9 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       wetMax:Number(document.querySelector("#wet-seek").max)}));
     assert.ok(axisBounds.wetMax>axisBounds.sourceMax,JSON.stringify(axisBounds));
     const wetTailRange={start:180.5,end:181.2};
-    await page.$eval("#wet-range-start",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.start);
-    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
     await page.$eval("#wet-range-end",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.end);
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.$eval("#wet-range-start",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.start);
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
@@ -170,6 +170,10 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>!document.querySelector("#wet-speed").disabled,{timeout:30000});
     await page.click("#pause");
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止",{timeout:30000});
+    // A waveform gesture starts audition. Freeze the other axis so this
+    // independent-axis assertion measures the gesture, not normal playback.
+    await page.$eval("#source-speed",element=>{element.value="0";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled,{timeout:30000});
     const tailStart=Math.round(180.2*44100);
     await page.waitForFunction(()=>!document.querySelector("#source-seek").disabled&&
       !document.querySelector("#wet-seek").disabled,{timeout:30000});
@@ -207,6 +211,12 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     assert.equal(Number(await page.$eval("#source-seek",element=>element.value)),sourceBeforeWaveDrag);
     const narrow=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth}));
     assert.ok(narrow.scrollWidth<=narrow.width,JSON.stringify(narrow));
+    await page.click("#pause");
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止");
+    await page.$eval("#wet-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
+      element.dispatchEvent(new Event("change"));},tailStart);
+    await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)===frame,
+      {timeout:30000},tailStart);
     const mobileWetCanvas=await page.$("#wet-wave-detail");
     await mobileWetCanvas.evaluate(element=>element.scrollIntoView({block:"center"}));
     const touchRect=await mobileWetCanvas.boundingBox(),wetBeforeTouch=Number(await page.$eval("#wet-seek",element=>element.value));
@@ -214,6 +224,10 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)>frame,
       {timeout:30000},wetBeforeTouch);
     assert.equal(Number(await page.$eval("#source-seek",element=>element.value)),sourceBeforeWaveDrag);
+    await page.$eval("#source-speed",element=>{element.value="1";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled,{timeout:30000});
+    await page.click("#pause");
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止",{timeout:30000});
     await page.$eval("#wet-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
       element.dispatchEvent(new Event("change"));},tailStart);
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)===frame,
@@ -224,18 +238,57 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>Number(document.querySelector("#wet-wave-detail").dataset.overviewBinsReady)===512,
       {timeout:120000});
     assert.match(await page.$eval("#wet-wave-note",element=>element.textContent),/全体波形 512\/512/);
+    assert.equal(await page.$eval("#wet-repeat",element=>element.checked),false);
+    await page.$eval("#wet-range-start",element=>{element.value="140";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.$eval("#wet-range-end",element=>{element.value="150";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    const beyondLoop=await page.$("#wet-wave-detail"),beyondLoopRect=await beyondLoop.boundingBox();
+    await page.touchscreen.tap(beyondLoopRect.x+beyondLoopRect.width*.95,beyondLoopRect.y+beyondLoopRect.height/2);
+    await page.waitForFunction(boundary=>Number(document.querySelector("#wet-seek").value)>boundary,
+      {timeout:30000},Math.round(150*44100));
+    await page.$eval("#wet-range-end",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.end);
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    await page.$eval("#wet-range-start",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.start);
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    // Hold Source at its final frame before the test Play. This isolates the
+    // contract under test: Wet must remain independently playable after Source
+    // has ended, regardless of timing variation earlier in the long fixture.
+    await page.$eval("#source-speed",element=>{element.value="0";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled&&
+      Number(document.querySelector("#source-speed").value)===0,{timeout:30000});
+    await page.$eval("#source-seek",(element,max)=>{element.value=String(max-1);element.dispatchEvent(new Event("change"));},
+      axisBounds.sourceMax);
+    await page.waitForFunction(max=>Number(document.querySelector("#source-seek").value)>=max-5000,
+      {timeout:30000},axisBounds.sourceMax);
+    const tailPlaybackStart=Math.round(176*44100);
+    await page.$eval("#wet-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
+      element.dispatchEvent(new Event("change"));},tailPlaybackStart);
+    await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)===frame,
+      {timeout:30000},tailPlaybackStart);
+    await page.waitForFunction(()=>!document.querySelector("#play").disabled,{timeout:30000}).catch(async error=>{
+      throw Error(`${error.message}; state=${JSON.stringify(await page.evaluate(()=>(
+        {status:document.querySelector("#status").textContent,playDisabled:document.querySelector("#play").disabled,
+          source:Number(document.querySelector("#source-seek").value),wet:Number(document.querySelector("#wet-seek").value),
+          wetMax:Number(document.querySelector("#wet-seek").max)})))}; errors=${JSON.stringify(errors.slice(-5))}`);
+    });
     await page.click("#play");
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="再生要求を受理"||
       document.querySelector("#status").textContent.startsWith("再生エラー"),{timeout:30000});
-    await new Promise(resolve=>setTimeout(resolve,900));
+    await page.waitForFunction(frame=>Number(document.querySelector("#source-seek").value)>=frame-5000,
+      {timeout:5000},axisBounds.sourceMax);
+    await new Promise(resolve=>setTimeout(resolve,350));
     const tailPlayback=await page.evaluate(()=>({source:Number(document.querySelector("#source-seek").value),
       wet:Number(document.querySelector("#wet-seek").value),wetMax:Number(document.querySelector("#wet-seek").max),
       status:document.querySelector("#status").textContent}));
     assert.ok(tailPlayback.source>=axisBounds.sourceMax-5000,JSON.stringify({axisBounds,tailPlayback}));
-    assert.ok(tailPlayback.wet>tailStart+25_000&&tailPlayback.wet<tailPlayback.wetMax,
-      JSON.stringify({axisBounds,tailStart,tailPlayback}));
+    assert.ok(tailPlayback.wet>tailPlaybackStart+10_000&&tailPlayback.wet<tailPlayback.wetMax,
+      JSON.stringify({axisBounds,tailPlaybackStart,tailPlayback}));
     await page.click("#stop");
     await page.waitForFunction(()=>Number(document.querySelector("#source-seek").value)===0,{timeout:10000});
+    await page.$eval("#source-speed",element=>{element.value="1";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled&&
+      Number(document.querySelector("#source-speed").value)===1,{timeout:30000});
 
     await page.click('[data-mode="normal"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true");

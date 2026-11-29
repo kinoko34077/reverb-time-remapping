@@ -3,6 +3,32 @@ import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
+
+async function tapWave(page,canvasSelector,seekSelector){
+  const tap=await page.evaluate(({canvasSelector,seekSelector})=>{
+    const canvas=document.querySelector(canvasSelector),rect=canvas.getBoundingClientRect();
+    const max=Number(canvas.getAttribute("aria-valuemax")),local=Number(canvas.getAttribute("aria-valuenow"));
+    const center=Math.max(0,Math.min(max,local)),span=Number(canvas.dataset.spanFrames);
+    const fraction=center>max/2?.25:.75,target=Math.max(0,Math.min(max,
+      Math.round(center+(fraction-.5)*span))),before=Number(document.querySelector(seekSelector).value);
+    return {x:rect.x+rect.width*fraction,y:rect.y+rect.height/2,center,target,before,
+      tolerance:Math.max(2,Math.ceil(span*.005)),expected:Math.round(before+target-center)};
+  },{canvasSelector,seekSelector});
+  assert.ok(Math.abs(tap.expected-tap.before)>1,JSON.stringify({canvasSelector,seekSelector,tap}));
+  await page.evaluate(({canvasSelector,x,y})=>{
+    const canvas=document.querySelector(canvasSelector),options={pointerId:71,pointerType:"touch",isPrimary:true,
+      button:0,clientX:x,clientY:y,bubbles:true,cancelable:true};
+    canvas.dispatchEvent(new PointerEvent("pointerdown",{...options,buttons:1}));
+    canvas.dispatchEvent(new PointerEvent("pointerup",{...options,buttons:0}));
+  },{canvasSelector,x:tap.x,y:tap.y});
+  await page.waitForFunction((selector,frame,tolerance)=>Math.abs(Number(document.querySelector(selector).value)-frame)<=tolerance,
+    {timeout:2000},seekSelector,tap.expected,tap.tolerance).catch(async error=>{throw Error(`${error.message}; tap=${JSON.stringify({
+      ...tap,actual:Number(await page.$eval(seekSelector,element=>element.value)),
+      local:Number(await page.$eval(canvasSelector,element=>element.getAttribute("aria-valuenow"))),
+      status:await page.$eval("#status",element=>element.textContent)})}`);});
+  return tap;
+}
+
 test("regular entry prepares audio, switches comparison, seeks and retains last good WAV",async()=>{
   const port=18767,server=spawn(process.env.PYTHON_BIN||"python3",["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
   let browser;
@@ -33,7 +59,10 @@ test("regular entry prepares audio, switches comparison, seeks and retains last 
     assert.ok(ready);
     await page.select("#source","sine");
     await page.click("#prepare");
-    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled);
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled,
+      {timeout:30000}).catch(async error=>{throw Error(`${error.message}; state=${JSON.stringify(await page.evaluate(()=>(
+        {status:document.querySelector("#status").textContent,prepared:document.querySelector("#status").dataset.prepared,
+          prepareDisabled:document.querySelector("#prepare").disabled,playDisabled:document.querySelector("#play").disabled})))}; errors=${JSON.stringify(errors)}`);});
     await page.click('[data-mode="normal"]');
     await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true"&&!document.querySelector("#play").disabled);
     await page.evaluate(()=>{
@@ -86,8 +115,15 @@ test("regular entry prepares audio, switches comparison, seeks and retains last 
     await page.mouse.move(rect.x+rect.w*.65,rect.y+rect.h*.65);
     await page.mouse.down();await page.mouse.move(rect.x+rect.w*.4,rect.y+rect.h*.65,{steps:5});await page.mouse.up();
     await page.waitForFunction(()=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))>4800&&!document.querySelector("#seek").disabled);
-    const dragged=Number(await page.$eval("#wave-detail",el=>el.getAttribute("aria-valuenow")));
-    assert.equal(Number(await page.$eval("#seek",el=>el.value)),71999+dragged);
+    await page.$eval("#pause",element=>{if(!element.disabled)element.click();});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止"||
+      document.querySelector("#pause").disabled);
+    const aligned=await page.evaluate(()=>({common:Number(document.querySelector("#seek").value),
+      local:Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))}));
+    assert.equal(aligned.common,71999+aligned.local,JSON.stringify(aligned));
+    const sourceTap=await tapWave(page,"#wave-detail","#seek");
+    assert.ok(Math.abs(Number(await page.$eval("#seek",element=>element.value))-sourceTap.expected)<=sourceTap.tolerance,
+      JSON.stringify(sourceTap));
     await page.focus("#wave-detail");await page.keyboard.press("Home");await page.waitForFunction(()=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))===0&&!document.querySelector("#seek").disabled);
     await page.keyboard.press("ArrowRight");await page.waitForFunction(()=>Number(document.querySelector("#wave-detail").getAttribute("aria-valuenow"))===4800&&!document.querySelector("#seek").disabled);
     await page.click("#wave-zoom-in");
@@ -152,6 +188,12 @@ test("regular entry prepares audio, switches comparison, seeks and retains last 
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("比較音を更新できません")&&!document.querySelector("#play").disabled);
     assert.ok((await page.$eval("#window-range",el=>el.textContent)).includes("500.000 – 650.000"));
+    await page.click('[data-mode="wet-buffer"]');
+    await page.waitForFunction(()=>document.querySelector('[data-mode="wet-buffer"]').getAttribute("aria-pressed")==="true"&&
+      !document.querySelector("#wet-wave-panel").hidden&&!document.querySelector("#play").disabled);
+    const wetTap=await tapWave(page,"#wet-wave-detail","#wet-seek");
+    assert.ok(Math.abs(Number(await page.$eval("#wet-seek",element=>element.value))-wetTap.expected)<=wetTap.tolerance,
+      JSON.stringify(wetTap));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await page.setViewport({width:1280,height:800});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));

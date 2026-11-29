@@ -36,9 +36,16 @@
 <label>試聴<select id="solo"><option value="mix">Dry + Wet</option><option value="dry">Dryのみ</option><option value="wet">Wetのみ</option></select></label>
 </div>
 <label class="common-seek">共通時間位置 <output id="time">—</output><input id="seek" type="range" min="0" max="1" step="1" value="0" disabled></label>
-<details class="ab-configuration"><summary>A/Bで聴き比べる</summary><output id="ab-state">未準備</output><div class="ab-controls" role="group" aria-label="A/B方式比較">
-<div class="ab-side"><label>A方式<select id="ab-a-mode"></select></label><button id="ab-listen-a" type="button" aria-pressed="false">Aを聴く</button></div>
-<div class="ab-side"><label>B方式<select id="ab-b-mode"></select></label><button id="ab-listen-b" type="button" aria-pressed="false">Bを聴く</button></div>
+<output id="ab-state" class="ab-state" aria-live="polite">未準備</output>
+<div class="ab-controls" role="group" aria-label="A/B比較試聴">
+<button id="ab-listen-a" type="button" aria-pressed="false">A: Dryを聴く</button>
+<button id="ab-listen-b" type="button" aria-pressed="false">B: Normalを聴く</button>
+</div>
+<details class="ab-configuration"><summary>A/B方式の割当</summary>
+<p id="ab-assignment-help" class="note">上の方式ボタンで聴いている方式を、AまたはBへ割り当てます。</p>
+<div class="ab-assignments" role="group" aria-label="現在の方式の割当" aria-describedby="ab-assignment-help">
+<button id="ab-assign-a" type="button">現在の方式をAへ割当</button>
+<button id="ab-assign-b" type="button">現在の方式をBへ割当</button>
 </div></details></div>
 <div class="workspace-visuals">
 <div class="source-wave" id="source-wave-panel" aria-label="原音波形">

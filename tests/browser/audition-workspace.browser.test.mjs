@@ -30,6 +30,7 @@ test("audition workspace keeps mode choice readable and places controls with the
       });
       return {viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth,modes,
         prepare:rect("#prepare"),play:rect("#play"),wave:rect("#source-wave-panel"),
+        abButtons:["#ab-listen-a","#ab-listen-b"].map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}}),
         workspaceColumns:getComputedStyle(document.querySelector(".player-workspace")).gridTemplateColumns,
         advancedOpen:document.querySelector(".advanced-settings").open,
         abOpen:document.querySelector(".ab-configuration").open};
@@ -39,6 +40,7 @@ test("audition workspace keeps mode choice readable and places controls with the
     const narrow=await measure();
     assert.equal(narrow.modes.length,7);
     assert.ok(narrow.modes.every(mode=>mode.width>=112&&mode.height>=44&&mode.height<=72&&mode.writingMode==="horizontal-tb"),JSON.stringify(narrow));
+    assert.ok(narrow.abButtons.every(button=>button.width>=112&&button.height>=44),JSON.stringify(narrow.abButtons));
     assert.ok(new Set(narrow.modes.map(mode=>Math.round(mode.x))).size>=2,JSON.stringify(narrow.modes));
     assert.ok(narrow.scrollWidth<=320,JSON.stringify(narrow));
     assert.ok(narrow.prepare.y<narrow.modes[0].y&&narrow.modes[0].y<narrow.play.y&&narrow.play.y<narrow.wave.y,JSON.stringify(narrow));
@@ -49,15 +51,17 @@ test("audition workspace keeps mode choice readable and places controls with the
     const phone=await measure();
     assert.ok(phone.scrollWidth<=390,JSON.stringify(phone));
     assert.ok(phone.modes.every(mode=>mode.width>=112&&mode.height<=72),JSON.stringify(phone.modes));
+    assert.ok(phone.abButtons.every(button=>button.width>=112&&button.height>=44),JSON.stringify(phone.abButtons));
     assert.ok(phone.workspaceColumns.trim().split(/\s+/).length>=2,JSON.stringify(phone));
     assert.ok(Math.abs(phone.play.y-phone.wave.y)<24,JSON.stringify(phone));
 
     await page.click(".advanced-settings summary");
     await page.click(".ab-configuration summary");
     assert.equal(await page.$eval(".advanced-settings",element=>element.open),true);
-    const abState=await page.$eval(".ab-configuration",element=>({open:element.open,rect:(()=>{const r=element.querySelector("summary").getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})()}));
-    assert.equal(abState.open,true,JSON.stringify(abState));
+    assert.equal(await page.$eval(".ab-configuration",element=>element.open),true);
     assert.equal(await page.$eval("#ab-listen-a",element=>getComputedStyle(element).visibility),"visible");
+    assert.equal(await page.$eval("#ab-listen-b",element=>getComputedStyle(element).visibility),"visible");
+    assert.equal(await page.$eval("#ab-assign-a",element=>getComputedStyle(element).visibility),"visible");
 
     await page.setViewport({width:1280,height:800});
     const desktop=await measure();

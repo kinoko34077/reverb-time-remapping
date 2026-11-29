@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 import {matchKernelSampleRate} from "../src/progressive-convolution.mjs";
+import {makeIR} from "../src/materials.mjs";
 import {referenceConvolution,sampleAt} from "./helpers/time-reference.mjs";
 
 test("progressive Reverse reader renders signed output windows from bounded source reads",async()=>{
@@ -203,7 +204,8 @@ test("progressive IR Spectral uses the finite remapped kernel with the existing 
   assert.deepEqual(signal.output.requiredSourceRange(2,3),{
     start:0,end:5,lookaheadFrames:0,tailFrames:3
   });
-  assert.ok(remapped.gain.applied*remapped.gain.peak<=remapped.gain.ceiling);
+  assert.equal(remapped.gain.applied,.25);
+  assert.equal(remapped.gain.strategy,"shared-output-ceiling");
   assert.deepEqual((await remapped.select("normal")).ir.channels,session.ir.channels,"Normal retains the unmodified original IR");
   assert.equal((await remapped.select("ir-window")).ir.channels[0].length,3,"IR Window still addresses the original IR");
   assert.deepEqual(reads,[],"building/selecting an IR kernel must not read or materialize the full Source");
@@ -233,7 +235,7 @@ test("progressive Wet modes are declared once and retain a streaming Source read
   session.dispose();
 });
 
-test("progressive preview gain bounds both Normal and compensated IR Window convolution",async()=>{
+test("progressive preview keeps its common level for large and compensated IRs",async()=>{
   const source={sourceFrames:3*48_000,channelCount:2,sampleRate:48_000,async read(){}};
   const samples=new Float32Array(100_000);
   samples[0]=10;
@@ -241,13 +243,24 @@ test("progressive preview gain bounds both Normal and compensated IR Window conv
   const session=createProgressiveSession(source,{origin:0,sampleRate:48_000,channels:[samples]},
     {irWindowSettings:{start:90_000/48_000,duration:10_000/48_000,calibration:"compensated"}});
   assert.equal(session.irScale,8);
-  assert.ok(session.gain.peak>=80,JSON.stringify(session.gain));
-  assert.ok(session.gain.applied*session.gain.peak<=session.gain.ceiling,JSON.stringify(session.gain));
-  assert.ok(session.gain.applied<.25,JSON.stringify(session.gain));
+  assert.deepEqual(session.gain,{applied:.25,ceiling:.9,strategy:"shared-output-ceiling"});
   assert.equal((await session.select("normal")).ir.channels[0],samples);
   assert.equal((await session.select("ir-window")).ir.channels[0].length,10_000);
   const resampled=session.withProcessingRate(96_000);
   assert.equal(resampled.processingRate,96_000);
-  assert.ok(resampled.gain.peak>=160,JSON.stringify(resampled.gain));
-  assert.ok(resampled.gain.applied*resampled.gain.peak<=resampled.gain.ceiling,JSON.stringify(resampled.gain));
+  assert.deepEqual(resampled.gain,{applied:.25,ceiling:.9,strategy:"shared-output-ceiling"});
+});
+
+test("Dense and Band Decay long-playback presets keep the same usable preview level",()=>{
+  const source={sourceFrames:180*48_000,channelCount:2,sampleRate:48_000,async read(){}};
+  const measured={};
+  for(const kind of ["delay","sparse","dense","band-decay"]){
+    const session=createProgressiveSession(source,makeIR(kind,{seconds:1.5}));
+    measured[kind]=session.gain;
+    session.dispose();
+  }
+  for(const kind of ["delay","sparse","dense","band-decay"])
+    assert.equal(measured[kind].applied,.25,`${kind}: ${JSON.stringify(measured[kind])}`);
+  assert.deepEqual(measured.dense,measured.delay);
+  assert.deepEqual(measured["band-decay"],measured.delay);
 });

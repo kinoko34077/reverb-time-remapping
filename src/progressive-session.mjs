@@ -12,16 +12,6 @@ const AVAILABLE_MODES=Object.freeze([...PROGRESSIVE_MODES]);
 const PREVIEW_REQUESTED_GAIN=.25;
 const PREVIEW_CEILING=.9;
 
-function peakConvolutionBound(channels){
-  let peak=0;
-  for(const channel of channels){
-    let sum=0;
-    for(const sample of channel)sum+=Math.abs(sample);
-    peak=Math.max(peak,sum);
-  }
-  return peak;
-}
-
 export function createProgressiveSession(source,ir,{predelay=0,
   irWindowSettings={start:0,duration:.1,calibration:"natural"},processingRate=ir?.sampleRate,
   reverseReaderOptions={},renderedIR=null,irSpectralCalibration="natural",irSpectralScale=1}={}){
@@ -42,14 +32,12 @@ export function createProgressiveSession(source,ir,{predelay=0,
   const delayFrames=Math.max(0,signedDelayFrames);
   const irFramesAtSourceRate=Math.max(1,Math.round(kernel.channels[0].length*source.sampleRate/kernel.sampleRate));
   const wetOutputFrames=source.sourceFrames+delayFrames+irFramesAtSourceRate-1;
-  // Normalized decoded PCM is bounded by one. The shared native preview gain
-  // also caps at 0.25; L1 bounds convolution without decoding the whole source.
-  const rateScale=processingRate/kernel.sampleRate;
-  const peak=Math.max(1,peakConvolutionBound(kernel.channels)*rateScale,
-    peakConvolutionBound(window.channels)*rateScale,
-    spectralKernel?peakConvolutionBound(spectralKernel.channels)*rateScale:0);
-  const gain={applied:Math.min(PREVIEW_REQUESTED_GAIN,PREVIEW_CEILING/peak),
-    peak,ceiling:PREVIEW_CEILING};
+  // Keep one comparison-wide preview level. A whole-IR L1 convolution bound
+  // is not a useful loudness estimate for programme material and made dense
+  // IRs and even Dry inaudible. The preview player's shared output ceiling is
+  // the final peak guard for every route.
+  const gain={applied:PREVIEW_REQUESTED_GAIN,ceiling:PREVIEW_CEILING,
+    strategy:"shared-output-ceiling"};
   const length=source.sourceFrames,sampleRate=source.sampleRate;
   const interval={start:0,end:length};
   const reverseDelayFrames=Math.round(predelay*sampleRate);

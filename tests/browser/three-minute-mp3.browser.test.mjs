@@ -106,6 +106,9 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     assert.equal(await page.$eval("#wet-calibration",element=>element.disabled),true);
     assert.equal(await page.$eval("#wet-loop-style",element=>element.disabled),false,
       "progressive Wet loop modes remain user-configurable");
+    const scrubHelp=await page.$eval("#scrub-axes > p.note",element=>element.textContent);
+    assert.match(scrubHelp,/長尺でもSource\/Wetの往復モードを利用できます/);
+    assert.match(scrubHelp,/長尺Wetの局所RMS補正は未対応です/);
     const axisBounds=await page.evaluate(()=>({sourceMax:Number(document.querySelector("#source-seek").max),
       wetMax:Number(document.querySelector("#wet-seek").max)}));
     assert.ok(axisBounds.wetMax>axisBounds.sourceMax,JSON.stringify(axisBounds));

@@ -87,13 +87,14 @@ export function alignPCM(signal,{start,end,channelCount,maxBytes=DEFAULT_PCM_BUD
   });
   return {origin:start,sampleRate:s.sampleRate,channels};
 }
-export function mixAligned(dry,wet,fraction,{maxBytes=DEFAULT_PCM_BUDGET_BYTES}={}){
+export function mixAligned(dry,wet,fraction,{maxBytes=DEFAULT_PCM_BUDGET_BYTES,wetScale=1}={}){
   const a=pcm(dry),b=pcm(wet);
   if(a.origin!==b.origin||a.sampleRate!==b.sampleRate||a.length!==b.length||a.channels.length!==b.channels.length)
     throw new RangeError("align Dry and Wet first");
-  budget(4*a.channels.length*a.length,maxBytes);
+  if(!Number.isFinite(wetScale)||wetScale<0||wetScale>8)throw RangeError("invalid Wet calibration scale");
+  budget(4*a.channels.length*a.length*(wetScale===1?1:2),maxBytes);
   return {origin:a.origin,sampleRate:a.sampleRate,
-    channels:a.channels.map((c,i)=>mixWet(c,b.channels[i],fraction))};
+    channels:a.channels.map((c,i)=>mixWet(c,wetScale===1?b.channels[i]:Float32Array.from(b.channels[i],v=>v*wetScale),fraction))};
 }
 // One explicit comparison-wide attenuation, not a kernel normalization.
 export function previewGain(signals,requested=1,ceiling=.9){

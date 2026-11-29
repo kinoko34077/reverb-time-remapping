@@ -254,7 +254,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
         if(stale())return abandon();
         if(signal.predelay<0)throw Error("長尺Normalの負Predelayには先読み経路が必要です");
         nextGraph=createLiveConvolutionGraph(ctx,{sourceChannels:reader.channelCount,ir,
-          wet:signal.mix,solo:signal.solo,predelaySeconds:signal.predelay});
+          wet:signal.mix,solo:signal.solo,predelaySeconds:signal.predelay,
+          wetScale:signal.wetCalibrationScale??1});
         nextKernel=ir;
         next.connect(nextGraph.input);nextGraph.output.connect(nextRoute);
       }else next.connect(nextRoute);
@@ -266,7 +267,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
         const buffer=ctx.createBuffer(history.channels.length,history.channels[0].length,history.sampleRate);
         history.channels.forEach((channel,index)=>buffer.copyToChannel(channel,index));
         return {buffer,offset:0,startedAt:0,started:false,
-          wetGain:wetAmount(signal.mix,signal.solo),node:null,gainNode:null};
+          wetGain:wetAmount(signal.mix,signal.solo)*(signal.wetCalibrationScale??1),node:null,gainNode:null};
       };
       nextRoute.connect(gain);
       if(crossfade&&resume&&running&&!scrub&&current?.processingMode==="raw"){
@@ -412,7 +413,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   function setMix(mix,solo){
     if(currentSignal?.mode==="signed-mix"&&currentSignal.source?.setMix)
       return currentSignal.source.setMix(mix,solo);
-    if(currentGraph){currentGraph.setMix(mix,solo);if(currentHistory)currentHistory.wetGain=wetAmount(mix,solo);
+    if(currentGraph){currentGraph.setMix(mix,solo);if(currentHistory)
+        currentHistory.wetGain=wetAmount(mix,solo)*(currentSignal?.wetCalibrationScale??1);
       if(currentHistory?.gainNode&&currentHistory.wetGain>0)
         currentHistory.gainNode.gain.setTargetAtTime(currentHistory.wetGain,ctx.currentTime,.005);
       else if(currentHistory?.gainNode)stopHistory(currentHistory);

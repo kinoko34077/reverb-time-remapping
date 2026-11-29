@@ -269,7 +269,9 @@ function pumpWindow(){
       try{
         await run(async()=>{
           if(job.revision!==windowRevision||mode!==job.mode)return;
-          const accepted=await player.load(await next.select(mode,binding.value,$("solo").value),next.gain.applied,{crossfade:true});
+          const selected=await next.select(mode,binding.value,$("solo").value,
+            {normalCalibration:$("normal-calibration").value,normalCalibrationFrame:player.state.position});
+          const accepted=await player.load(selected,next.gain.applied*(selected.playbackGainScale??1),{crossfade:true});
           if(!accepted)return;
           session=next;if(base!==next)base.dispose?.();pendingWave=null;syncComparisonRange(next);
           wave.setInterval({interval:activeTimeline});
@@ -421,8 +423,25 @@ async function loadMode(target,next,options={}){
     return await player.load(dry,target.gain.applied,{...options,
       preserveFrame:options.preserveFrame??(options.frame!==undefined&&next!==appliedMode),
       scrub:{wet,mode:next,mix,solo,calibration:$("wet-calibration").value},positions});
-  }else return await player.load(await target.select(next,binding.value,$("solo").value),target.gain.applied,
-    {...options,preserveFrame:options.preserveFrame??(options.frame!==undefined&&next!==appliedMode)});
+  }else{
+    if(next==="normal"&&$("normal-calibration").value==="compensated")
+      $("normal-calibration-applied").textContent="現在位置の原音とNormal Wetを計測中…";
+    const selected=await target.select(next,binding.value,$("solo").value,
+      {normalCalibration:$("normal-calibration").value,
+        normalCalibrationFrame:options.frame??player.state.position});
+    const calibration=selected.normalWetCalibration??target.normalWetCalibration;
+    const applied=target.gain.applied*(selected.playbackGainScale??1);
+    const accepted=await player.load(selected,applied,
+      {...options,preserveFrame:options.preserveFrame??(options.frame!==undefined&&next!==appliedMode)});
+    if(accepted&&next==="normal"){
+      const calibrationFrame=options.frame??player.state.position;
+      const timeline=target.progressive?target.outputFor("normal").timeline:target.timeline;
+      $("normal-calibration-applied").textContent=$("normal-calibration").value==="natural"?
+        "自然減衰 ×1":calibration?.noOverlap?"原音とWetに共通区間なし（補正なし ×1）":
+          `原音RMS補正 ×${(calibration?.scale??selected.wetCalibrationScale??1).toFixed(2)} / 1秒 @ ${timeline.timeAtFrame(calibrationFrame).toFixed(1)}秒`;
+    }
+    return accepted;
+  }
 }
 async function choose(next){
   if(!session)return;
@@ -649,6 +668,10 @@ $("master-volume").oninput=()=>{
   player?.setVolume(value/100);
 };
 $("solo").onchange=()=>run(()=>choose(mode));
+$("normal-calibration").onchange=()=>{
+  if(mode==="normal")void run(()=>choose(mode));
+  else $("normal-calibration-applied").textContent="Normal選択時に同一音源を計測";
+};
 $("play").onclick=()=>{
   explicitStopIntent=false;
   void run(async()=>{

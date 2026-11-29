@@ -2,10 +2,11 @@ import {validatePCM} from "./convolution.mjs";
 
 // Keep each source/IR channel pair independent, matching the T2 reference.
 // The graph does not own source transport or the destination's safety stage.
-export function createLiveConvolutionGraph(ctx,{sourceChannels,ir,wet=.5,solo="mix",predelaySeconds=0}={}){
+export function createLiveConvolutionGraph(ctx,{sourceChannels,ir,wet=.5,solo="mix",predelaySeconds=0,wetScale=1}={}){
   const kernel=validatePCM(ir);
   if(![1,2].includes(sourceChannels)||kernel.origin!==0||kernel.sampleRate!==ctx.sampleRate||
-     !Number.isFinite(predelaySeconds)||predelaySeconds<0||predelaySeconds>60)
+     !Number.isFinite(predelaySeconds)||predelaySeconds<0||predelaySeconds>60||
+     !Number.isFinite(wetScale)||wetScale<0||wetScale>8)
     throw RangeError("音源とIRのチャンネルまたはサンプルレートが不正です");
   const count=Math.max(sourceChannels,kernel.channels.length);
   const input=ctx.createGain(),split=ctx.createChannelSplitter(sourceChannels);
@@ -27,7 +28,7 @@ export function createLiveConvolutionGraph(ctx,{sourceChannels,ir,wet=.5,solo="m
     if(!Number.isFinite(value)||value<0||value>1||!["mix","dry","wet"].includes(solo))
       throw RangeError("無効な試聴比率");
     dry.gain.value=solo==="wet"?0:solo==="dry"?1:1-value;
-    wetGain.gain.value=solo==="dry"?0:solo==="wet"?1:value;
+    wetGain.gain.value=(solo==="dry"?0:solo==="wet"?1:value)*wetScale;
   };
   try{setMix(wet,solo);}catch(error){for(const node of nodes)node.disconnect();throw error;}
   return {input,output,setMix,dispose(){for(const node of nodes)node.disconnect();}};

@@ -67,18 +67,20 @@ export function createProgressiveShiftedSourceReader(source,{originFrame,outputF
 
 // Mix a progressive Wet render with Source in a shared signed timeline. Wet
 // frame zero is the earliest Wet output; Source is shifted by originFrame.
-export function createProgressiveSignedComparisonReader(source,wet,{originFrame,mix=.5,solo="mix",
+export function createProgressiveSignedComparisonReader(source,wet,{originFrame,mix=.5,solo="mix",wetScale=1,
   maxReadFrames=Math.min(source?.maxReadFrames??262_144,wet?.maxReadFrames??262_144)}={}){
   validateReader(source,"Source");validateReader(wet,"Wet");
   if(source.sampleRate!==wet.sampleRate||!Number.isSafeInteger(originFrame)||originFrame>0||
+    !Number.isFinite(wetScale)||wetScale<0||wetScale>8||
     !Number.isSafeInteger(maxReadFrames)||maxReadFrames<1)
     throw new RangeError("signed比較readerの座標またはsample rateが不正です");
   const sourceFrames=wet.sourceFrames,channelCount=Math.max(source.channelCount,wet.channelCount);
   let gains;
-  const setMix=(value,nextSolo="mix")=>{
-    if(!Number.isFinite(value)||value<0||value>1||!["dry","wet","mix"].includes(nextSolo))
+  const setMix=(value,nextSolo="mix",nextWetScale=wetScale)=>{
+    if(!Number.isFinite(value)||value<0||value>1||!["dry","wet","mix"].includes(nextSolo)||
+       !Number.isFinite(nextWetScale)||nextWetScale<0||nextWetScale>8)
       throw new RangeError("無効な試聴比率");
-    gains=nextSolo==="dry"?[1,0]:nextSolo==="wet"?[0,1]:[1-value,value];mix=value;solo=nextSolo;return true;
+    gains=nextSolo==="dry"?[1,0]:nextSolo==="wet"?[0,1]:[1-value,value];mix=value;solo=nextSolo;wetScale=nextWetScale;return true;
   };
   setMix(mix,solo);
   async function read(startFrame,frameCount,options={}){
@@ -106,7 +108,7 @@ export function createProgressiveSignedComparisonReader(source,wet,{originFrame,
       for(let frame=0;frame<frameCount;frame++){
         const inputFrame=frame-sourceOffset;
         const drySample=dry&&inputFrame>=0&&inputFrame<dry.length?dry[inputFrame]:0;
-        const sample=drySample*dryGain+wetChannel[frame]*wetGain;
+        const sample=drySample*dryGain+wetChannel[frame]*wetGain*wetScale;
         if(!Number.isFinite(sample))throw RangeError("signed比較readerに無効なPCMがあります");
         output[channel][frame]=sample;
       }

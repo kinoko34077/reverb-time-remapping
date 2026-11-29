@@ -5,7 +5,7 @@ import {createProgressiveReversePCMReader} from "./progressive-reverse-reader.mj
 import {createProgressivePaddedReader,createProgressiveShiftedSourceReader,
   createProgressiveSignedComparisonReader} from "./progressive-signed-reader.mjs";
 import {createProgressiveWetPCMReader} from "./progressive-wet-reader.mjs";
-import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
+import {validateCalibration,pcmRMS,rmsCorrection,measureProgressiveRMSCorrection} from "./level-calibration.mjs";
 
 const PROGRESSIVE_MODES=new Set(["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"]);
 const AVAILABLE_MODES=Object.freeze([...PROGRESSIVE_MODES]);
@@ -46,6 +46,27 @@ export function createProgressiveSession(source,ir,{predelay=0,
     end:Math.max(length,length+reverseDelayFrames)};
   const reverseTimeline=createComparisonTimeline({interval:reverseInterval,sampleRate});
   const outputReaders=new Map();
+  const normalWetCalibrationCache=new Map();
+  async function measureNormalWetCalibration(frame=0){
+    const frames=Math.min(sampleRate,source.sourceFrames);
+    const sourceFrame=Math.round(frame)+outputFor("normal").timeline.start;
+    const windowStart=Math.max(0,Math.min(source.sourceFrames-frames,
+      sourceFrame-Math.floor(frames/2)));
+    let normalWetCalibrationPromise=normalWetCalibrationCache.get(windowStart);
+    if(!normalWetCalibrationPromise){
+      normalWetCalibrationPromise=(async()=>{
+        const wet=await createProgressiveWetPCMReader(source,kernel,{predelaySeconds:Math.max(0,predelay),
+          processingRate,windowFrames:65_536,maxCachedWindows:2});
+        try{return await measureProgressiveRMSCorrection(source,wet,{windowFrames:sampleRate,
+          windowCount:1,centerFrame:windowStart+frames/2,
+          wetFrameOffset:Math.max(0,-Math.round(predelay*sampleRate)),priority:"playback"});}
+        finally{wet.dispose();}
+      })().catch(error=>{normalWetCalibrationCache.delete(windowStart);throw error;});
+      normalWetCalibrationCache.set(windowStart,normalWetCalibrationPromise);
+      if(normalWetCalibrationCache.size>4)normalWetCalibrationCache.delete(normalWetCalibrationCache.keys().next().value);
+    }
+    return normalWetCalibrationPromise;
+  }
   function outputFor(mode,{sourceRevision=0,irRevision=0,mixRevision=0}={}){
     if(!PROGRESSIVE_MODES.has(mode))
       throw new RangeError("方式別出力契約が未定義です");
@@ -87,10 +108,14 @@ export function createProgressiveSession(source,ir,{predelay=0,
     },
     withProcessingRate(rate){return createProgressiveSession(source,kernel,{predelay,irWindowSettings,processingRate:rate,reverseReaderOptions,
       renderedIR:spectralKernel,irSpectralCalibration,irSpectralScale});},
-    async select(mode,mix=.25,solo="mix"){
+    async select(mode,mix=.25,solo="mix",{normalCalibration="natural",normalCalibrationFrame=0}={}){
     if(!PROGRESSIVE_MODES.has(mode)&&mode!=="reverse")throw Error("この長尺音源では選択方式の比較準備は未対応です");
       if(!Number.isFinite(mix)||mix<0||mix>1||!["mix","dry","wet"].includes(solo))
         throw new RangeError("無効な試聴比率");
+      validateCalibration(normalCalibration);
+      const normalWetCalibration=mode==="normal"&&normalCalibration==="compensated"&&solo!=="dry"?
+        await measureNormalWetCalibration(normalCalibrationFrame):null;
+      const wetCalibrationScale=normalWetCalibration?.scale??1;
       if(predelay<0&&mode!=="reverse"){
         const comparisonMode=mode==="dry"?"normal":mode==="wet-buffer"||mode==="wet-spectral"?"wet-buffer":mode;
         const timeline=outputFor(comparisonMode).timeline,frameCount=timeline.length,origin=timeline.start;
@@ -111,15 +136,20 @@ export function createProgressiveSession(source,ir,{predelay=0,
         const selectedKernel=mode==="ir-window"?window:mode==="ir-spectral"?spectralKernel:kernel;
         if(mode==="ir-spectral"&&!selectedKernel)throw Error("IR Spectral kernel is not prepared");
         const key=`signed-mix:${mode}`;
+        const readerWetScale=mode==="normal"&&solo!=="wet"?wetCalibrationScale:1;
         let reader=outputReaders.get(key);
         if(!reader){
           const wetPCM=await createProgressiveWetPCMReader(source,selectedKernel,{predelaySeconds:0,processingRate});
           const wetReader=createProgressivePaddedReader(wetPCM,{outputFrames:frameCount});
-          reader=createProgressiveSignedComparisonReader(source,wetReader,{originFrame:origin,mix,solo});
+          reader=createProgressiveSignedComparisonReader(source,wetReader,{originFrame:origin,mix,solo,
+            wetScale:readerWetScale});
           outputReaders.set(key,reader);
-        }else reader.setMix(mix,solo);
+        }else reader.setMix(mix,solo,readerWetScale);
         return {source:reader,sourceFrames:reader.sourceFrames,sampleRate,mode:"signed-mix",origin,
-          output:outputFor(mode),ir:selectedKernel,mix,solo,predelay,processingRate};
+          output:outputFor(mode),ir:selectedKernel,mix,solo,predelay,processingRate,
+          wetCalibrationScale:readerWetScale,
+          playbackGainScale:mode==="normal"&&solo==="wet"?wetCalibrationScale:1,
+          normalWetCalibration:mode==="normal"?normalWetCalibration:null};
       }
       if(mode==="reverse"){
         let reader=outputReaders.get(mode);
@@ -145,7 +175,9 @@ export function createProgressiveSession(source,ir,{predelay=0,
       }
       return {source,sourceFrames:length,wetOutputFrames, sampleRate,mode,
         output:outputFor(mode),
-        ir:mode==="ir-window"?window:kernel,mix,solo,predelay};
+        ir:mode==="ir-window"?window:kernel,mix,solo,predelay,
+        wetCalibrationScale:mode==="normal"?wetCalibrationScale:1,
+        normalWetCalibration:mode==="normal"?normalWetCalibration:null};
     },
     dispose(){for(const reader of outputReaders.values())reader.dispose();outputReaders.clear();}
   });

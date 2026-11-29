@@ -32,6 +32,35 @@ test("common interval, Dry bypass, reverse origin and shared safe gain",async()=
   assert.ok(c.gain.peak*c.gain.applied<=.900000000001);
   await assert.rejects(prepareComparison(x,h,{maxBytes:4,renderMono:mono}),/予算/);
 });
+test("Normal IR compensation matches the selected Source interval and scales only Wet",async()=>{
+  const input={sampleRate:sr,origin:0,channels:[Float32Array.of(1,1,1,1)]};
+  const ir={sampleRate:sr,origin:0,channels:[Float32Array.of(.1,.1)]};
+  const session=await prepareComparison(input,ir,{renderMono:mono});
+  const natural=session.select("normal",1,"wet",{normalCalibration:"natural"});
+  assert.equal(natural,session.signals.normal);
+  const compensated=session.select("normal",1,"wet",{normalCalibration:"compensated",normalCalibrationFrame:2});
+  assert.ok(compensated.wetCalibrationScale>1);
+  assert.ok(compensated.wetCalibrationScale<=8);
+  assert.equal(compensated.playbackGainScale,compensated.wetCalibrationScale);
+  assert.equal(compensated.normalWetCalibration.windowFrames,4);
+  const mixed=session.select("normal",.5,"mix",{normalCalibration:"compensated",normalCalibrationFrame:2});
+  const sourceOffset=-session.interval.start;
+  const expected=.5+.5*session.signals.normal.channels[0][sourceOffset]*compensated.wetCalibrationScale;
+  assert.ok(Math.abs(mixed.channels[0][sourceOffset]-expected)<1e-6);
+  assert.ok(Math.abs(session.select("normal",.5,"mix",{normalCalibration:"natural"}).channels[0][sourceOffset]-
+    (.5+.5*session.signals.normal.channels[0][sourceOffset]))<1e-7);
+});
+test("Normal Wet calibration maps signed output frames back to the matching Source passage",async()=>{
+  const input={sampleRate:2,origin:0,channels:[Float32Array.of(1,1,1,1,1,1)]};
+  const ir={sampleRate:2,origin:0,channels:[Float32Array.of(.5)]};
+  const session=await prepareComparison(input,ir,{predelay:-.5,irWindow:{start:0,duration:.5},renderMono:mono});
+  const frame=session.timeline.frameAtTime(1);
+  const selected=session.select("normal",1,"wet",
+    {normalCalibration:"compensated",normalCalibrationFrame:frame});
+  assert.equal(frame,3,"the player frame includes the signed timeline origin");
+  assert.equal(selected.normalWetCalibration.windowStartFrame,1,
+    "the one-second measurement centers on Source time 1s, not output frame 3");
+});
 test("mode output contract maps nonzero Source origins to local reader frames",async()=>{
   const x={sampleRate:sr,origin:10,channels:[Float32Array.of(1,2)]};
   const h={sampleRate:sr,origin:0,channels:[Float32Array.of(1,1)]};

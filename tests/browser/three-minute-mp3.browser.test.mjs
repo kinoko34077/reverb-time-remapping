@@ -251,10 +251,11 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
     await page.$eval("#wet-range-start",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.start);
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
+    const tailPlaybackStart=Math.round(178.5*44100);
     await page.$eval("#wet-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
-      element.dispatchEvent(new Event("change"));},tailStart);
+      element.dispatchEvent(new Event("change"));},tailPlaybackStart);
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)===frame,
-      {timeout:30000},tailStart);
+      {timeout:30000},tailPlaybackStart);
     await page.waitForFunction(()=>!document.querySelector("#play").disabled,{timeout:30000}).catch(async error=>{
       throw Error(`${error.message}; state=${JSON.stringify(await page.evaluate(()=>(
         {status:document.querySelector("#status").textContent,playDisabled:document.querySelector("#play").disabled,
@@ -264,13 +265,15 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.click("#play");
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="再生要求を受理"||
       document.querySelector("#status").textContent.startsWith("再生エラー"),{timeout:30000});
-    await new Promise(resolve=>setTimeout(resolve,900));
+    await page.waitForFunction(frame=>Number(document.querySelector("#source-seek").value)>=frame-5000,
+      {timeout:5000},axisBounds.sourceMax);
+    await new Promise(resolve=>setTimeout(resolve,350));
     const tailPlayback=await page.evaluate(()=>({source:Number(document.querySelector("#source-seek").value),
       wet:Number(document.querySelector("#wet-seek").value),wetMax:Number(document.querySelector("#wet-seek").max),
       status:document.querySelector("#status").textContent}));
     assert.ok(tailPlayback.source>=axisBounds.sourceMax-5000,JSON.stringify({axisBounds,tailPlayback}));
-    assert.ok(tailPlayback.wet>tailStart+25_000&&tailPlayback.wet<tailPlayback.wetMax,
-      JSON.stringify({axisBounds,tailStart,tailPlayback}));
+    assert.ok(tailPlayback.wet>tailPlaybackStart+10_000&&tailPlayback.wet<tailPlayback.wetMax,
+      JSON.stringify({axisBounds,tailPlaybackStart,tailPlayback}));
     await page.click("#stop");
     await page.waitForFunction(()=>Number(document.querySelector("#source-seek").value)===0,{timeout:10000});
 

@@ -255,6 +255,12 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       element.dispatchEvent(new Event("change"));},tailStart);
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)===frame,
       {timeout:30000},tailStart);
+    await page.waitForFunction(()=>!document.querySelector("#play").disabled,{timeout:30000}).catch(async error=>{
+      throw Error(`${error.message}; state=${JSON.stringify(await page.evaluate(()=>(
+        {status:document.querySelector("#status").textContent,playDisabled:document.querySelector("#play").disabled,
+          source:Number(document.querySelector("#source-seek").value),wet:Number(document.querySelector("#wet-seek").value),
+          wetMax:Number(document.querySelector("#wet-seek").max)})))}; errors=${JSON.stringify(errors.slice(-5))}`);
+    });
     await page.click("#play");
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="再生要求を受理"||
       document.querySelector("#status").textContent.startsWith("再生エラー"),{timeout:30000});

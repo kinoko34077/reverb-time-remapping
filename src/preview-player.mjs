@@ -120,7 +120,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     }else if(name==="source"&&typeof target.scrub==="function"){
       const length=gestureLength(name),speed=requestedSpeed(name);
       if(length>0){
-        const frame=Math.min(length-1,Math.max(0,gesture.frame));
+        const frame=Math.min(length-1,Math.max(0,Math.round(gesture.frame)));
         const plan=axisPlan({frame,speed,rangeStartFrame:0,rangeEndFrame:length},
           length,currentSignal.sampleRate,"raw");
         await target.setLoopConfiguration(plan.a,plan.b,plan.loop);

@@ -24,12 +24,15 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み"),{timeout:30000})
       .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}; errors=${JSON.stringify(errors)}`);});
     const beforeImport=await page.evaluate(()=>({
+      fileButtonStyle:(()=>{const style=getComputedStyle(document.querySelector("#source-file"),"::file-selector-button");
+        return {backgroundColor:style.backgroundColor,color:style.color,cursor:style.cursor};})(),
       fileInputDisabled:document.querySelector("#source-file").disabled,
       fileOptionDisabled:document.querySelector('#source option[value="file"]').disabled,
       fileOptionText:document.querySelector('#source option[value="file"]').textContent,
       fileInputLabel:document.querySelector("#source-file").labels[0].textContent
     }));
     assert.equal(beforeImport.fileInputDisabled,false,JSON.stringify(beforeImport));
+    assert.deepEqual(beforeImport.fileButtonStyle,{backgroundColor:"rgb(23, 104, 163)",color:"rgb(255, 255, 255)",cursor:"pointer"},JSON.stringify(beforeImport));
     assert.equal(beforeImport.fileOptionDisabled,false,JSON.stringify(beforeImport));
     assert.match(beforeImport.fileOptionText,/音声ファイルを選ぶ/);
     assert.match(beforeImport.fileInputLabel,/ファイルを選ぶ/);

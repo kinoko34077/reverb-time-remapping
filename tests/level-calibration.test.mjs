@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {pcmRMS,rmsCorrection,createLocalRMSCalibration} from "../src/level-calibration.mjs";
+import {pcmRMS,rmsCorrection,createLocalRMSCalibration,measureProgressiveRMSCorrection} from "../src/level-calibration.mjs";
 test("common RMS calibration preserves interchannel relationship and bounds",()=>{
   const l=Float32Array.of(1,1,.1,.1),r=l.map(x=>-x);
   assert.ok(Math.abs(pcmRMS([l,r])-Math.sqrt(.505))<1e-7);
@@ -12,4 +12,28 @@ test("common RMS calibration preserves interchannel relationship and bounds",()=
   assert.equal(createLocalRMSCalibration([Float32Array.of(0,0)],1).scaleAt(0,"compensated"),1);
   assert.throws(()=>c.scaleAt(0,"invalid"),/不正/);assert.throws(()=>c.scaleAt(NaN),/不正/);
   assert.throws(()=>pcmRMS([l],2,2),/不正/);
+});
+
+test("bounded progressive calibration measures the selected Source/Wet second",async()=>{
+  const makeReader=(values,rate=48_000)=>({sourceFrames:values.length,channelCount:1,sampleRate:rate,
+    reads:[],async read(startFrame,frameCount,{priority}={}){
+      this.reads.push({startFrame,frameCount,priority});
+      return {startFrame,channels:[values.slice(startFrame,startFrame+frameCount)]};
+    }});
+  const source=makeReader(Float32Array.from({length:100},()=>1));
+  const wet=makeReader(Float32Array.from({length:100},()=>.25));
+  const measured=await measureProgressiveRMSCorrection(source,wet,{windowFrames:10,centerFrame:50,priority:"playback"});
+  assert.deepEqual(measured.windowStarts,[45]);
+  assert.equal(measured.scale,4);
+  assert.equal(measured.sampleCount,10);
+  assert.deepEqual(source.reads,[{startFrame:45,frameCount:10,priority:"playback"}]);
+  assert.deepEqual(wet.reads,[{startFrame:45,frameCount:10,priority:"playback"}]);
+  const offsetSource=makeReader(Float32Array.from({length:100},()=>1));
+  const offsetWet=makeReader(Float32Array.from({length:120},()=>.5));
+  const offsetMeasurement=await measureProgressiveRMSCorrection(offsetSource,offsetWet,
+    {windowFrames:10,centerFrame:50,wetFrameOffset:7,priority:"playback"});
+  assert.deepEqual(offsetMeasurement.windowStarts,[45]);
+  assert.equal(offsetMeasurement.scale,2);
+  assert.deepEqual(offsetWet.reads,[{startFrame:52,frameCount:10,priority:"playback"}]);
+  assert.equal(rmsCorrection(0,1),1,"silent reference does not attenuate a valid signal");
 });

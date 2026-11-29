@@ -254,7 +254,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
         if(stale())return abandon();
         if(signal.predelay<0)throw Error("長尺Normalの負Predelayには先読み経路が必要です");
         nextGraph=createLiveConvolutionGraph(ctx,{sourceChannels:reader.channelCount,ir,
-          wet:signal.mix,solo:signal.solo,predelaySeconds:signal.predelay});
+          wet:signal.mix,solo:signal.solo,predelaySeconds:signal.predelay,
+          wetScale:signal.wetCalibrationScale??1});
         nextKernel=ir;
         next.connect(nextGraph.input);nextGraph.output.connect(nextRoute);
       }else next.connect(nextRoute);

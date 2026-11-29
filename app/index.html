@@ -34,6 +34,8 @@
 <label>出力音量 (%)<input id="master-volume" type="range" min="0" max="100" step="any" value="100"><output id="master-volume-value">100%</output></label>
 <label>Wet (%)<input id="wet" inputmode="decimal" type="text"></label>
 <label>試聴<select id="solo"><option value="mix">Dry + Wet</option><option value="dry">Dryのみ</option><option value="wet">Wetのみ</option></select></label>
+<label>Normal Wet音量<select id="normal-calibration"><option value="compensated" selected>この位置を原音に合わせる</option><option value="natural">自然減衰</option></select><small>再生位置の1秒を測定。補正はNormalのWet枝だけです。</small></label>
+<output id="normal-calibration-applied" aria-live="off">Normal選択時に同一音源を計測</output>
 </div>
 <label class="common-seek">共通時間位置 <output id="time">—</output><input id="seek" type="range" min="0" max="1" step="1" value="0" disabled></label>
 <output id="ab-state" class="ab-state" aria-live="polite">未準備</output>

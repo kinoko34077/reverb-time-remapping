@@ -37,6 +37,17 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
   function session(window,spectral,interval,base){
     const signals={...base,"ir-window":window.signal,"ir-spectral":spectral.signal};
     const gain=previewGain(Object.values(signals),.25,.9),length=interval.end-interval.start;
+    const sourceStart=(input.origin??0)-interval.start;
+    const sourceTimelineEnd=Math.min(length,sourceStart+input.channels[0].length);
+    function normalWetCalibrationAt(frame=0){
+      const frames=Math.min(input.sampleRate,input.channels[0].length,sourceTimelineEnd-sourceStart);
+      const center=Math.max(sourceStart,Math.min(sourceTimelineEnd-1,Math.round(frame)));
+      const start=Math.max(sourceStart,Math.min(sourceTimelineEnd-frames,center-Math.floor(frames/2)));
+      const referenceRMS=pcmRMS(base.dry.channels,start,start+frames);
+      const wetRMS=pcmRMS(base.normal.channels,start,start+frames);
+      return Object.freeze({scale:rmsCorrection(referenceRMS,wetRMS),referenceRMS,wetRMS,
+        windowStartFrame:start-sourceStart,windowFrames:frames});
+    }
     function outputFor(mode,{sourceRevision=0,irRevision=0,mixRevision=0}={}){
       if(!["dry","normal","reverse","ir-window"].includes(mode))
         throw new RangeError("方式別出力契約が未定義です");
@@ -75,12 +86,18 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
         const nextWindow=target===interval?window:{...window,signal:align(window.signal,target)};
         return session(nextWindow,{signal,calibration,scale,trajectory:kernel.trajectory},target,expanded);
       },
-      select(mode,wet=.5,solo="mix"){
+      select(mode,wet=.5,solo="mix",{normalCalibration="natural",normalCalibrationFrame=0}={}){
         if(!MODES.includes(mode)||!["mix","dry","wet"].includes(solo))throw RangeError("未知の比較方式");
+        validateCalibration(normalCalibration);
         if(mode==="wet-buffer"||mode==="wet-spectral")throw Error("独立Wet再生経路が必要です");
         if(mode==="dry"||solo==="dry")return base.dry;
-        if(solo==="wet")return signals[mode];
-        return mixAligned(base.dry,signals[mode],wet,{maxBytes});
+        const normalWetCalibration=mode==="normal"&&normalCalibration==="compensated"?
+          normalWetCalibrationAt(normalCalibrationFrame):null;
+        const wetScale=normalWetCalibration?.scale??1;
+        if(solo==="wet")return wetScale===1?signals[mode]:{...signals[mode],wetCalibrationScale:wetScale,
+          playbackGainScale:wetScale,normalWetCalibration};
+        const selected=mixAligned(base.dry,signals[mode],wet,{maxBytes,wetScale});
+        return mode==="normal"?{...selected,wetCalibrationScale:wetScale,normalWetCalibration}:selected;
       }});
   }
   return session(await prepareWindow(irWindow,initialInterval,options),initialSpectral,initialInterval,initial);

@@ -20,7 +20,7 @@ const nativeSourceCache=new WeakMap();
 let activeWaveSource=null,activeSourceReader=null,activeIRSource=null,activeIRKey=null;
 let appliedSourceKey=null,appliedSourceType="impulse",stopRevision=0,wetApplyTimer=null;
 let explicitStopIntent=false,stopping=false,activeTimeline=null;
-const status=$("status"),seek=$("seek");
+const status=$("status"),seek=$("seek"),transportState=$("transport-state");
 const outputSpectrum=createOutputSpectrumView({canvas:$("output-spectrum"),summary:$("output-spectrum-summary")});
 let savedAxes={};const dragging=new Set();
 let pendingWave=null,waveSeekWork=false,pendingWetWave=null,wetWaveSeekWork=false,waveGestureStart=null;
@@ -366,6 +366,10 @@ async function run(fn){
 }
 async function audio(){
   if(!ctx){ctx=new AudioContext();player=createPreviewPlayer(ctx,{onState:s=>{
+    const running=String(s.running);
+    if(transportState.dataset.running!==running){
+      transportState.dataset.running=running;transportState.textContent=s.running?"再生中":"停止";
+    }
     if(s.error){message("再生エラー: "+s.error);return;}
     if(s.running)outputSpectrum.start(player.getOutputAnalysers());else outputSpectrum.stop();
     show(s.position);showAxes(s.axes);showCalibration(s.calibration);wave.refresh();wetWave.refresh();

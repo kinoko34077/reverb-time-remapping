@@ -170,6 +170,10 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>!document.querySelector("#wet-speed").disabled,{timeout:30000});
     await page.click("#pause");
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止",{timeout:30000});
+    // A waveform gesture starts audition. Freeze the other axis so this
+    // independent-axis assertion measures the gesture, not normal playback.
+    await page.$eval("#source-speed",element=>{element.value="0";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled,{timeout:30000});
     const tailStart=Math.round(180.2*44100);
     await page.waitForFunction(()=>!document.querySelector("#source-seek").disabled&&
       !document.querySelector("#wet-seek").disabled,{timeout:30000});
@@ -214,6 +218,10 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)>frame,
       {timeout:30000},wetBeforeTouch);
     assert.equal(Number(await page.$eval("#source-seek",element=>element.value)),sourceBeforeWaveDrag);
+    await page.$eval("#source-speed",element=>{element.value="1";element.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#source-speed").disabled,{timeout:30000});
+    await page.click("#pause");
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止",{timeout:30000});
     await page.$eval("#wet-seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
       element.dispatchEvent(new Event("change"));},tailStart);
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)===frame,

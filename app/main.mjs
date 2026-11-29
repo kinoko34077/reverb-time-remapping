@@ -23,7 +23,19 @@ let explicitStopIntent=false,stopping=false,activeTimeline=null;
 const status=$("status"),seek=$("seek");
 const outputSpectrum=createOutputSpectrumView({canvas:$("output-spectrum"),summary:$("output-spectrum-summary")});
 let savedAxes={};const dragging=new Set();
-let pendingWave=null,waveSeekWork=false,pendingWetWave=null,wetWaveSeekWork=false;
+let pendingWave=null,waveSeekWork=false,pendingWetWave=null,wetWaveSeekWork=false,waveGestureStart=null;
+function startWaveGesturePlayback(axis){
+  if(!player||player.state.running)return Promise.resolve();
+  if(!waveGestureStart){
+    const target=player;
+    const work=Promise.resolve().then(()=>target.play()).then(started=>{
+      if(!started)throw Error("波形試聴を開始できません");
+      if(!target.isWaveGestureActive(axis))return target.pause();
+    }).finally(()=>{if(waveGestureStart===work)waveGestureStart=null;});
+    waveGestureStart=work;
+  }
+  return waveGestureStart;
+}
 const wave=createSourceWaveView({
   getFrame:()=>isScrubMode(appliedMode)?player?.state.axes?.source?.frame??0:player?.state.position??0,
   getRange:()=>isScrubMode(appliedMode)?player?.state.axes?.source:null,
@@ -31,11 +43,21 @@ const wave=createSourceWaveView({
   onRange:(edge,frame)=>{
     if(!session||!isScrubMode(appliedMode))return;
     pendingWave={session,mode:appliedMode,edge,frame};pumpWave();
+  },
+  onStart:()=>{player?.beginWaveGesture("source");void startWaveGesturePlayback("source").catch(error=>message("波形試聴を開始できません: "+error.message));},
+  onScrubMotion:(speed,phase,frame)=>{
+    if(!session)return;
+    pendingWave={session,mode:appliedMode,frame,speed,phase};pumpWave();
   }
 });
 const wetWave=createWetWaveView({
   getFrame:()=>player?.state.axes?.wet?.frame??0,
-  onSeek:frame=>{if(!session)return;pendingWetWave={session,mode:appliedMode,frame};pumpWetWave();}
+  onSeek:frame=>{if(!session)return;pendingWetWave={session,mode:appliedMode,frame};pumpWetWave();},
+  onStart:()=>{player?.beginWaveGesture("wet");void startWaveGesturePlayback("wet").catch(error=>message("Wet波形試聴を開始できません: "+error.message));},
+  onScrubMotion:(speed,phase,frame)=>{
+    if(!session)return;
+    pendingWetWave={session,mode:appliedMode,frame,speed,phase};pumpWetWave();
+  }
 });
 const irWave=createIRWaveView({
   getWindow:irWaveRange,
@@ -71,10 +93,21 @@ function irWaveRange(){
   return {start,end:Math.min(frames,start+length)};
 }
 function pumpWave(){
-  if(busy||waveSeekWork||!pendingWave)return;
+  if(waveSeekWork||!pendingWave)return;
   const job=pendingWave;pendingWave=null;
   if(job.session!==session||job.mode!==appliedMode){wave.refresh(true);return;}
   waveSeekWork=true;
+  if(job.phase){
+    void (async()=>{
+      if(waveGestureStart&&(job.phase==="move"||job.phase==="hold"||job.phase==="release"))await waveGestureStart;
+      if(job.session!==session||job.mode!==appliedMode)return;
+      await player.waveScrub("source",job.frame,job.speed,job.phase);
+      showAxes(player.state.axes);show(player.state.position);
+    })().catch(error=>message("原音波形を操作できません: "+error.message))
+      .finally(()=>{waveSeekWork=false;wave.refresh(true);pumpWave();});
+    return;
+  }
+  if(busy){waveSeekWork=false;pendingWave=job;return;}
   void run(async()=>{
     if(job.edge){
       const current=player.state.axes.source;
@@ -93,10 +126,21 @@ function pumpWave(){
   }).finally(()=>{waveSeekWork=false;wave.refresh(true);pumpWave();});
 }
 function pumpWetWave(){
-  if(busy||wetWaveSeekWork||!pendingWetWave)return;
+  if(wetWaveSeekWork||!pendingWetWave)return;
   const job=pendingWetWave;pendingWetWave=null;
   if(job.session!==session||job.mode!==appliedMode){wetWave.refresh(true);return;}
   wetWaveSeekWork=true;
+  if(job.phase){
+    void (async()=>{
+      if(waveGestureStart&&(job.phase==="move"||job.phase==="hold"||job.phase==="release"))await waveGestureStart;
+      if(job.session!==session||job.mode!==appliedMode)return;
+      await player.waveScrub("wet",job.frame,job.speed,job.phase);
+      showAxes(player.state.axes);show(player.state.position);
+    })().catch(error=>message("Wet波形を操作できません: "+error.message))
+      .finally(()=>{wetWaveSeekWork=false;wetWave.refresh(true);pumpWetWave();});
+    return;
+  }
+  if(busy){wetWaveSeekWork=false;pendingWetWave=job;return;}
   void run(async()=>{
     if(job.session!==session||job.mode!==appliedMode)return;
     await player.configureAxis("wet",{frame:job.frame});

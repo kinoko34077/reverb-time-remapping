@@ -2,12 +2,16 @@ import {createSourcePCMBridge} from "../shared/atf/source-pcm-bridge.mjs";
 import {createScrubPair} from "./scrub-pair.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {matchKernelSampleRate,renderConvolutionHistory} from "./progressive-convolution.mjs";
+import {axisPlan} from "./scrub-pair.mjs";
+import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuration} from "../shared/atf/scrub-kinetics.mjs";
 
 // Routes are independently attenuated before a shared preview-only ceiling.
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
   restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser()}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false,lastReadyEvent=null;
+  const waveGestures=new Map();
+  const armedWaveGestures=new Set();
   const retiring=new Set();
   const readyWaiters=new Set();
   const gain=ctx.createGain();gain.gain.value=1;
@@ -29,6 +33,119 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   analysisMute.connect(ctx.destination);
   const report=(extra={})=>onState({position,running,wetSignal:current?.wetSignal,...extra});
   function ensure(){if(disposed)throw Error("再生機構は終了済みです");}
+  function gestureFor(name){
+    let gesture=waveGestures.get(name);
+    if(!gesture){gesture={name,frame:0,speed:null,token:0,raf:0,inFlight:null,loop:null};waveGestures.set(name,gesture);}
+    return gesture;
+  }
+  function beginWaveGesture(name){
+    ensure();if(!["source","wet"].includes(name))throw new RangeError("波形スクラブ軸が不正です");
+    const gesture=gestureFor(name);
+    ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);gesture.raf=0;
+    armedWaveGestures.add(name);
+  }
+  function requestedSpeed(name){return current?.axes?.[name]?.speed??1;}
+  function gestureLength(name){
+    if(name==="source")return currentSignal?.sourceFrames??currentSignal?.channels?.[0]?.length??0;
+    return current?.axes?.[name]?.rangeEndFrame??0;
+  }
+  async function applyWaveGesture(name,frame,speed,gesture){
+    const target=current;
+    if(!target||!currentSignal)throw Error("比較音が準備されていません");
+    const length=gestureLength(name);
+    if(!Number.isSafeInteger(frame)||length<1)
+      throw new RangeError("波形スクラブ位置が範囲外です");
+    frame=Math.max(0,Math.min(length-1,frame));
+    gesture.frame=frame;gesture.speed=speed;
+    if(typeof target.scrubAxis==="function"){
+      const receipt=await target.scrubAxis(name,frame,speed);
+      if(target===current&&!receipt?.stale){position=target.axes?.source?.frame??position;report({phase:"wave-scrub",axis:name});}
+      return receipt;
+    }
+    if(name!=="source"||typeof target.scrub!=="function"||
+       typeof target.setLoopConfiguration!=="function")
+      throw Error("この再生方式では波形スクラブを利用できません");
+    const plan=axisPlan({frame,speed,rangeStartFrame:0,rangeEndFrame:length},
+      length,currentSignal.sampleRate,"raw");
+    if(!gesture.loop||gesture.loop.a!==plan.a||gesture.loop.b!==plan.b||gesture.loop.enabled!==plan.loop){
+      await target.setLoopConfiguration(plan.a,plan.b,plan.loop);
+      gesture.loop={a:plan.a,b:plan.b,enabled:plan.loop};
+    }
+    const receipt=await target.scrub(plan.frame,plan.speed);
+    if(target===current&&!receipt?.stale){
+      position=plan.frozen?plan.anchor:(receipt?.sourceFrame??plan.frame);
+      report({phase:"wave-scrub",axis:name});
+    }
+    return receipt;
+  }
+  async function restoreWaveGesture(name,gesture){
+    if(gesture.speed===null)return;
+    const target=current;if(!target)return;
+    if(typeof target.endScrubAxis==="function"){
+      await target.endScrubAxis(name);
+    }else if(name==="source"&&typeof target.scrub==="function"){
+      const length=gestureLength(name),speed=requestedSpeed(name);
+      if(length>0){
+        const frame=Math.min(length-1,Math.max(0,gesture.frame));
+        const plan=axisPlan({frame,speed,rangeStartFrame:0,rangeEndFrame:length},
+          length,currentSignal.sampleRate,"raw");
+        await target.setLoopConfiguration(plan.a,plan.b,plan.loop);
+        gesture.loop={a:plan.a,b:plan.b,enabled:plan.loop};
+        const receipt=await target.scrub(plan.frame,plan.speed);
+        if(target===current&&!receipt?.stale){position=receipt?.sourceFrame??plan.frame;report({phase:"wave-scrub-restored",axis:name});}
+      }
+    }
+    gesture.speed=null;
+  }
+  async function cancelWaveGesture(name){
+    armedWaveGestures.delete(name);
+    const gesture=waveGestures.get(name);if(!gesture)return;
+    ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);gesture.raf=0;
+    if(gesture.inFlight)try{await gesture.inFlight;}catch{}
+    try{await restoreWaveGesture(name,gesture);}finally{waveGestures.delete(name);}
+  }
+  async function cancelWaveGestures(){
+    armedWaveGestures.clear();
+    await Promise.all([...waveGestures.keys()].map(cancelWaveGesture));
+  }
+  async function waveScrub(name,frame,speed,phase){
+    ensure();
+    if(!["source","wet"].includes(name)||
+       !["move","hold","release","cancel"].includes(phase))
+      throw new RangeError("波形スクラブ操作が不正です");
+    if((phase==="move"||phase==="hold"||phase==="release")&&!armedWaveGestures.has(name))return;
+    if(phase==="release")armedWaveGestures.delete(name);
+    if(phase==="cancel")armedWaveGestures.delete(name);
+    if((phase==="cancel"||phase==="release")&&!waveGestures.has(name))return;
+    const gesture=gestureFor(name);
+    if(Number.isSafeInteger(frame))gesture.frame=frame;
+    if(gesture.raf){cancelAnimationFrame(gesture.raf);gesture.raf=0;}
+    const token=++gesture.token;
+    if(phase==="move"||phase==="hold"){
+      const work=applyWaveGesture(name,gesture.frame,phase==="hold"?0:speed,gesture);
+      gesture.inFlight=work;
+      try{return await work;}finally{if(gesture.inFlight===work)gesture.inFlight=null;}
+    }
+    if(phase==="cancel")return cancelWaveGesture(name);
+    const from=scaleScrubInertia(releaseScrubSpeed(speed,0));
+    const requested=requestedSpeed(name),duration=scrubReturnDuration(from,1),started=performance.now();
+    const tick=async()=>{
+      if(token!==gesture.token)return;
+      const elapsed=performance.now()-started;
+      const next=returnToPlaySpeed(from,requested,elapsed,duration);
+      const work=applyWaveGesture(name,gesture.frame,next,gesture);gesture.inFlight=work;
+      try{await work;}catch(error){if(token===gesture.token){report({error:error.message});await cancelWaveGesture(name);}return;}
+      finally{if(gesture.inFlight===work)gesture.inFlight=null;}
+      if(token!==gesture.token)return;
+      if(elapsed<duration)gesture.raf=requestAnimationFrame(()=>{gesture.raf=0;void tick();});
+      else {
+        try{await restoreWaveGesture(name,gesture);}
+        catch(error){report({error:error.message});}
+        finally{if(token===gesture.token)waveGestures.delete(name);}
+      }
+    };
+    gesture.raf=requestAnimationFrame(()=>{gesture.raf=0;void tick();});
+  }
   function stopHistory(history){
     if(!history?.buffer)return;
     if(history.started)history.offset=Math.min(history.buffer.duration,
@@ -63,8 +180,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     });
   }
   const wetAmount=(mix,solo)=>solo==="dry"?0:solo==="wet"?1:mix;
-  async function load(signal,appliedGain,{frame=position,resume=running,reset=false,preserveFrame=false,scrub=null,positions={},crossfade=false}={}){
-    ensure();const token=++revision;
+  async function load(signal,appliedGain,{frame=position,resume=running,reset=false,preserveFrame=false,scrub=null,positions={},crossfade=false,preserveWaveGestures=false}={}){
+    ensure();if(!preserveWaveGestures)await cancelWaveGestures();const token=++revision;
     const reader=signal?.source&&typeof signal.source.read==="function"?signal.source:null;
     const length=reader?signal.sourceFrames:signal.channels[0].length;
     const initial=Math.min(length,Math.max(0,Math.round(frame)));
@@ -194,7 +311,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   async function play(){
     ensure();if(!current)return false;
     if(!running&&currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode))
-      return load(currentSignal,currentGain,{frame:position,resume:true,reset:true});
+      return load(currentSignal,currentGain,{frame:position,resume:true,reset:true,
+        preserveWaveGestures:armedWaveGestures.size>0});
     const token=revision,target=current;
     lastReadyEvent=null;
     await target.play();
@@ -204,6 +322,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     report({phase:"accepted"});return true;
   }
   async function pause(){
+    await cancelWaveGestures();
     ensure();if(!current)return;
     const token=revision,target=current;
     const rebuildOnResume=currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode);
@@ -214,6 +333,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     position=receipt.sourceFrame;running=false;report({phase:"accepted"});
   }
   async function stop(){
+    await cancelWaveGestures();
     ensure();const token=++revision,target=current;
     if(!target){position=0;running=false;report({phase:"stopped"});return;}
     if(currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode)){
@@ -235,6 +355,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     position=receipt?.sourceFrame??0;running=false;report({phase:"stopped"});
   }
   async function seek(frame){
+    await cancelWaveGestures();
     ensure();if(!current)return;
     if(currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode)){
       const resume=running;
@@ -244,7 +365,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     const token=revision,target=current,receipt=await target.seek(Math.round(frame));
     if(!receipt.stale&&!disposed&&current===target&&token===revision){position=receipt.sourceFrame;report({phase:"accepted"});}
   }
-  async function configureAxis(name,config){ensure();if(!current?.configure)throw Error("この方式は独立軸を使用しません");return current.configure(name,config);}
+  async function configureAxis(name,config){await cancelWaveGesture(name);ensure();if(!current?.configure)throw Error("この方式は独立軸を使用しません");return current.configure(name,config);}
   function setCalibration(mode){if(!current?.setCalibration)return false;return current.setCalibration(mode);}
   function setMix(mix,solo){
     if(currentSignal?.mode==="signed-mix"&&currentSignal.source?.setMix)
@@ -262,12 +383,18 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     volume.gain.setTargetAtTime(value,ctx.currentTime,.005);
   }
   function dispose(){
-    if(disposed)return;disposed=true;++revision;release(current,route,currentGraph,currentHistory);
+    if(disposed)return;disposed=true;++revision;
+    for(const gesture of waveGestures.values()){
+      ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);
+    }
+    waveGestures.clear();armedWaveGestures.clear();release(current,route,currentGraph,currentHistory);
     current=null;route=null;currentGraph=null;currentHistory=null;
     for(const prior of retiring)release(prior.bridge,prior.node,prior.graph,prior.history);retiring.clear();
     gain.disconnect();volume.disconnect();ceiling.disconnect();outputSplitter.disconnect();
     for(const analyser of outputAnalysers)analyser.disconnect();analysisMute.disconnect();
   }
-  return {load,play,pause,stop,seek,configureAxis,setMix,setCalibration,setVolume,
-    getOutputAnalysers:()=>outputAnalysers,dispose,get state(){return {position,running,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
+  function isWaveGestureActive(name){return waveGestures.has(name);}
+  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setCalibration,setVolume,
+    isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,dispose,
+    get state(){return {position,running,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

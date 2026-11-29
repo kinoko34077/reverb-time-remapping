@@ -29,6 +29,63 @@
 main,section,.fields,.wave-editor-toolbar{min-width:0}
 .audition .note{overflow-wrap:anywhere}
 
+/* Organize the entry around the act of listening. Material access stays in
+   the first panel; infrequent generator and IR numbers are disclosed on
+   demand. Keep existing controls and their state owners intact. */
+main{max-width:1280px}
+.material-panel h2{margin-bottom:8px}
+.material-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:end}
+.material-choices label{min-width:0}
+.material-choices small{font-size:.78rem;line-height:1.35;color:GrayText}
+.material-actions{display:grid;grid-template-columns:minmax(135px,.55fr) minmax(0,1.45fr);gap:8px;align-items:start;margin-top:8px}
+#prepare{min-height:48px;font-weight:600}
+.material-state{display:grid;gap:4px;min-width:0}
+#gain,#window-range{overflow-wrap:anywhere}
+#status{min-height:2.5em;margin:0;overflow-wrap:anywhere}
+.advanced-settings,.ab-configuration,.technical-notes{margin-top:8px;border:1px solid GrayText;border-radius:6px;padding:0 8px}
+.advanced-settings>summary,.ab-configuration>summary,.technical-notes>summary{min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600}
+.advanced-settings[open],.ab-configuration[open],.technical-notes[open]{padding-bottom:8px}
+.advanced-settings .fields{padding-top:4px}
+.audition{gap:10px}
+.mode-panel h2{margin-bottom:7px}
+.audition .modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,112px),1fr));gap:8px;margin:0}
+.audition .modes button{flex:initial;min-height:46px;white-space:normal;overflow-wrap:anywhere}
+.player-workspace{display:grid;grid-template-columns:minmax(250px,.78fr) minmax(0,1.22fr);gap:12px;align-items:start;min-width:0}
+.listen-controls,.workspace-visuals{display:grid;gap:10px;min-width:0}
+.audition .transport-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
+.transport-actions button{min-height:44px;padding-inline:6px}
+.basic-mix-controls{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+.common-seek{display:grid;gap:3px}
+.common-seek input{margin-top:2px}
+.ab-configuration>#ab-state{display:block;overflow-wrap:anywhere;margin:0 0 8px}
+.ab-controls{margin:0;padding-top:4px}
+.workspace-visuals .source-wave,.workspace-visuals .output-spectrum-panel{align-self:start}
+.technical-notes{margin-top:0}
+.material-choices input[type=file]{min-height:44px}
+.material-choices input[type=file]::file-selector-button{min-height:40px}
+.wave-zoom-actions button{min-width:44px;min-height:44px}
+@media(max-width:760px){.player-workspace{grid-template-columns:minmax(0,1fr)}}
+@media(min-width:381px) and (max-width:760px){
+  .player-workspace{grid-template-columns:minmax(136px,.8fr) minmax(0,1.2fr)}
+  .workspace-visuals{display:contents}
+  .listen-controls{grid-column:1;grid-row:1}
+  #source-wave-panel{grid-column:2;grid-row:1}
+  .output-spectrum-panel{grid-column:1/-1}
+  .basic-mix-controls{grid-template-columns:minmax(0,1fr)}
+  .audition .transport-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #stop{grid-column:1/-1}
+}
+@media(max-width:560px){
+  main{padding:8px}
+  section{padding:8px}
+  .material-choices{gap:7px}
+  .material-actions{grid-template-columns:minmax(112px,.8fr) minmax(0,1.2fr)}
+  .material-choices label{font-size:.92rem}
+  .material-choices input[type=file]::file-selector-button{margin-inline-end:4px;padding:4px 6px;font-size:.82rem}
+  .audition .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+  .wave-detail-wrap{height:clamp(124px,23vh,210px)}
+}
+
 /* Constrain intrinsic label tracks; long status/filename text must wrap,
    not enlarge the mobile layout viewport. Native ranges use their full
    available track, without the UA's extra horizontal margins. */

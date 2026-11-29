@@ -1,7 +1,11 @@
 # Reverb Time Remapping
 
-残響の時間発展と音波の振動を分離し、原音・IR・Wetの時間参照を独立制御する音響実験用Webプロトタイプ。
+残響の時間発展と音波の振動を分離し、原音・IR・Wetの時間参照を独立制御する音響実験用Webアプリ。
 
-初期実験仕様を参照。先行プロトタイプを `prototype/` に収録（単一HTML、ブラウザで開いて動作する）。本仕様に基づく正式実装・試聴検証・サイト公開は未着手。
+正規版は `app/`、Muse実験版は `prototype/` にあります。正規版は公開・開発中で、現行画面には7方式が実装されています。全8方式、全長連続試聴/処理/時間操作、Muse操作性、実音源の聴感と物理端末受入は未完了です。上位要求と残件は [Issue #1](https://github.com/kinoko34077/reverb-time-remapping/issues/1)、全体回帰・制約・開発配分は [Issue #21](https://github.com/kinoko34077/reverb-time-remapping/issues/21)、利用者起点UI/UXの再設計は [Issue #48](https://github.com/kinoko34077/reverb-time-remapping/issues/48) を参照してください。
+
+公開版: <https://kinoko34077.github.io/reverb-time-remapping/app/>
+
+Muse実験版: <https://kinoko34077.github.io/reverb-time-remapping/prototype/>
 
 開発運用: https://github.com/kinoko34077/devflow/blob/main/AGENTS.md

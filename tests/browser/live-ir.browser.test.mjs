@@ -27,12 +27,15 @@ test("IR window changes keep old output while rendering and apply only the lates
       if(!ready)await new Promise(r=>setTimeout(r,200));
     }
     assert.ok(ready);
+    await page.click(".advanced-settings summary");
     await page.select("#source","sine");await page.select("#ir","delay");
     await page.$eval("#ir-length",el=>el.value="0.1");
     await page.$eval("#ir-window-length",el=>el.value="10");
     await page.click("#prepare");
     const enabled=()=>page.waitForFunction(()=>!document.querySelector("#play").disabled);
-    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled);
+    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled,{timeout:30000}).catch(async()=>{
+      throw new Error(JSON.stringify(await page.evaluate(errors=>({status:document.querySelector("#status").textContent,prepared:document.querySelector("#status").dataset.prepared,playDisabled:document.querySelector("#play").disabled,prepareDisabled:document.querySelector("#prepare").disabled,advancedOpen:document.querySelector(".advanced-settings").open,irLength:document.querySelector("#ir-length").value,windowLength:document.querySelector("#ir-window-length").value,errors}),errors)));
+    });
     await page.click('[data-mode="ir-window"]');await enabled();
     await page.select("#solo","wet");await enabled();
     await page.$eval("#seek",el=>{el.value="24000";el.dispatchEvent(new Event("input"));el.dispatchEvent(new Event("change"));});await enabled();

@@ -20,13 +20,15 @@ test("A/B selects switch the existing modes without changing comparison settings
     assert.ok(ready);
     await page.select("#source","sine");await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled);
+    await page.click(".ab-configuration summary");
     assert.equal(await page.$eval("#ab-a-mode",element=>element.value),"dry");
     assert.equal(await page.$eval("#ab-b-mode",element=>element.value),"normal");
     assert.match(await page.$eval("#ab-state",element=>element.textContent),/A: Dry \/ B: Normal/);
     const mix=await page.$eval("#wet",element=>element.value);
 
     await page.click("#ab-listen-b");
-    await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true");
+    await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true",{timeout:15000})
+      .catch(async()=>{throw Error("A/B B switch did not apply: "+JSON.stringify(await page.evaluate(errors=>({pressed:document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed"),disabled:document.querySelector("#ab-listen-b").disabled,status:document.querySelector("#status").textContent,abOpen:document.querySelector(".ab-configuration").open,errors}),errors)));});
     assert.equal(await page.$eval("#ab-listen-b",element=>element.getAttribute("aria-pressed")),"true");
     assert.equal(await page.$eval("#wet",element=>element.value),mix);
     assert.equal(await page.$eval("#source",element=>element.value),"sine");

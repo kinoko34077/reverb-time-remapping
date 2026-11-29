@@ -3,28 +3,43 @@
 <title>Reverb Time Remapping</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="../shared/fw/digit-wheel-picker.css"><link rel="stylesheet" href="../shared/fw/parameter-context-menu.css"></head>
 <body><main>
 <header><h1>Reverb Time Remapping</h1><p>正規版・比較試聴 <a href="../prototype/">Muse実験版</a></p></header>
-<section aria-label="素材"><h2>音源 / IR</h2><div class="fields">
+<section class="material-panel" aria-label="音源とIR">
+<h2>試聴する音</h2>
+<div class="material-choices">
 <label>原音<select id="source"><option value="impulse">Impulse</option><option value="sine">Sine</option><option value="square">Square</option><option value="saw">Saw</option><option value="noise">Noise</option><option value="chord">Chord</option><option value="piano-like">Piano風（合成）</option><option value="drums-like">Drums風（合成）</option><option value="file">音声ファイルを選ぶ…</option></select></label>
-<label>原音ファイルを選ぶ<input id="source-file" type="file" accept="audio/*,.wav,.mp3"><small>MP3/WAV等を選択すると読み込みを開始し、成功後に原音が切り替わります。「原音」メニューからも選べます。</small></label>
+<label>原音ファイルを選ぶ<input id="source-file" type="file" accept="audio/*,.wav,.mp3"><small>MP3/WAV等を選ぶと、読み込み後に原音が切り替わります。</small></label>
 <label>IR<select id="ir"><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">初期反射</option><option value="band-decay">帯域別減衰</option><option value="file" disabled>ファイル選択後に利用可能</option></select></label>
-<label>IRファイルを読み込む<input id="ir-file" type="file" accept="audio/*,.wav,.mp3"></label>
+<label>IRファイルを選ぶ<input id="ir-file" type="file" accept="audio/*,.wav,.mp3"></label>
+</div>
+<div class="material-actions">
+<button id="prepare" type="button">比較音を準備</button>
+<div class="material-state"><output id="gain">—</output><output id="window-range">IR窓: 未準備</output><p id="status" role="status" aria-live="polite">比較音を準備してください。</p></div>
+</div>
+<details class="advanced-settings"><summary>音源生成・IRの詳細設定</summary><div class="fields">
 <label>発振周波数 (Hz)<input id="frequency" type="number" min="20" max="20000" step="any" value="440"></label>
 <label>IR長 (s)<input id="ir-length" type="number" min=".01" max="12" step="any" value="1.5"></label>
 <label>Predelay (ms・正負)<input id="predelay" type="number" step="any" value="0"></label>
 <label>IR窓の開始 (ms)<input id="ir-window-start" type="number" min="0" step="any" value="0"></label>
 <label>IR窓の長さ (ms)<input id="ir-window-length" type="number" min="0.01" step="any" value="100"></label>
 <label>IR窓の音量<select id="ir-calibration"><option value="natural">自然減衰</option><option value="compensated">RMS補正</option></select></label>
-<button id="prepare" type="button">比較音を準備</button>
-</div></section>
-<section aria-label="比較試聴" class="audition"><h2>比較試聴</h2><div class="modes" role="group" aria-label="方式">
+</div></details>
+</section>
+<section aria-label="比較試聴" class="audition"><div class="mode-panel"><h2>方式を選んで聴く</h2><div class="modes" role="group" aria-label="方式">
 <button data-mode="dry" aria-pressed="true">Dry</button><button data-mode="normal" aria-pressed="false">Normal</button><button data-mode="reverse" aria-pressed="false">Reverse</button><button data-mode="ir-window" aria-pressed="false">IR Window</button><button data-mode="wet-buffer" aria-pressed="false">Wet Buffer</button><button data-mode="wet-spectral" aria-pressed="false">Wet Spectral</button><button data-mode="ir-spectral" aria-pressed="false">IR Spectral</button>
+</div></div>
+<div class="player-workspace"><div class="listen-controls">
+<div class="modes transport-actions" role="group" aria-label="再生操作"><button id="play" disabled>再生</button><button id="pause" disabled>一時停止</button><button id="stop" disabled>先頭へ</button></div>
+<div class="fields basic-mix-controls">
+<label>出力音量 (%)<input id="master-volume" type="range" min="0" max="100" step="any" value="100"><output id="master-volume-value">100%</output></label>
+<label>Wet (%)<input id="wet" inputmode="decimal" type="text"></label>
+<label>試聴<select id="solo"><option value="mix">Dry + Wet</option><option value="dry">Dryのみ</option><option value="wet">Wetのみ</option></select></label>
 </div>
-<div class="ab-controls" role="group" aria-label="A/B方式比較">
+<label class="common-seek">共通時間位置 <output id="time">—</output><input id="seek" type="range" min="0" max="1" step="1" value="0" disabled></label>
+<details class="ab-configuration"><summary>A/Bで聴き比べる</summary><output id="ab-state">未準備</output><div class="ab-controls" role="group" aria-label="A/B方式比較">
 <div class="ab-side"><label>A方式<select id="ab-a-mode"></select></label><button id="ab-listen-a" type="button" aria-pressed="false">Aを聴く</button></div>
 <div class="ab-side"><label>B方式<select id="ab-b-mode"></select></label><button id="ab-listen-b" type="button" aria-pressed="false">Bを聴く</button></div>
-<output id="ab-state">未準備</output>
-</div>
-<div class="transport-row"><div class="modes"><button id="play" disabled>再生</button><button id="pause" disabled>一時停止</button><button id="stop" disabled>先頭へ</button></div></div>
+</div></details></div>
+<div class="workspace-visuals">
 <div class="source-wave" id="source-wave-panel" aria-label="原音波形">
 <div class="wave-editor-toolbar"><strong>原音波形</strong><output id="source-wave-position">未準備</output><div class="wave-zoom-actions"><button id="wave-zoom-out" type="button" aria-label="波形を縮小">−</button><output id="wave-zoom-label" aria-live="off">—</output><button id="wave-zoom-in" type="button" aria-label="波形を拡大">＋</button></div></div>
 <div class="wave-detail-wrap" id="wave-detail-wrap"><canvas id="wave-detail" role="slider" tabindex="0" aria-label="原音の位置。タップ・ドラッグ・矢印キーで移動、ピンチまたはプラスマイナスで拡縮" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
@@ -36,12 +51,7 @@
 <canvas id="output-spectrum" role="img" aria-label="出力安全段後の音声を20 Hzから可聴上限まで表示する周波数スペクトル" aria-describedby="output-spectrum-summary"></canvas>
 <p class="note">20 Hz–可聴上限 / dBFS · 出力安全段後</p>
 </div>
-<div class="fields">
-<label>出力音量 (%)<input id="master-volume" type="range" min="0" max="100" step="any" value="100"><output id="master-volume-value">100%</output></label>
-<label>Wet (%)<input id="wet" inputmode="decimal" type="text"></label>
-<label>試聴<select id="solo"><option value="mix">Dry + Wet</option><option value="dry">Dryのみ</option><option value="wet">Wetのみ</option></select></label>
-</div>
-<label>共通時間位置 <output id="time">—</output><input id="seek" type="range" min="0" max="1" step="1" value="0" disabled></label>
+</div></div>
 <div id="scrub-axes" hidden>
 <h2>独立参照時間</h2>
 <div class="fields">
@@ -92,6 +102,6 @@
 <label>IR再合成音量<select id="ir-spectral-calibration"><option value="natural">自然減衰</option><option value="compensated">RMS補正</option></select></label>
 </div><p><output id="ir-spectral-applied">IR未準備</output></p>
 <p class="note">0×でも局所波形の振動は継続。往復は元IRの分析中心のみを折り返し、周囲の波形文脈は維持します。IR自身を有限カーネルへ再合成し、原音に畳み込みます。元IRより長い有限再合成はPCM予算内で比較範囲を拡張します。計算中は旧音を維持。既発生Wetの巻戻しとは異なります。</p>
-</div><output id="gain">—</output><p><output id="window-range">IR窓: 未準備</output></p><p id="status" role="status" aria-live="polite">比較音を準備してください。</p>
-<p class="note">有限キャッシュを使用。IR Windowは選択区間を先頭へ移して畳み込む方式。IR Window選択中は準備済み素材から部分キャッシュを更新。発生済み残響の巻戻しは後続工程。切替には短い準備間隔があります。</p></section>
+</div>
+<details class="technical-notes"><summary>方式と処理範囲</summary><p class="note">0×: SourceとWet Bufferは局所50msループ、Wet Spectralは位相継続再合成。反復区間は共通時間座標の秒で指定（終了点を含まない）。長尺でもSource/Wetの往復モードを利用できます。長尺Wetの局所RMS補正は未対応です。往復PVは折返した波形文脈を解析します。固定時の局所波形は別。素材の無音部は無音。Wet補正は元のWetの局所50ms RMSを全体RMSへ近づける試聴用ゲインで、IR補正・Dry・Wet再合成自体は変更しません。Wetは通常残響の独立参照であり、現在のSource操作で再畳み込みしません。長尺では要求範囲のWet PCMだけを逐次生成します。</p><p class="note">有限キャッシュを使用。IR Windowは選択区間を先頭へ移して畳み込む方式。IR Window選択中は準備済み素材から部分キャッシュを更新。発生済み残響の巻戻しは後続工程です。切替には短い準備間隔があります。</p></details></section>
 </main><script type="module" src="main.mjs"></script></body></html>

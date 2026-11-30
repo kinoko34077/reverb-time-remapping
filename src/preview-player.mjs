@@ -11,11 +11,11 @@ import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuratio
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
   restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser()}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
-  let position=0,running=false,revision=0,disposed=false,lastReadyEvent=null;
+  let position=0,running=false,revision=0,disposed=false;
   const waveGestures=new Map();
   const armedWaveGestures=new Set();
   const retiring=new Set();
-  const readyWaiters=new Set();
+  const candidateWaits=new Set();
   const gain=ctx.createGain();gain.gain.value=1;
   const protection=createPreviewOutputProtection(ctx),ceiling=protection.output;
   const volume=ctx.createGain();volume.gain.value=1;
@@ -214,30 +214,54 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   function release(bridge,node,graph,history){
     stopHistory(history);bridge?.dispose();graph?.dispose();node?.disconnect();
   }
-  function waitForRender(){
-    if(lastReadyEvent)return Promise.resolve(lastReadyEvent);
-    return new Promise((resolve,reject)=>{
-      const waiter={resolve:event=>{clearTimeout(waiter.timer);readyWaiters.delete(waiter);resolve(event);}};
-      readyWaiters.add(waiter);
-      waiter.timer=setTimeout(()=>{readyWaiters.delete(waiter);reject(Error("音声出力の準備が確認できません"));},2500);
-    });
+  // A new load, Stop or disposal invalidates only pending candidate waits.
+  // Old bridges remain audible until the accepted handoff.
+  function invalidateCandidates(){
+    const token=++revision;
+    for(const cancel of [...candidateWaits])cancel();
+    return token;
   }
   const wetAmount=(mix,solo)=>solo==="dry"?0:solo==="wet"?1:mix;
   async function load(signal,appliedGain,{frame=position,resume=running,reset=false,preserveFrame=false,scrub=null,positions={},crossfade=false,preserveWaveGestures=false}={}){
-    ensure();if(!preserveWaveGestures)await cancelWaveGestures();const token=++revision;
+    ensure();if(!preserveWaveGestures)await cancelWaveGestures();const token=invalidateCandidates();
     const reader=signal?.source&&typeof signal.source.read==="function"?signal.source:null;
     const length=reader?signal.sourceFrames:signal.channels[0].length;
     const initial=Math.min(length,Math.max(0,Math.round(frame)));
     let next,nextRoute,nextGraph=null,nextKernel=null,nextHistory=null,readyEvent=null;
+    let candidateError=null,renderWait=null;
     const stale=()=>disposed||token!==revision;
     const abandon=()=>{release(next,nextRoute,nextGraph,nextHistory);return false;};
+    // The command ID is only meaningful within this candidate's own bridge.
+    // The old route's receipts never reach this closure.
+    function waitForCandidateRender(requestId){
+      if(stale())return Promise.resolve(null);
+      if(!Number.isSafeInteger(requestId))return Promise.reject(Error("候補の再生要求IDが不正です"));
+      if(candidateError)return Promise.reject(candidateError);
+      if(readyEvent?.requestId===requestId)return Promise.resolve(readyEvent);
+      return new Promise((resolve,reject)=>{
+        let timer;
+        const finish=(event,error)=>{
+          clearTimeout(timer);candidateWaits.delete(cancel);renderWait=null;
+          if(error)reject(error);else resolve(event);
+        };
+        const cancel=()=>finish(null);
+        renderWait={requestId,resolve:event=>finish(event),reject:error=>finish(null,error)};
+        candidateWaits.add(cancel);
+        timer=setTimeout(()=>finish(null,Error("候補の音声出力の準備が確認できません")),2500);
+      });
+    }
     try{
       const onEvent=event=>{
         if(disposed)return;
-        if(event.type==="render-applied"&&event.running&&event.missingFramesInBlock===0){
-          readyEvent=event;lastReadyEvent=event;
-          for(const waiter of [...readyWaiters])waiter.resolve(event);
+        if(!stale()&&event.type==="render-applied"&&event.running&&event.missingFramesInBlock===0){
+          readyEvent=event;
+          if(renderWait?.requestId===event.requestId)renderWait.resolve(event);
         }
+        if(!stale()&&current!==next&&event.type==="fatal-error"){
+          candidateError=Error(event.message);renderWait?.reject(candidateError);
+        }
+        if(!stale()&&event.type==="render-superseded"&&renderWait?.requestId===event.requestId)
+          renderWait.reject(Error("候補の再生要求が別の要求に置換されました"));
         if(current!==next)return;
         if(event.type==="progress"||event.type==="render-applied"||event.type==="axis-accepted"||event.type==="pair-accepted"){
           position=event.sourceFrame;running=event.running&&!event.ended;
@@ -287,9 +311,10 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
               Math.max(0,ctx.currentTime-live.outputTime)*signal.sampleRate))):target;
           if(alignedStart!==target)await next.seek(alignedStart);
           if(stale())return abandon();
-          readyEvent=null;lastReadyEvent=null;
-          await next.play();
-          if(!readyEvent)readyEvent=await waitForRender();
+          readyEvent=null;
+          const playReceipt=await next.play();
+          if(stale())return abandon();
+          readyEvent=await waitForCandidateRender(playReceipt?.requestId);
           if(stale())return abandon();
           nextHistory=await prepareHistory(alignedStart);
           if(stale())return abandon();
@@ -358,7 +383,6 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       return load(currentSignal,currentGain,{frame:position,resume:true,reset:true,
         preserveWaveGestures:armedWaveGestures.size>0});
     const token=revision,target=current;
-    lastReadyEvent=null;
     await target.play();
     if(disposed||current!==target||token!==revision){try{await target.pause();}catch{}return false;}
     running=true;
@@ -378,7 +402,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   async function stop(){
     await cancelWaveGestures();
-    ensure();const token=++revision,target=current;
+    ensure();const token=invalidateCandidates(),target=current;
     if(!target){position=0;running=false;report({phase:"stopped"});return;}
     if(currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode)){
       stopHistory(currentHistory);
@@ -428,7 +452,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     volume.gain.setTargetAtTime(value,ctx.currentTime,.005);
   }
   function dispose(){
-    if(disposed)return;disposed=true;++revision;
+    if(disposed)return;disposed=true;invalidateCandidates();
     for(const gesture of waveGestures.values()){
       ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);
     }

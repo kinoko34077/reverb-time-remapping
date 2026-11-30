@@ -59,8 +59,8 @@ test("progressive replacement and resume restore convolution at the final transp
           frame=target;seekTargets.push(target);node.latest={sourceFrame:frame,outputTime:ctx.currentTime,running,ended:false};return {sourceFrame:frame};};
         node.play=async()=>{running=true;frame=Math.min(source.sourceFrames,frame+12000);
           node.latest={sourceFrame:frame,outputTime:ctx.currentTime,running,ended:false};
-          onEvent({type:"render-applied",sourceFrame:frame,outputTime:ctx.currentTime,running:true,missingFramesInBlock:0});
-          return {sourceFrame:frame};};
+          onEvent({type:"render-applied",requestId:1,sourceFrame:frame,outputTime:ctx.currentTime,running:true,missingFramesInBlock:0});
+          return {sourceFrame:frame,requestId:1};};
         node.pause=async()=>{if(running)frame=Math.min(source.sourceFrames,frame+2400);
           running=false;node.latest={sourceFrame:frame,outputTime:ctx.currentTime,running,ended:false};return {sourceFrame:frame};};
         node.dispose=()=>{};bridges.push(node);return node;

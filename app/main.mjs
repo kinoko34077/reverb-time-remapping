@@ -18,7 +18,7 @@ import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
 const workspaceB=document.body.dataset.uiVersion==="b";
 let initialPlayRequested=false;
-let lastIRNonzeroSpeed=1;
+let lastIRNonzeroSpeed=1,wetMoveEditing=false;
 const irSpeedField=$("ir-spectral-speed");
 let ctx,player,session,mode="normal",appliedMode="normal",busy=false,seeking=false,sourceFile=null,irFile=null;
 let previousGeneratedSource="impulse";
@@ -368,7 +368,7 @@ function refreshBTimeControls(){
   if(irRange){irMove.max=String(Math.max(0,session.irFrames-(irRange.end-irRange.start)));irMove.value=String(irRange.start);}
   const wetMove=$("wet-range-move"),axis=player?.state.axes?.wet;
   wetMove.disabled=!isScrubMode(appliedMode)||!axis||busy;
-  if(axis){const n=player.state.wetSignal?.sourceFrames??player.state.wetSignal?.channels?.[0]?.length??0;
+  if(axis&&!wetMoveEditing){const n=player.state.wetSignal?.sourceFrames??player.state.wetSignal?.channels?.[0]?.length??0;
     wetMove.max=String(Math.max(0,n-(axis.rangeEndFrame-axis.rangeStartFrame)));wetMove.value=String(axis.rangeStartFrame);}
   for(const id of ["ir-speed-rail","ir-speed-wheel"])$(id).disabled=irSpeedField.disabled;
 }
@@ -916,7 +916,10 @@ if(workspaceB){
     if(appliedMode==="ir-spectral")editSpectralWave({deltaSeconds:(next.start-range.start)/rate});
     else{$("ir-window-start").value=String(next.start*1000/rate);$("ir-window-length").value=String((next.end-next.start)*1000/rate);requestWindow();}
   };
+  $("wet-range-move").oninput=()=>{wetMoveEditing=true;};
+  for(const event of ["pointercancel","blur"])$("wet-range-move").addEventListener(event,()=>{wetMoveEditing=false;refreshBTimeControls();});
   $("wet-range-move").onchange=()=>{
+    wetMoveEditing=false;
     const axis=player?.state.axes?.wet,signal=player?.state.wetSignal;
     const frames=signal?.sourceFrames??signal?.channels?.[0]?.length??0;
     if(!axis||!isScrubMode(appliedMode)||!frames)return;

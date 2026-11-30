@@ -30,7 +30,7 @@
 <div class="b-work">
 <section class="b-reverb" aria-label="残響時間">
 <div class="operation-heading"><h2>残響時間</h2><output id="operation-current" aria-live="polite">未準備</output></div>
-<div class="b-time-actions"><strong>IR参照時間</strong><div class="modes" role="group" aria-label="IRの参照方向と固定"><button id="ir-speed-reverse" type="button" disabled>逆行 −1×</button><button id="ir-speed-hold" type="button" disabled>固定 0×</button><button id="ir-speed-forward" type="button" disabled>進行 1×</button></div><p class="note">現在入力へのIR再合成。発生済み残響の時間制御は未対応。</p></div>
+<div class="b-time-actions"><strong>IR参照時間</strong><div class="modes" role="group" aria-label="IRの参照方向と固定"><button id="ir-speed-reverse" type="button" disabled>逆行</button><button id="ir-speed-hold" type="button" disabled>固定 0×</button><button id="ir-speed-forward" type="button" disabled>順行</button></div><p class="note">現在入力へのIR再合成。発生済み残響の時間制御は未対応。</p></div>
 <div class="source-wave ir-wave" id="ir-wave-panel" aria-label="IR波形と選択範囲" hidden>
 <div class="wave-editor-toolbar"><strong id="ir-wave-title">IR波形 / 選択範囲</strong><output id="ir-wave-selection">未準備</output><div class="wave-zoom-actions"><button id="ir-wave-zoom-out" type="button" aria-label="IR波形を縮小">−</button><output id="ir-wave-zoom-label" aria-live="off">—</output><button id="ir-wave-zoom-in" type="button" aria-label="IR波形を拡大">＋</button></div></div>
 <div class="wave-detail-wrap" id="ir-wave-detail-wrap"><canvas id="ir-wave-detail" role="slider" tabindex="0" aria-label="IR選択範囲の位置。波形をタップ・ドラッグし、A/B端を調整" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>

@@ -106,8 +106,23 @@ test("B independent entry starts real playback, preserves state on detail toggle
     await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("0.2000 s")&&!document.querySelector("#wet-repeat").disabled);
     await page.click("#wet-repeat");
     await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("反復中")&&!document.querySelector("#wet-range-move").disabled);
-    await page.$eval("#wet-range-move",e=>{e.value=String(Math.min(Number(e.max),Math.round(Number(document.querySelector("#wet-seek").max)+1)/4));e.dispatchEvent(new Event("input"));e.dispatchEvent(new Event("change"));});
-    await page.waitForFunction(()=>Number(document.querySelector("#wet-range-start").value)>0&&!document.querySelector("#processing-target").disabled);
+    // Use the rail's actual domain, not the possibly different common seek axis.
+    const wetMove=await page.$eval("#wet-range-move",e=>({min:Number(e.min),max:Number(e.max),value:Number(e.value)}));
+    assert.ok(wetMove.max>wetMove.min,JSON.stringify(wetMove));
+    const requested=Math.round(wetMove.max/2);
+    assert.ok(requested>0&&requested!==wetMove.value,JSON.stringify({requested,wetMove}));
+    await page.$eval("#wet-range-move",(e,value)=>{e.value=String(value);e.dispatchEvent(new Event("input"));e.dispatchEvent(new Event("change"));},requested);
+    await page.waitForFunction(()=>!document.querySelector("#processing-target").disabled);
+    const wetApplied=await page.evaluate(()=>({
+      status:document.querySelector("#status").textContent,
+      rail:Number(document.querySelector("#wet-range-move").value),
+      applied:document.querySelector("#wet-range-applied").textContent,
+      start:Number(document.querySelector("#wet-range-start").value),
+      end:Number(document.querySelector("#wet-range-end").value),
+      max:Number(document.querySelector("#wet-range-move").max)
+    }));
+    assert.equal(wetApplied.rail,requested,JSON.stringify(wetApplied));
+    assert.ok(wetApplied.start>0,JSON.stringify(wetApplied));
     const wetBounds=await page.evaluate(()=>[Number(document.querySelector("#wet-range-start").value),Number(document.querySelector("#wet-range-end").value)]);
     assert.ok(Math.abs(wetBounds[1]-wetBounds[0]-.2)<.0001,JSON.stringify(wetBounds));
     await page.select("#processing-target","input");

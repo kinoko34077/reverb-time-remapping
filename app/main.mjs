@@ -18,7 +18,7 @@ import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
 const workspaceB=document.body.dataset.uiVersion==="b";
 let initialPlayRequested=false;
-let lastIRNonzeroSpeed=1,wetMoveEditing=false;
+let lastIRNonzeroSpeed=1,wetMoveDraft=null;
 let bIRSelection=null;
 const irSpeedField=$("ir-spectral-speed");
 let ctx,player,session,mode="normal",appliedMode="normal",busy=false,seeking=false,sourceFile=null,irFile=null;
@@ -418,6 +418,10 @@ function message(s){status.textContent=s;}
 const abModes={a:"dry",b:"normal"};
 let lastWetMode="normal";
 const factorIds=["processing-target","processing-strategy","processing-placement"];
+function wetAxisFrames(){
+  const signal=player?.state.wetSignal;
+  return signal?.sourceFrames??signal?.channels?.[0]?.length??0;
+}
 function refreshBTimeControls(){
   if(!workspaceB)return;
   const speed=Number(irSpeedField.value);
@@ -429,8 +433,11 @@ function refreshBTimeControls(){
   if(irRange){irMove.max=String(Math.max(0,session.irFrames-(irRange.end-irRange.start)));irMove.value=String(irRange.start);}
   const wetMove=$("wet-range-move"),axis=player?.state.axes?.wet;
   wetMove.disabled=!isScrubMode(appliedMode)||!axis||busy;
-  if(axis&&!wetMoveEditing){const n=player.state.wetSignal?.sourceFrames??player.state.wetSignal?.channels?.[0]?.length??0;
-    wetMove.max=String(Math.max(0,n-(axis.rangeEndFrame-axis.rangeStartFrame)));wetMove.value=String(axis.rangeStartFrame);}
+  if(axis&&wetMoveDraft===null){
+    const n=wetAxisFrames();
+    wetMove.max=String(Math.max(0,n-(axis.rangeEndFrame-axis.rangeStartFrame)));
+    wetMove.value=String(axis.rangeStartFrame);
+  }
   for(const id of ["ir-speed-rail","ir-speed-wheel"])$(id).disabled=irSpeedField.disabled;
 }
 function showOperationControls(){
@@ -1010,23 +1017,29 @@ if(workspaceB){
     if(!bIRSelection)return;
     editBIRRange({delta:Number($("ir-range-move").value)-bIRSelection.start});
   };
-  $("wet-range-move").oninput=()=>{wetMoveEditing=true;};
-  for(const event of ["pointercancel","blur"])$("wet-range-move").addEventListener(event,()=>{wetMoveEditing=false;refreshBTimeControls();});
-  $("wet-range-move").onchange=()=>{
-    wetMoveEditing=false;
-    const axis=player?.state.axes?.wet,signal=player?.state.wetSignal;
-    const frames=signal?.sourceFrames??signal?.channels?.[0]?.length??0;
-    if(!axis||!isScrubMode(appliedMode)||!frames)return;
+  const wetMove=$("wet-range-move");
+  wetMove.oninput=()=>{wetMoveDraft=Number(wetMove.value);};
+  wetMove.addEventListener("pointercancel",()=>{wetMoveDraft=null;refreshBTimeControls();});
+  wetMove.onchange=()=>{
+    const requested=wetMoveDraft??Number(wetMove.value);
+    wetMoveDraft=null;
+    const axis=player?.state.axes?.wet,frames=wetAxisFrames();
+    if(!axis||!isScrubMode(appliedMode)||!frames||!Number.isFinite(requested))return;
     const selection=spectralSelection({frames,start:axis.rangeStartFrame,end:axis.rangeEndFrame,reference:axis.frame,looping:axis.repeat});
-    const next=editSpectralSelection(selection,{delta:Number($("wet-range-move").value)-selection.start});
+    const next=editSpectralSelection(selection,{delta:requested-selection.start});
+    if(next.start===selection.start){refreshBTimeControls();return;}
     void run(async()=>{
-      await player.configureAxis("wet",{rangeStartFrame:next.start,rangeEndFrame:next.end,frame:next.reference});
+      const receipt=await player.configureAxis("wet",{rangeStartFrame:next.start,rangeEndFrame:next.end,frame:next.reference});
+      if(receipt?.stale)throw Error("Wet範囲の更新が取り消されました");
       const current=player.state.axes.wet;
+      if(current.rangeStartFrame!==next.start||current.rangeEndFrame!==next.end)
+        throw Error("Wet範囲が適用されませんでした");
       const seconds=frame=>((activeTimeline?.start??session.interval.start)+frame)/session.sampleRate;
       $("wet-range-start").value=String(seconds(current.rangeStartFrame));$("wet-range-end").value=String(seconds(current.rangeEndFrame));
-      showAxes(player.state.axes);wetWave.refresh(true);
+      showAxes(player.state.axes);wetWave.refresh(true);message("Wet の反復区間を移動");
     });
   };
+  wetMove.addEventListener("blur",()=>{wetMoveDraft=null;refreshBTimeControls();});
 }
 window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();player?.dispose();void ctx?.close();},{once:true});
 controls();

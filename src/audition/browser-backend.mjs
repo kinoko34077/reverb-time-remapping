@@ -138,3 +138,16 @@ export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
   const window=await readSeries(bundle,name,{start,frames:end-start});
   return analyzer.measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
 }
+
+// Bounded slices of the applied PCM series; no full-file STFT or simulated output.
+export async function measureSpectrogram(bundle,name,{start,end,columns=128,columnStart=0,columnCount=Math.min(4,columns-columnStart),fftFrames=2048}){
+  const m=describeSeries(bundle,name);
+  if(!m||![start,end,columns,columnStart,columnCount].every(Number.isSafeInteger)||start<0||end>m.frames||end<=start||columns<1||columns>Math.min(128,end-start)||columnStart<0||columnCount<1||columnCount>4||columnStart+columnCount>columns)
+    throw RangeError("invalid bounded spectrogram slice");
+  const results=[];
+  for(let col=columnStart;col<columnStart+columnCount;col++){
+    const centerFrame=Math.min(end-1,start+Math.floor((col+.5)*(end-start)/columns));
+    results.push(await measureSeries(bundle,name,{centerFrame,fftFrames}));
+  }
+  return {...m,start,end,columns,columnStart,results};
+}

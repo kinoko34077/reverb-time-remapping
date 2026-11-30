@@ -1,4 +1,5 @@
 import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
+import {createOverviewView,overviewReader} from "./overview-view.mjs";
 // One persistent editor instance. It displays material-local frames, while
 // the player owns the signed comparison coordinates. No duplicated gestures.
 export function createSourceWaveView({getFrame,getRange,onSeek,onRange,onStart=()=>{},onGestureState=()=>{},onScrubMotion=()=>{}}){
@@ -41,6 +42,9 @@ export function createSourceWaveView({getFrame,getRange,onSeek,onRange,onStart=(
         {a:-n-1,b:2*n+1,enabled:false};
     }
   });
+  const overview=createOverviewView({prefix:"wave",editor,getFrame:()=>local(getFrame()),
+    getRange:()=>{const range=getRange();return range?{start:range.rangeStartFrame-offset(),end:range.rangeEndFrame-offset()}:null;},
+    onSeek:frame=>onSeek(frame+offset())});
   const resize=new ResizeObserver(()=>{if(!closed)editor.refresh(true);});resize.observe(wrap);
   function refresh(force=false){
     if(closed||!source)return;
@@ -50,10 +54,12 @@ export function createSourceWaveView({getFrame,getRange,onSeek,onRange,onStart=(
     $("source-wave-position").textContent=actual<0?"原音開始前":actual>=n?"原音終了後":
       (actual/source.sampleRate).toFixed(3)+" s";
     $("source-wave-note").textContent="素材内時刻（0始点） / 比較時刻 "+((getFrame()+interval.start)/source.sampleRate).toFixed(3)+" s";
-    editor.refresh(force);
+    editor.refresh(force);overview?.refresh();
   }
   return {setSource(value,session){source=value;interval=session.interval;request=null;gestureFrame=null;
-    editor.setSource(typeof value.read==="function"?value:value.channels,value.sampleRate);refresh(true);},
+    const reader=overview?overviewReader(value):null;
+    editor.setSource(typeof value.read==="function"?(reader??value):value.channels,value.sampleRate);
+    overview?.setReader(reader);refresh(true);},
     setInterval(session){interval=session.interval;refresh(true);},refresh,
-    dispose(){closed=true;gestureFrame=null;resize.disconnect();editor.setSource(null,source?.sampleRate??48000);source=null;}};
+    dispose(){closed=true;overview?.dispose();gestureFrame=null;resize.disconnect();editor.setSource(null,source?.sampleRate??48000);source=null;}};
 }

@@ -49,6 +49,12 @@ test("B independent entry starts real playback, preserves state on detail toggle
     assert.equal(await page.$eval("#vr-wheel-overlay",e=>e.hidden),false);
     await page.click("[data-wheel-done]");
     assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0.5");
+    await page.click("#ir-speed-wheel");
+    await page.focus('[data-wheel-place="-1"]');
+    await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.6× / "));
+    await page.click(".vr-wheel-header [data-wheel-cancel]");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.5× / "));
     // Select a short repeat window, then move the entire frame interval.
     await page.$eval("#ir-spectral-range-start",e=>{e.value="100";e.dispatchEvent(new Event("change"));});
     await page.$eval("#ir-spectral-range-end",e=>{e.value="200";e.dispatchEvent(new Event("change"));});
@@ -75,6 +81,59 @@ test("B independent entry starts real playback, preserves state on detail toggle
     await page.waitForFunction(()=>document.querySelector("#operation-current").textContent==="現在入力へのIR再合成"&&document.querySelector("#ir-spectral-applied").textContent.includes("400.000 – 500.000 ms"));
     assert.equal(await page.$eval("#ir-spectral-start",e=>Number(e.value)),400);
     assert.equal(await page.$eval("#ir-spectral-speed",e=>Number(e.value)),0.5);
+    await page.click("#detail-toggle");
+    await page.waitForFunction(()=>["wave","ir-wave"].every(prefix=>{
+      const e=document.getElementById(prefix+"-overview");
+      return Number(e.dataset.overviewReadyBins)>0&&Number(e.dataset.overviewReadyBins)===Number(e.dataset.overviewBins);
+    }));
+    await page.waitForFunction(()=>!document.querySelector("#ir-wave-overview-viewport").hidden&&parseFloat(document.querySelector("#ir-wave-overview-viewport").style.width)>0);
+    const beforeZoom=await page.$eval("#ir-wave-overview-viewport",e=>parseFloat(e.style.width));
+    const beforeSpan=await page.$eval("#ir-wave-detail",e=>Number(e.dataset.spanFrames));
+    await page.click("#ir-wave-zoom-in");
+    await page.waitForFunction(before=>parseFloat(document.querySelector("#ir-wave-overview-viewport").style.width)<before,{},beforeZoom);
+    assert.ok(await page.$eval("#ir-wave-detail",e=>Number(e.dataset.spanFrames))<beforeSpan);
+    const irRangeBefore=await page.$eval("#ir-spectral-range-start",e=>e.value);
+    assert.equal(Number(irRangeBefore),400);
+    await page.click("#ir-wave-overview");
+    await page.waitForFunction(()=>Number(document.querySelector("#ir-spectral-range-start").value)!==400);
+    await page.waitForFunction(()=>!document.querySelector("#processing-strategy").disabled);
+    await page.click("#detail-toggle");
+    await page.select("#processing-target","wet");
+    await page.waitForFunction(()=>!document.querySelector("#wet-wave-panel").hidden);
+    await page.waitForFunction(()=>Number(document.querySelector("#wet-wave-overview").dataset.overviewReadyBins)>0);
+    await page.waitForFunction(()=>!document.querySelector("#wet-range-end").disabled);
+    // The common comparison interval includes negative reverse pre-roll.
+    // Set BOTH endpoints: an end of +0.2s alone is not a 0.2s interval.
+    const originalStart=await page.$eval("#wet-range-start",e=>Number(e.value));
+    assert.ok(originalStart<0,"fixture includes signed comparison pre-roll");
+    await page.$eval("#wet-range-start",e=>{e.value="0";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#wet-range-end").disabled);
+    await page.$eval("#wet-range-end",e=>{e.value="0.2";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("0.0000 – 0.2000 s")&&!document.querySelector("#wet-repeat").disabled);
+    await page.click("#wet-repeat");
+    await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("反復中")&&!document.querySelector("#wet-range-move").disabled);
+    // Use the rail's actual domain, not the possibly different common seek axis.
+    const wetMove=await page.$eval("#wet-range-move",e=>({min:Number(e.min),max:Number(e.max),value:Number(e.value)}));
+    assert.ok(wetMove.max>wetMove.min,JSON.stringify(wetMove));
+    const requested=Math.round((wetMove.value+wetMove.max)/2);
+    assert.ok(requested>0&&requested!==wetMove.value,JSON.stringify({requested,wetMove}));
+    await page.$eval("#wet-range-move",(e,value)=>{e.value=String(value);e.dispatchEvent(new Event("input"));e.dispatchEvent(new Event("change"));},requested);
+    await page.waitForFunction(()=>!document.querySelector("#processing-target").disabled);
+    const wetApplied=await page.evaluate(()=>({
+      status:document.querySelector("#status").textContent,
+      rail:Number(document.querySelector("#wet-range-move").value),
+      applied:document.querySelector("#wet-range-applied").textContent,
+      start:Number(document.querySelector("#wet-range-start").value),
+      end:Number(document.querySelector("#wet-range-end").value),
+      max:Number(document.querySelector("#wet-range-move").max)
+    }));
+    assert.equal(wetApplied.rail,requested,JSON.stringify(wetApplied));
+    assert.ok(wetApplied.start>0,JSON.stringify(wetApplied));
+    assert.match(wetApplied.status,/Wet の反復区間を移動/);
+    const wetBounds=await page.evaluate(()=>[Number(document.querySelector("#wet-range-start").value),Number(document.querySelector("#wet-range-end").value)]);
+    assert.ok(Math.abs(wetBounds[1]-wetBounds[0]-.2)<.0001,JSON.stringify(wetBounds));
+    await page.select("#processing-target","input");
+    await page.waitForFunction(()=>!document.querySelector("#ir-wave-panel").hidden);
     await page.click("#detail-toggle");
     for(const [width,height] of [[1280,800],[390,844],[844,390]]){
       await page.setViewport({width,height});

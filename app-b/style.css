@@ -49,3 +49,5 @@ body{background:Canvas;color:CanvasText}
 }
 
 .b-rate{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:end}.b-rate input[type=range]{grid-column:1/-1}.range-translate{font-size:.85rem}.b-workspace .vr-wheel-overlay[hidden]{display:none!important}
+
+.b-overview{position:relative;height:42px;background:color-mix(in srgb,CanvasText 7%,Canvas);overflow:hidden;border:1px solid color-mix(in srgb,CanvasText 24%,Canvas);border-radius:4px}.b-overview canvas{display:block;width:100%;height:100%;cursor:crosshair;touch-action:pan-y}.b-overview span{position:absolute;top:0;bottom:0;pointer-events:none}.b-overview-selection{border:1px solid #58b8d2;background:#58b8d21a}.b-overview [data-overview-range]{background:#f6b74b30;border-inline:1px solid #f6b74b}.b-overview [data-overview-position]{width:1px;background:CanvasText}.b-overview [data-overview-status]{position:absolute;right:3px;top:1px;font-size:.65rem;pointer-events:none;background:Canvas;color:CanvasText}

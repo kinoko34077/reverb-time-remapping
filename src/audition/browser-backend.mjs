@@ -5,6 +5,8 @@ import {extractIRWindow} from "../ir-window.mjs";
 import {secondsToFrames} from "../convolution.mjs";
 import {SOURCE_WINDOW_FRAMES} from "../../shared/atf/source-pcm-renderer.mjs";
 import {createProgressiveSession} from "../progressive-session.mjs";
+import {createProgressiveShiftedSourceReader} from "../progressive-signed-reader.mjs";
+import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
@@ -96,15 +98,43 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       // signed leading silence and the entire Wet tail. Feed that same clock
       // through the existing single-reader live graph rather than start two
       // independently acknowledged transports. Keep the prepared Wet oracle.
-      const liveFinite=!reader&&ctx.sampleRate===timeline.sampleRate&&predelay>=0&&predelay<=60&&
-        ["normal","ir-window","ir-spectral"].includes(mode);
-      const liveKernel=liveFinite?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
+      const positiveIR=predelay>=0&&predelay<=60&&["normal","ir-window","ir-spectral"].includes(mode);
+      const liveFinite=!reader&&ctx.sampleRate===timeline.sampleRate&&positiveIR;
+      const liveProgressive=!!reader&&positiveIR;
+      const liveKernel=liveFinite||liveProgressive?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
+      // Long-source audition uses the same comparison clock through the
+      // actual Wet tail. This borrowed, zero-padded reader does not own the
+      // original decoder. The separate reference Wet reader is lazy and
+      // low-priority, never the playback branch or an output tap.
+      const alignedDry=liveProgressive?createProgressiveShiftedSourceReader(reader,{
+        originFrame:timeline.start,outputFrames:timeline.length}):null;
+      let wetPromise=null,wetReference=null;
+      if(alignedDry){
+        series.dry={pcm:alignedDry,domain:"comparison",origin:timeline.start,basis:"material-reference"};
+        const readWet=async(start,frames,options)=>{
+          if(disposed)throw Error("session disposed");
+          if(!wetPromise)wetPromise=createProgressiveWetPCMReader(reader,liveKernel,{
+            predelaySeconds:predelay,processingRate:reader.sampleRate,maxCachedWindows:2
+          }).then(value=>{
+            if(disposed||value.sourceFrames!==timeline.length){
+              value.dispose();throw Error(disposed?"session disposed":"Wet reference coordinate mismatch");
+            }
+            wetReference=value;return value;
+          }).catch(error=>{wetPromise=null;throw error;});
+          const wet=await wetPromise;
+          if(disposed)throw Error("session disposed");
+          return wet.read(start,frames,options);
+        };
+        series.wet={pcm:Object.freeze({sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
+          channelCount:Math.max(reader.channelCount,liveKernel.channels.length),read:readWet}),
+          domain:"comparison",origin:timeline.start,basis:"material-reference"};
+      }
       const dryReader=liveFinite?Object.freeze({
         sourceFrames:timeline.length,channelCount:series.dry.pcm.channels.length,sampleRate:timeline.sampleRate,
         maxReadFrames:SOURCE_WINDOW_FRAMES,windowFrames:SOURCE_WINDOW_FRAMES,
         async read(start,frames){return readSeries({series},"dry",{start,frames});}
       }):null;
-      const liveMix=liveFinite||!!reader&&predelay>=0&&predelay<=60&&["normal","ir-window","ir-spectral"].includes(mode);
+      const liveMix=liveFinite||liveProgressive;
       return {timeline,progressive:!!reader,liveMix,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
         series,mode,settings,kernel,sourcePCM,baseSession:reusableBase,
         spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
@@ -113,11 +143,12 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         async createRoute(mix,onState){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
-          const selected=liveFinite&&mix.calibration==="natural"?
+          let selected=liveFinite&&mix.calibration==="natural"?
             {source:dryReader,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
               mode:"normal",ir:liveKernel,mix:mix.wet,solo,
               predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
             await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
+          if(alignedDry)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
           const player=createPreviewPlayer(ctx,{onState});
           try{
             player.setVolume(mix.gain);
@@ -126,7 +157,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
             return player;
           }catch(e){player.dispose();throw e;}
         },
-        dispose(){if(disposed)return;disposed=true;session.dispose?.();reader?.dispose();}
+        dispose(){if(disposed)return;disposed=true;wetReference?.dispose();session.dispose?.();reader?.dispose();}
       };
     }catch(e){session?.dispose?.();reader?.dispose();throw e;}
   }
@@ -135,7 +166,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
 }
 
 export function describeSeries(bundle,name){
-  const series=bundle?.series?.[name];return series?meta(series.pcm,series.domain,series.origin):null;
+  const series=bundle?.series?.[name];return series?{...meta(series.pcm,series.domain,series.origin),
+    basis:series.basis??"prepared-material",bounded:!series.pcm.channels}:null;
 }
 export async function readSeries(bundle,name,{start,frames}){
   const series=bundle?.series?.[name];
@@ -148,7 +180,7 @@ export async function readSeries(bundle,name,{start,frames}){
   if(result?.startFrame!==start||result.channels?.length!==(pcm.channelCount??pcm.channels.length)||
     !result.channels.every(c=>c instanceof Float32Array&&c.length===frames))
     throw Error("PCM window unavailable");
-  return {...meta(pcm,series.domain,series.origin),startFrame:start,channels:result.channels.map(c=>c.slice())};
+  return {...describeSeries(bundle,name),startFrame:start,channels:result.channels.map(c=>c.slice())};
 }
 export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
   const m=describeSeries(bundle,name);

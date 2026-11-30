@@ -16,13 +16,22 @@ test("B independent entry starts real playback, preserves state on detail toggle
     for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto(`http://127.0.0.1:${port}/app-b/`))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
     await page.waitForFunction(()=>!document.querySelector("#play").disabled);
+    // Invalid initial material must leave a usable retry path, without audio.
+    await page.$eval("#frequency",e=>{e.value="0";});
+    await page.click("#play");
+    await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("更新できません")&&!document.querySelector("#play").disabled);
+    await page.$eval("#frequency",e=>{e.value="440";});
     await page.click("#play");
     await page.waitForFunction(()=>document.querySelector("#transport-state").dataset.running==="true",{timeout:30000});
     await page.waitForFunction(()=>Number(document.querySelector("#seek").value)>0,{timeout:30000});
+    await page.$eval("#wet-rail",e=>{e.value="37.5";e.dispatchEvent(new Event("input"));});
+    assert.equal(await page.$eval("#wet",e=>Number(e.value)),37.5);
+    const before=await page.evaluate(()=>[document.querySelector("#source").value,document.querySelector("#ir").value,document.querySelector("#wet").value]);
     await page.click("#detail-toggle");
     assert.equal(await page.$eval("#operation-detail",e=>e.hidden),false);
     await page.click("#detail-toggle");
     assert.equal(await page.$eval("#operation-detail",e=>e.hidden),true);
+    assert.deepEqual(await page.evaluate(()=>[document.querySelector("#source").value,document.querySelector("#ir").value,document.querySelector("#wet").value]),before);
     await page.waitForFunction(()=>!document.querySelector("#ir-speed-hold").disabled);
     await page.click("#ir-speed-hold");
     await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0× / ")&&!document.querySelector("#ir-wave-panel").hidden,{timeout:30000});

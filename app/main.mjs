@@ -417,6 +417,7 @@ function controls(){
   for(const id of ["pause","seek"])$(id).disabled=busy||!session;
   $("stop").disabled=!session&&!initialPlayRequested;
   if($("wet-rail"))$("wet-rail").disabled=busy;
+  if(workspaceB)for(const name of ["source","ir"])$("open-"+name).disabled=$(name+"-file").disabled;
   $("ir-live").hidden=appliedMode!=="ir-window";
   $("ir-wave-panel").hidden=!["ir-window","ir-spectral"].includes(appliedMode);
   $("ir-spectral-live").hidden=appliedMode!=="ir-spectral";
@@ -653,6 +654,9 @@ function pumpPreparation(){
     }}
   })().finally(()=>{
     preparationWork=null;
+    // A rejected candidate/load error is not a pending initial Play forever.
+    // A newer queued request retains the intent; otherwise allow retry.
+    if(initialPlayRequested&&!session&&!queuedPreparation){initialPlayRequested=false;controls();}
     if(queuedPreparation&&!busy)pumpPreparation();
     else if(!busy)pumpWindow();
   });

@@ -1,6 +1,6 @@
 {
   "repository": "kinoko34077/audio-time-frequency-lab",
-  "commit": "42aed8bb98bd30dbceabc6de0d29d444913c59b4",
+  "commit": "2dea6e70df871c4321c4de2e427821779fcbca7b",
   "files": {
     "source-timeline.mjs": {
       "source": "web-demo/source-timeline.mjs",
@@ -113,6 +113,14 @@
     "test-pcm-capture.worklet.js": {
       "source": "web-demo/test-pcm-capture.worklet.js",
       "gitBlob": "8c849994d2d918358a7b297eaeb34b61711eb99d"
+    },
+    "waveform-range-peaks.mjs": {
+      "source": "web-demo/waveform-range-peaks.mjs",
+      "gitBlob": "511704c312598aeab53030efc9d42e00a256a005"
+    },
+    "waveform-range-peaks.test.mjs": {
+      "source": "web-demo/waveform-range-peaks.test.mjs",
+      "gitBlob": "953fc00ee6e882cdb1f776a31cda2ed202500d2b"
     }
   }
 }

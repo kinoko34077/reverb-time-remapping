@@ -1,4 +1,5 @@
 import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
+import {createOverviewView,overviewReader} from "./overview-view.mjs";
 
 export async function readWetOverviewPeak(reader,start,end,{isCurrent=()=>true}={}){
   const maxRead=Number.isSafeInteger(reader?.maxReadFrames)&&reader.maxReadFrames>0?
@@ -73,16 +74,19 @@ export function createWetWaveView({getFrame,getRange=()=>null,onSeek,onRange=()=
         {a:-n-1,b:2*n+1,enabled:false};
     }
   });
+  const overview=createOverviewView({prefix:"wet-wave",editor,getFrame:()=>request??getFrame(),
+    getRange:()=>{const range=getRange();return range?{start:range.rangeStartFrame,end:range.rangeEndFrame}:null;},
+    onSeek});
   const resize=new ResizeObserver(()=>{if(!closed)editor.refresh(true);});resize.observe(wrap);
   function setNote(){
     if(!signal)return;
     const frames=length(),wide=!!waveSource&&wideView();
     $("wet-wave-note").textContent="Wet出力の0始点。IR tailを含む全Wet時間軸（"+
       (frames/signal.sampleRate).toFixed(3)+" s）"+
-      (wide?" / 全体波形 "+overviewReady+"/"+OVERVIEW_BINS:"");
+      (!overview&&wide?" / 全体波形 "+overviewReady+"/"+OVERVIEW_BINS:"");
   }
   function requestOverview(){
-    if(closed||!signal||!waveSource||overviewTask)return;
+    if(overview||closed||!signal||!waveSource||overviewTask)return;
     if(!wideView()||Date.now()<overviewRetryAfter)return;
     const identity=signalIdentity,reader=waveSource,revision=overviewRevision,frames=length();
     const peaks=reader.overviewPeaks;
@@ -126,7 +130,7 @@ export function createWetWaveView({getFrame,getRange=()=>null,onSeek,onRange=()=
     $("wet-wave-position").textContent=(frame/signal.sampleRate).toFixed(3)+" s";
     setNote();
     editor.refresh(force);
-    requestOverview();
+    requestOverview();overview?.refresh();
   }
   return {
     setSignal(value){
@@ -144,14 +148,15 @@ export function createWetWaveView({getFrame,getRange=()=>null,onSeek,onRange=()=
       panel.hidden=!signal;
       request=null;
       const reader=signal?.source??signal?.reader;
-      waveSource=reader&&typeof reader.read==="function"?{...reader,overviewPeaks:Array(OVERVIEW_BINS).fill(null)}:null;
+      waveSource=reader&&typeof reader.read==="function"?(overview?overviewReader(reader):{...reader,overviewPeaks:Array(OVERVIEW_BINS).fill(null)}):null;
       canvas.dataset.overviewBinsReady="0";
       editor.setSource(waveSource??signal?.channels??null,
         signal?.sampleRate??48000);
+      overview?.setReader(waveSource??overviewReader(signal));
       if(signal)refresh(true);else $("wet-wave-position").textContent="未準備";
     },
     refresh,
     commit(){request=null;refresh(true);},
-    dispose(){closed=true;gestureFrame=null;gesture=false;overviewRevision++;if(overviewTimer!==null)clearTimeout(overviewTimer);zoomObserver.disconnect();resize.disconnect();editor.setSource(null,signal?.sampleRate??48000);signal=null;signalIdentity=null;waveSource=null;panel.hidden=true;}
+    dispose(){closed=true;overview?.dispose();gestureFrame=null;gesture=false;overviewRevision++;if(overviewTimer!==null)clearTimeout(overviewTimer);zoomObserver.disconnect();resize.disconnect();editor.setSource(null,signal?.sampleRate??48000);signal=null;signalIdentity=null;waveSource=null;panel.hidden=true;}
   };
 }

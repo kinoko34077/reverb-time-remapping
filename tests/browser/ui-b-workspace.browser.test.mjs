@@ -76,6 +76,25 @@ test("B independent entry starts real playback, preserves state on detail toggle
     assert.equal(await page.$eval("#ir-spectral-start",e=>Number(e.value)),400);
     assert.equal(await page.$eval("#ir-spectral-speed",e=>Number(e.value)),0.5);
     await page.click("#detail-toggle");
+    await page.waitForFunction(()=>["wave","ir-wave"].every(prefix=>{
+      const e=document.getElementById(prefix+"-overview");
+      return Number(e.dataset.overviewReadyBins)>0&&Number(e.dataset.overviewReadyBins)===Number(e.dataset.overviewBins);
+    }));
+    const beforeZoom=await page.$eval("#ir-wave-overview-selection",e=>parseFloat(e.style.width));
+    await page.click("#ir-wave-zoom-in");
+    await page.waitForFunction(before=>parseFloat(document.querySelector("#ir-wave-overview-selection").style.width)<before,{},beforeZoom);
+    const irRangeBefore=await page.$eval("#ir-spectral-range-start",e=>e.value);
+    assert.equal(Number(irRangeBefore),400);
+    await page.click("#ir-wave-overview");
+    await page.waitForFunction(()=>Number(document.querySelector("#ir-spectral-range-start").value)!==400);
+    await page.waitForFunction(()=>!document.querySelector("#processing-strategy").disabled);
+    await page.click("#detail-toggle");
+    await page.select("#processing-target","wet");
+    await page.waitForFunction(()=>!document.querySelector("#wet-wave-panel").hidden);
+    await page.waitForFunction(()=>Number(document.querySelector("#wet-wave-overview").dataset.overviewReadyBins)>0);
+    await page.select("#processing-target","input");
+    await page.waitForFunction(()=>!document.querySelector("#ir-wave-panel").hidden);
+    await page.click("#detail-toggle");
     for(const [width,height] of [[1280,800],[390,844],[844,390]]){
       await page.setViewport({width,height});
       const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,visible:document.querySelector("#ir-wave-detail").getBoundingClientRect().width}));

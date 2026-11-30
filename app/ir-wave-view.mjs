@@ -1,4 +1,5 @@
 import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
+import {createOverviewView,overviewReader} from "./overview-view.mjs";
 
 // The editor owns waveform gestures and painting. Numeric window fields remain
 // canonical so direct manipulation and precise entry stay synchronized.
@@ -58,6 +59,9 @@ export function createIRWaveView({getWindow,onStart,onEdge,canEdit}){
   canvas.addEventListener("wheel",event=>{
     if(event.ctrlKey||event.metaKey)visualRelocation=false;
   });
+  const overview=createOverviewView({prefix:"ir-wave",editor,getFrame:()=>viewportFrame??getWindow().start,
+    getRange:getWindow,onSeek:frame=>{if(!ir||!canEdit())return;const range=getWindow();
+      onStart((frame-(range.start+range.end)/2)/ir.sampleRate);}});
   const resize=new ResizeObserver(()=>{if(!closed)editor.refresh(true);});
   resize.observe(wrap);
   return {
@@ -70,9 +74,9 @@ export function createIRWaveView({getWindow,onStart,onEdge,canEdit}){
         lastRangeKey=range.start+":"+range.end;
       }else{viewportFrame=null;lastRangeKey=null;}
       editor.setSource(ir?.channels??null,ir?.sampleRate??48000);
-      editor.refresh(true);
+      overview?.setReader(overviewReader(ir));editor.refresh(true);overview?.refresh();
     },
-    refresh(force=false){if(!closed&&ir)editor.refresh(force);},
-    dispose(){closed=true;resize.disconnect();editor.setSource(null,ir?.sampleRate??48000);ir=null;viewportFrame=null;}
+    refresh(force=false){if(!closed&&ir){editor.refresh(force);overview?.refresh();}},
+    dispose(){closed=true;overview?.dispose();resize.disconnect();editor.setSource(null,ir?.sampleRate??48000);ir=null;viewportFrame=null;}
   };
 }

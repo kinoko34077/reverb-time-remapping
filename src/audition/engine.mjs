@@ -24,8 +24,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function describe(name){
     const m=describeSeries(active?.bundle,name),pcm=active?.bundle.series?.[name]?.pcm;
     if(!m||!pcm)return null;
-    if(!pcmRevisions.has(pcm))pcmRevisions.set(pcm,++pcmRevision);
-    return {...m,seriesRevision:pcmRevisions.get(pcm)};
+    if(!pcmRevisions.has(pcm))pcmRevisions.set(pcm,new Map());
+    const versions=pcmRevisions.get(pcm),key=JSON.stringify([name,m.domain,m.origin,m.sampleRate,m.frames]);
+    if(!versions.has(key))versions.set(key,++pcmRevision);
+    return {...m,seriesRevision:versions.get(key)};
   }
   const receipt=(id,status,reason)=>Object.freeze({requestId:id,status,appliedRevision:revision,...(reason?{reason}:{} )});
   const nextId=()=>++sequence;
@@ -231,14 +233,17 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(!active||active.settings.ir!==requested.ir)return rejected("IR material not applied");
     if(requested.strategy==="reverse")return unsupported("reverse placement: select a current-input IR strategy in detail");
     const ir=active.bundle.ir,prior=requested.strategy,hasRange=Object.hasOwn(patch,"range");
-    let range=requested.range??(prior==="ir-window"?active.bundle.irRange:null);
+    let range=prior==="normal"?null:requested.range??(prior==="ir-window"?active.bundle.irRange:null);
     if(hasRange){
       const p=patch.range;
       if(p?.axis!=="ir"||p.sampleRate!==ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>ir.frames)
         return rejected("invalid IR range");
       range={...p};
     }
-    const timeEdit=["reference","rate","boundary","freeze"].some(k=>Object.hasOwn(patch,k));
+    const timeEdit=Object.hasOwn(patch,"reference")||
+      (Object.hasOwn(patch,"rate")&&(prior==="ir-spectral"||patch.rate!==1))||
+      (Object.hasOwn(patch,"boundary")&&(prior==="ir-spectral"||patch.boundary!=="zero"))||
+      (Object.hasOwn(patch,"freeze")&&(prior==="ir-spectral"||patch.freeze!==false));
     const strategy=timeEdit||prior==="ir-spectral"?"ir-spectral":hasRange?"ir-window":prior;
     const sp={...requested.spectral,...(prior==="ir-spectral"?{}:{rate:1,lastNonzero:1,reference:null,boundary:"zero"})};
     if(Object.hasOwn(patch,"rate")&&Object.hasOwn(patch,"freeze"))return rejected("rate and freeze conflict");
@@ -262,6 +267,11 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       sp.reference=p.frame;
     }else if(range&&sp.reference!==null&&(hasRange||sp.boundary!=="zero"))
       sp.reference=Math.max(range.start,Math.min(range.end-1,sp.reference));
+    if(active.settings===requested&&!pending&&!controller&&
+      (prior==="normal"||prior==="ir-window")&&!timeEdit&&
+      (!hasRange||(prior==="normal"&&range.start===0&&range.end===ir.frames)||
+        (prior==="ir-window"&&range.start===active.bundle.irRange.start&&range.end===active.bundle.irRange.end)))
+      return Promise.resolve(receipt(nextId(),"accepted"));
     return updateSettings({strategy,range,spectral:sp});
   }
   function capabilities(){return Object.freeze({

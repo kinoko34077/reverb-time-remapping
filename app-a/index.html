@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reverb Time Remapping</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="../shared/fw/digit-wheel-picker.css"><link rel="stylesheet" href="../shared/fw/parameter-context-menu.css"></head>
+<body><main>
+<header><h1>Reverb Time Remapping</h1><p>正規版・比較試聴 <a href="../prototype/">Muse実験版</a></p></header>
+<section class="material-panel" aria-label="音源とIR">
+<h2>試聴する音</h2>
+<div class="material-choices">
+<label>原音<select id="source"><option value="impulse">Impulse</option><option value="sine">Sine</option><option value="square">Square</option><option value="saw">Saw</option><option value="noise">Noise</option><option value="chord">Chord</option><option value="piano-like">Piano風（合成）</option><option value="drums-like">Drums風（合成）</option><option value="file">音声ファイルを選ぶ…</option></select></label>
+<label>原音ファイルを選ぶ<input id="source-file" type="file" accept="audio/*,.wav,.mp3"><small>MP3/WAV等を選ぶと、読み込み後に原音が切り替わります。</small></label>
+<label>IR<select id="ir"><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">初期反射</option><option value="band-decay">帯域別減衰</option><option value="file" disabled>ファイル選択後に利用可能</option></select></label>
+<label>IRファイルを選ぶ<input id="ir-file" type="file" accept="audio/*,.wav,.mp3"></label>
+</div>
+<div class="material-actions">
+<button id="prepare" type="button">比較音を準備</button>
+<div class="material-state"><output id="gain">—</output><output id="window-range">IR窓: 未準備</output><p id="status" role="status" aria-live="polite">比較音を準備してください。</p></div>
+</div>
+<details class="advanced-settings"><summary>音源生成・IRの詳細設定</summary><div class="fields">
+<label>発振周波数 (Hz)<input id="frequency" type="number" min="20" max="20000" step="any" value="440"></label>
+<label>IR長 (s)<input id="ir-length" type="number" min=".01" max="12" step="any" value="1.5"></label>
+<label>Predelay (ms・正負)<input id="predelay" type="number" step="any" value="0"></label>
+<label>IR窓の開始 (ms)<input id="ir-window-start" type="number" min="0" step="any" value="0"></label>
+<label>IR窓の長さ (ms)<input id="ir-window-length" type="number" min="0.01" step="any" value="100"></label>
+<label>IR窓の音量<select id="ir-calibration"><option value="natural">自然減衰</option><option value="compensated">RMS補正</option></select></label>
+</div></details>
+</section>
+<section aria-label="比較試聴" class="audition" id="audition" data-detail="false">
+<div class="operation-heading"><h2>残響操作</h2><button id="detail-toggle" type="button" aria-expanded="false" aria-controls="operation-detail">詳細モード</button></div>
+<div class="operation-actions" role="group" aria-label="残響の基本操作">
+<button id="bypass" type="button" aria-pressed="false" disabled>バイパス</button><button id="normal-reverb" type="button" aria-pressed="true" disabled>通常残響</button>
+</div>
+<div class="operation-heading"><strong>IR時間操作</strong><output id="operation-current" aria-live="polite">未準備</output></div>
+<div class="modes" role="group" aria-label="IRの参照方向と固定"><button id="ir-speed-reverse" type="button" disabled>逆行 −1×</button><button id="ir-speed-hold" type="button" disabled>固定 0×</button><button id="ir-speed-forward" type="button" disabled>進行 1×</button></div>
+<div id="operation-detail" class="mode-panel" hidden>
+<div class="fields operation-factors">
+<label>処理対象<select id="processing-target"><option value="input">現在入力への残響</option><option value="wet">合成済みWet</option></select></label>
+<label>合成戦略<select id="processing-strategy"><option value="identity">元の応答</option><option value="raw">抽出・直接参照</option><option value="spectral">位相再合成</option></select></label>
+<label>残響配置<select id="processing-placement"><option value="forward">通常配置</option><option value="reverse">逆方向配置</option></select></label>
+</div>
+<h2>比較用参照</h2><div class="modes" role="group" aria-label="比較用参照">
+<button data-mode="dry" aria-pressed="false">Dry</button><button data-mode="normal" aria-pressed="true">Normal</button><button data-mode="reverse" aria-pressed="false">Reverse</button><button data-mode="ir-window" aria-pressed="false">IR Window</button><button data-mode="wet-buffer" aria-pressed="false">Wet Buffer</button><button data-mode="wet-spectral" aria-pressed="false">Wet Spectral</button><button data-mode="ir-spectral" aria-pressed="false">IR Spectral</button>
+</div></div>
+<div class="player-workspace"><div class="listen-controls">
+<div class="modes transport-actions" role="group" aria-label="再生操作"><button id="play" disabled>再生</button><button id="pause" disabled>一時停止</button><button id="stop" disabled>先頭へ</button></div>
+<p class="transport-state">再生状態: <output id="transport-state" data-running="false" role="status" aria-live="polite" aria-atomic="true">停止</output></p>
+<div class="fields basic-mix-controls">
+<label>出力音量 (%)<input id="master-volume" type="range" min="0" max="100" step="any" value="100"><output id="master-volume-value">100%</output></label>
+<label>Wet (%)<input id="wet" inputmode="decimal" type="text"></label>
+<label>試聴<select id="solo"><option value="mix">Dry + Wet</option><option value="dry">Dryのみ</option><option value="wet">Wetのみ</option></select></label>
+<label data-experiment>Normal Wet音量<select id="normal-calibration"><option value="natural" selected>自然減衰</option><option value="compensated">この位置を原音に合わせる</option></select><small>再生位置の1秒を測定。補正はNormalのWet枝だけです。</small></label>
+<output data-experiment id="normal-calibration-applied" aria-live="off">Normal選択時に同一音源を計測</output>
+</div>
+<label class="common-seek">共通時間位置 <output id="time">—</output><input id="seek" type="range" min="0" max="1" step="1" value="0" disabled></label>
+<output id="ab-state" class="ab-state" aria-live="polite">未準備</output>
+<div class="ab-controls" role="group" aria-label="A/B比較試聴">
+<button id="ab-listen-a" type="button" aria-pressed="false">A: Dryを聴く</button>
+<button id="ab-listen-b" type="button" aria-pressed="false">B: Normalを聴く</button>
+</div>
+<details class="ab-configuration"><summary>A/B方式の割当</summary>
+<p id="ab-assignment-help" class="note">上の方式ボタンで聴いている方式を、AまたはBへ割り当てます。</p>
+<div class="ab-assignments" role="group" aria-label="現在の方式の割当" aria-describedby="ab-assignment-help">
+<button id="ab-assign-a" type="button">現在の方式をAへ割当</button>
+<button id="ab-assign-b" type="button">現在の方式をBへ割当</button>
+</div></details></div>
+<div class="workspace-visuals">
+<div class="source-wave" id="source-wave-panel" aria-label="原音波形">
+<div class="wave-editor-toolbar"><strong>原音波形</strong><output id="source-wave-position">未準備</output><div class="wave-zoom-actions"><button id="wave-zoom-out" type="button" aria-label="波形を縮小">−</button><output id="wave-zoom-label" aria-live="off">—</output><button id="wave-zoom-in" type="button" aria-label="波形を拡大">＋</button></div></div>
+<div class="wave-detail-wrap" id="wave-detail-wrap"><canvas id="wave-detail" role="slider" tabindex="0" aria-label="原音の位置。タップ・ドラッグ・矢印キーで移動、ピンチまたはプラスマイナスで拡縮" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
+<div class="wave-detail-ruler" aria-hidden="true" hidden><span data-ruler-tick="0"></span><span data-ruler-tick="1"></span><span data-ruler-tick="2"></span><span data-ruler-tick="3"></span><span data-ruler-tick="4"></span></div>
+<span class="wave-center-head" aria-hidden="true"></span><span id="wave-a-marker" class="wave-marker" hidden aria-hidden="true">A</span><span id="wave-b-marker" class="wave-marker wave-marker-b" hidden aria-hidden="true">B</span><span id="wave-overview-selection" hidden></span></div>
+<p class="note" id="source-wave-note">素材内時刻（0始点）。比較区間の時刻とは区別します。</p></div>
+<div class="output-spectrum-panel" aria-label="出力スペクトル">
+<div class="wave-editor-toolbar"><strong>出力スペクトル</strong><output id="output-spectrum-summary" aria-live="off">再生すると表示します</output></div>
+<canvas id="output-spectrum" role="img" aria-label="出力安全段後の音声を20 Hzから可聴上限まで表示する周波数スペクトル" aria-describedby="output-spectrum-summary"></canvas>
+<p class="note">20 Hz–可聴上限 / dBFS · 出力安全段後</p>
+</div>
+</div></div>
+<div id="scrub-axes" hidden>
+<h2>残響参照時間</h2>
+<div class="fields">
+<label data-experiment>Wet参照音量<select id="wet-calibration"><option value="natural">自然減衰</option><option value="compensated">局所RMS補正</option></select></label>
+<output data-experiment id="wet-calibration-applied">Wet自然減衰 ×1</output>
+<label data-experiment>Source位置 <output id="source-position">—</output><input id="source-seek" type="range" min="0" max="1" step="1" value="0"></label>
+<label data-experiment>Source速度 (×)<input id="source-speed" type="number" min="-8" max="8" step="any" value="1"></label>
+<label data-experiment>Source反復<input id="source-repeat" type="checkbox"></label>
+<label data-experiment>Source反復方式<select id="source-loop-style"><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
+<label data-experiment>Source区間開始 (s)<input id="source-range-start" type="number" step="any" value="0"></label>
+<label data-experiment>Source区間終了 (s)<input id="source-range-end" type="number" step="any" value="0"></label>
+<output data-experiment id="source-range-applied">反復区間: —</output>
+<label>Wet位置 <output id="wet-position">—</output><input id="wet-seek" type="range" min="0" max="1" step="1" value="0"></label>
+<label>Wet速度 (×)<input id="wet-speed" type="number" min="-8" max="8" step="any" value="1"></label>
+<label>Wet反復<input id="wet-repeat" type="checkbox"></label>
+<label>Wet反復方式<select id="wet-loop-style"><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
+<label>Wet区間開始 (s)<input id="wet-range-start" type="number" step="any" value="0"></label>
+<label>Wet区間終了 (s)<input id="wet-range-end" type="number" step="any" value="0"></label>
+<output id="wet-range-applied">反復区間: —</output>
+</div>
+<div class="source-wave wet-wave" id="wet-wave-panel" aria-label="Wet波形と時間位置" hidden>
+<div class="wave-editor-toolbar"><strong>Wet波形 / 時間位置</strong><output id="wet-wave-position">未準備</output><div class="wave-zoom-actions"><button id="wet-wave-zoom-out" type="button" aria-label="Wet波形を縮小">−</button><output id="wet-wave-zoom-label" aria-live="off">—</output><button id="wet-wave-zoom-in" type="button" aria-label="Wet波形を拡大">＋</button></div></div>
+<div class="wave-detail-wrap" id="wet-wave-detail-wrap"><canvas id="wet-wave-detail" role="slider" tabindex="0" aria-label="Wet出力の位置。タップ・ドラッグ・矢印キーで移動、ピンチまたはプラスマイナスで拡縮" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
+<div class="wave-detail-ruler" aria-hidden="true" hidden><span data-ruler-tick="0"></span><span data-ruler-tick="1"></span><span data-ruler-tick="2"></span><span data-ruler-tick="3"></span><span data-ruler-tick="4"></span></div>
+<span class="wave-center-head" aria-hidden="true"></span><span id="wet-wave-a-marker" class="wave-marker" hidden aria-hidden="true">A</span><span id="wet-wave-b-marker" class="wave-marker wave-marker-b" hidden aria-hidden="true">B</span><span id="wet-wave-overview-selection" hidden></span></div>
+<p class="note" id="wet-wave-note">Wetの実出力PCM。Source素材座標とは独立しています。</p></div>
+<p class="note" data-experiment>0×: SourceとWet Bufferは局所50msループ、Wet Spectralは位相継続再合成。反復区間は共通時間座標の秒で指定（終了点を含まない）。長尺でもSource/Wetの往復モードを利用できます。長尺Wetの局所RMS補正は未対応です。往復PVは折返した波形文脈を解析します。固定時の局所波形は別。素材の無音部は無音。Wet補正は元のWetの局所50ms RMSを全体RMSへ近づける試聴用ゲインで、IR補正・Dry・Wet再合成自体は変更しません。Wetは通常残響の独立参照であり、現在のSource操作で再畳み込みしません。長尺では要求範囲のWet PCMだけを逐次生成します。</p>
+</div><div class="source-wave ir-wave" id="ir-wave-panel" aria-label="IR波形と選択範囲" hidden>
+<div class="wave-editor-toolbar"><strong id="ir-wave-title">IR波形 / 選択範囲</strong><output id="ir-wave-selection">未準備</output><div class="wave-zoom-actions"><button id="ir-wave-zoom-out" type="button" aria-label="IR波形を縮小">−</button><output id="ir-wave-zoom-label" aria-live="off">—</output><button id="ir-wave-zoom-in" type="button" aria-label="IR波形を拡大">＋</button></div></div>
+<div class="wave-detail-wrap" id="ir-wave-detail-wrap"><canvas id="ir-wave-detail" role="slider" tabindex="0" aria-label="IR選択範囲の位置。波形をタップ・ドラッグし、A/B端を調整" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
+<div class="wave-detail-ruler" aria-hidden="true" hidden><span data-ruler-tick="0"></span><span data-ruler-tick="1"></span><span data-ruler-tick="2"></span><span data-ruler-tick="3"></span><span data-ruler-tick="4"></span></div>
+<span id="ir-wave-a-marker" class="wave-marker" hidden aria-hidden="true">A</span><span id="ir-wave-b-marker" class="wave-marker wave-marker-b" hidden aria-hidden="true">B</span><span id="ir-wave-overview-selection" hidden></span></div>
+<p class="note">実IR波形のA/B端で範囲を調整します。ドラッグで範囲を移動できます。</p></div>
+<div id="ir-live" hidden>
+<label>IR窓の開始位置 (ms) <output id="window-request">—</output><input id="ir-window-scrub" type="range" min="0" max="1" step="any" value="0" disabled></label>
+<p class="note">再生中も窓を更新できます。新しい有限キャッシュの準備まで前の音を維持します。</p>
+</div><div id="ir-spectral-live" hidden>
+<h2>IRスペクトル再合成</h2>
+<div class="fields">
+<label>IR参照開始 (ms)<input id="ir-spectral-start" type="number" min="0" step="any" value="0"></label>
+<label>IR参照開始 <output id="ir-spectral-request">—</output><input id="ir-spectral-scrub" type="range" min="0" max="1" step="any" value="0"></label>
+<label>IR参照速度 (×)<input id="ir-spectral-speed" type="number" min="-8" max="8" step="any" value="1"></label>
+<label>再合成長 (ms)<input id="ir-spectral-length" type="number" min="0.01" step="any" value="100"></label>
+<label>IR範囲外<select id="ir-spectral-boundary"><option value="zero">無音</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
+<label>IR反復開始 (ms)<input id="ir-spectral-range-start" type="number" min="0" step="any" value="0"></label>
+<label>IR反復終了 (ms)<input id="ir-spectral-range-end" type="number" min="0.01" step="any" value="100"></label>
+<label data-experiment>分析窓 (sample)<select id="ir-spectral-fft"><option>1024</option><option selected>2048</option><option>4096</option><option>8192</option></select></label>
+<label data-experiment>IR再合成音量<select id="ir-spectral-calibration"><option value="natural">自然減衰</option><option value="compensated">RMS補正</option></select></label>
+</div><p><output id="ir-spectral-applied">IR未準備</output></p>
+<p class="note">0×でも局所波形の振動は継続。往復は元IRの分析中心のみを折り返し、周囲の波形文脈は維持します。IR自身を有限カーネルへ再合成し、原音に畳み込みます。元IRより長い有限再合成はPCM予算内で比較範囲を拡張します。計算中は旧音を維持。既発生Wetの巻戻しとは異なります。</p>
+</div>
+<details class="technical-notes"><summary>方式と処理範囲</summary><p class="note">0×: SourceとWet Bufferは局所50msループ、Wet Spectralは位相継続再合成。反復区間は共通時間座標の秒で指定（終了点を含まない）。長尺でもSource/Wetの往復モードを利用できます。長尺Wetの局所RMS補正は未対応です。往復PVは折返した波形文脈を解析します。固定時の局所波形は別。素材の無音部は無音。Wet補正は元のWetの局所50ms RMSを全体RMSへ近づける試聴用ゲインで、IR補正・Dry・Wet再合成自体は変更しません。Wetは通常残響の独立参照であり、現在のSource操作で再畳み込みしません。長尺では要求範囲のWet PCMだけを逐次生成します。</p><p class="note">有限キャッシュを使用。IR Windowは選択区間を先頭へ移して畳み込む方式。IR Window選択中は準備済み素材から部分キャッシュを更新。発生済み残響の巻戻しは後続工程です。切替には短い準備間隔があります。</p></details></section>
+</main><script type="module" src="main.mjs"></script></body></html>

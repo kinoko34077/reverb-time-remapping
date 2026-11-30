@@ -1,3 +1,5 @@
+import {editAxisRange} from "./axis-range.mjs";
+
 // Shared ATF gestures are reused for extraction and spectral repetition.
 // This adapter owns only RTR's spectral age coordinates.
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
@@ -23,4 +25,13 @@ export function editSpectralSelection(selection,{edge,frame:position,delta=0}={}
     reference+=nextStart-start;start=nextStart;end=start+width;
   }
   return spectralSelection({frames,start,end,reference,looping});
+}
+
+// B: a single material-local half-open selection, regardless of the IR
+// processing strategy. Reference is independent except for active repetition.
+export function editSharedIRSelection(selection,{edge,frame,delta=0}={}){
+  if(!selection.frames||!edge)return editSpectralSelection(selection,{delta});
+  const bounds=editAxisRange({rangeStartFrame:selection.start,rangeEndFrame:selection.end},
+    edge,frame,selection.frames);
+  return spectralSelection({...selection,start:bounds.rangeStartFrame,end:bounds.rangeEndFrame});
 }

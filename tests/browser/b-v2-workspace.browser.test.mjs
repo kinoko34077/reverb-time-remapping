@@ -20,6 +20,15 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
     const range=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
     assert.ok(range.end>range.start);
+    const handle=await page.waitForSelector("[data-range-move]:not([hidden])",{visible:true});
+    await handle.evaluate(e=>e.scrollIntoView({block:"center"}));
+    const rect=await handle.boundingBox();
+    assert.ok(rect);
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+    await page.mouse.down();await page.mouse.move(rect.x+rect.width/2+35,rect.y+rect.height/2,{steps:5});await page.mouse.up();
+    await page.waitForFunction(start=>fixtureEngine.getState().applied.irRange.start>start,{timeout:30000},range.start);
+    const moved=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
+    assert.equal(moved.end-moved.start,range.end-range.start);
     await page.$eval("[data-wet]",e=>{e.value="70";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
     // Use a short real kernel to verify finite IR time rendering, not a

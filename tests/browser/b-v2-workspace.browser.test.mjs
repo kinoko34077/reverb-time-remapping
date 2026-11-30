@@ -20,6 +20,19 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     assert.ok(range.end>range.start);
     await page.$eval("[data-wet]",e=>{e.value="70";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
+    // Use a short real kernel to verify finite IR time rendering, not a
+    // simulated rate flag or the unrelated contribution-age Freeze.
+    await page.evaluate(async()=>{const r=await fixtureEngine.materials.setIRParams({seconds:.08});if(r.status!=="accepted")throw Error(JSON.stringify(r));});
+    await page.click('[data-action="time"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-spectral",{timeout:30000});
+    await page.$eval("[data-rate]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
+    const spectral=await page.evaluate(()=>({applied:fixtureEngine.getState().applied.spectral,ir:fixtureEngine.analysis.describe("reconstructed-ir")}));
+    assert.equal(spectral.applied.outputFrames,spectral.ir.frames);assert.equal(spectral.applied.outputFrames,7680);
+    await page.click('[data-action="freeze"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===0,{timeout:30000});
+    await page.click('[data-action="freeze"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
     const before=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
     await page.click('[data-action="detail"]');assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),before);
     for(const [width,height] of [[390,844],[1280,800],[844,390]]){

@@ -3,6 +3,7 @@ import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} fro
 import {prepareComparison} from "../comparison-session.mjs";
 import {createProgressiveSession} from "../progressive-session.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
+import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
 
 const framesOf=pcm=>pcm?.sourceFrames??pcm?.channels?.[0]?.length??0;
@@ -13,18 +14,22 @@ const abort=signal=>{if(signal.aborted)throw Error("preparation cancelled");};
 // accepted finite comparison and progressive reader/session contracts.
 export function createBrowserAuditionBackend({createContext=()=>new AudioContext()}={}){
   let ctx=null,closed=false;
+  const spectralWorker=createIRSpectralWorker();
   async function activate(){
     if(closed)throw Error("audio backend disposed");
     ctx??=createContext();await ctx.resume();return ctx;
   }
-  async function prepare(settings,{signal}){
+  async function prepare(settings,{signal,previous=null}){
     const {source,ir,placement}=settings;
     let reader=null,session=null,sourcePCM=null;
     try{
-      const kernel=ir.file?await readLocalAudio(ir.file,{signal}):makeIR(ir.kind,ir.params);
+      const sameIR=previous?.settings.ir===ir;
+      const kernel=sameIR?previous.kernel:ir.file?await readLocalAudio(ir.file,{signal}):makeIR(ir.kind,ir.params);
       abort(signal);
       const predelay=placement.frames/placement.sampleRate;
-      if(source.file){
+      const cached=previous?.settings.source===source&&previous.sourcePCM?.sampleRate===kernel.sampleRate?previous.sourcePCM:null;
+      if(cached)sourcePCM=cached;
+      else if(source.file){
         reader=await openProgressiveMaterial(source.file);
         abort(signal);
         const estimate=estimatePreparedComparisonBytes({sourceFrames:reader.sourceFrames,sourceSampleRate:reader.sampleRate,
@@ -39,8 +44,36 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       const range=settings.range;
       if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
       const irWindow=range?{start:range.start/kernel.sampleRate,duration:(range.end-range.start)/kernel.sampleRate,calibration:"natural"}:undefined;
-      session=reader?createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
+      const reuseFinite=previous&&!previous.progressive&&cached&&sameIR&&
+        previous.settings.placement.frames===placement.frames&&previous.settings.placement.sampleRate===placement.sampleRate;
+      // Reuse actual accepted finite comparison and its immutable convolution
+      // assets. Do not share mutable progressive output readers.
+      const baseSession=reuseFinite?previous.baseSession:reader?
+        createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
         await prepareComparison(sourcePCM,kernel,{predelay,irWindow});
+      session=baseSession;
+      if(reuseFinite&&previous.settings.range!==range)
+        session=await baseSession.withIRWindow(irWindow??{start:0,duration:.1,calibration:"natural"});
+      const reusableBase=session;
+      let reconstructed=null;
+      if(settings.strategy==="ir-spectral"){
+        const n=framesOf(kernel),sp=settings.spectral;
+        const start=range?.start??0,end=range?.end??n;
+        const reference=sp.reference??(sp.rate<0?end-1:start);
+        const outputFrames=sp.outputFrames??(sp.rate!==0&&sp.boundary==="zero"?
+          Math.max(1,Math.ceil((sp.rate>0?n-reference:reference+1)/Math.abs(sp.rate))):n);
+        const params={startFrame:reference,speed:sp.rate,outputFrames,boundary:sp.boundary,
+          loopStartFrame:start,loopEndFrame:end,fftFrames:sp.fftFrames,hopFrames:sp.hopFrames,
+          phaseLock:sp.phaseLock,calibration:"natural"};
+        const cancel=()=>spectralWorker.cancel();
+        signal.addEventListener("abort",cancel,{once:true});
+        try{
+          abort(signal);
+          session=await session.withIRSpectral(params,async(ir,settings)=>{
+            reconstructed=await spectralWorker.render(ir,settings);return reconstructed;
+          });
+        }finally{signal.removeEventListener("abort",cancel);}
+      }
       abort(signal);
       let disposed=false;
       const mode=settings.strategy;
@@ -55,8 +88,12 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         series.dry={pcm:session.signals.dry,domain:"comparison",origin:timeline.start};
         series.wet={pcm:session.signals[mode],domain:"comparison",origin:timeline.start};
       }
+      if(reconstructed)series["reconstructed-ir"]={pcm:reconstructed,domain:"reconstructed-ir",origin:0};
       return {timeline,progressive:!!reader,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
-        series,mode,irRange:{axis:"ir",start:session.irWindow.startFrame,end:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
+        series,mode,settings,kernel,sourcePCM,baseSession:reusableBase,
+        spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
+        irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
+          end:mode==="ir-spectral"?session.irSpectral.loopEndFrame:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
         async createRoute(mix,onState){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
@@ -73,7 +110,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       };
     }catch(e){session?.dispose?.();reader?.dispose();throw e;}
   }
-  async function dispose(){closed=true;if(ctx&&ctx.state!=="closed")await ctx.close();}
+  async function dispose(){closed=true;spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();}
   return {activate,prepare,dispose,sampleRate:SAMPLE_RATE};
 }
 

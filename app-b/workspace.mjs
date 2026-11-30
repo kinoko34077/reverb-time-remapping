@@ -14,19 +14,20 @@ export function mountAuditionWorkspace(root,engine){
 <section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button></div>
 <div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div></div></section>
 <section class="reverb"><div class="control-row"><strong>残響時間</strong><span class="grow"></span><output data-target>現在入力へのIR</output></div>
-<div class="control-row"><button data-action="normal" aria-pressed="true">通常</button><button data-action="window" aria-pressed="false">範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
+<div class="control-row"><button data-action="normal" aria-pressed="true">通常</button><button data-action="window" aria-pressed="false">範囲</button><button data-action="time" aria-pressed="false">時間操作</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
+<div class="control-row" data-time-controls hidden><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step=".01"> ×</label><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>位置 <input data-reference type="number" min="0" step=".001"> s</label></div>
 <div data-ir-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="IR全体波形"></canvas><span data-range hidden></span><i data-position></i></div>
 <div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="IR拡大波形"></canvas><span data-edge-a class="edge">開始</span><span data-edge-b class="edge">終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
 <div class="control-row"><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step=".001" min="0"> s</label><label class="compact">終了 <input data-end type="number" step=".001" min="0"> s</label></div></div>
-<div class="control-row"><small data-capability>残響進行・Freezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
+<div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
 <section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label></section>
 <details class="analysis"><summary>Dry / Wet スペクトラム</summary><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
-<section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div></section>
+<section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div></section>
 <footer><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></footer></main>`;
   const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
   let state=engine.getState(),rangeDraft=null,dead=false,lastAnalysis=0,measuring=false,analysisResults=null,selectedHz=null,raf=0;
   const call=async promise=>{try{const r=await promise;if(!["accepted","superseded"].includes(r.status))$("[data-status]").textContent=r.reason??r.status;}catch(e){$("[data-status]").textContent=e.message;}};
-  const currentRange=()=>state.applied?.materials.strategy==="ir-window"?(rangeDraft??state.applied.irRange):null;
+  const currentRange=()=>["ir-window","ir-spectral"].includes(state.applied?.materials.strategy)?(rangeDraft??state.applied.irRange):null;
   const sourceFrame=()=>{const p=state.transport.position,t=state.applied?.timeline,s=state.applied?.source;
     return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
   const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",getFrame:sourceFrame,onSeek:p=>call(engine.transport.seek(p))});
@@ -36,7 +37,7 @@ export function mountAuditionWorkspace(root,engine){
       const result=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge,frame,state.applied.ir.frames);
       rangeDraft={...r,start:result.rangeStartFrame,end:result.rangeEndFrame};return rangeDraft;
     },
-    onRangeCommit:r=>{rangeDraft=null;call(engine.reverb.setRange(r));}});
+    onRangeCommit:r=>{rangeDraft=null;call(engine.reverb.setRange(r));},onRangeCancel:()=>{rangeDraft=null;}});
   const plot=createSpectrumPlot($("[data-spectrum]"),{topDb:0});
   function drawSpectrum(){
     if(!analysisResults)return;
@@ -67,6 +68,13 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-time]").textContent=a?((a.timeline.start+state.transport.position.frame)/a.timeline.sampleRate).toFixed(2)+" s":"0.00 s";
     action("play").setAttribute("aria-pressed",String(state.transport.running));action("bypass").setAttribute("aria-pressed",String(m.bypass));
     action("normal").setAttribute("aria-pressed",String(a?.materials.strategy==="normal"));action("window").setAttribute("aria-pressed",String(a?.materials.strategy==="ir-window"));
+    action("time").setAttribute("aria-pressed",String(a?.materials.strategy==="ir-spectral"));
+    const spectral=s.strategy==="ir-spectral";$("[data-time-controls]").hidden=!spectral;
+    const limit=engine.capabilities().rateLimit;$("[data-rate]").min=-limit;$("[data-rate]").max=limit;
+    setField($("[data-rate]"),s.spectral.rate);setField($("[data-boundary]"),s.spectral.boundary);
+    action("freeze").setAttribute("aria-pressed",String(s.spectral.rate===0));
+    if(a?.spectral)setField($("[data-reference]"),(a.spectral.startFrame/a.ir.sampleRate).toFixed(3));
+    $("[data-capability]").textContent=spectral?"有限IR再合成 · 発生済み残響の固定とは別":"発生済み残響の時間操作は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
     setField($("[data-source]"),s.source.kind);setField($("[data-ir]"),s.ir.kind);setField($("[data-strategy]"),s.strategy);
@@ -85,6 +93,8 @@ export function mountAuditionWorkspace(root,engine){
   }
   const handlers={play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
     bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),normal:()=>engine.reverb.setStrategy("normal"),window:()=>engine.reverb.setStrategy("ir-window"),
+    time:()=>engine.reverb.setStrategy("ir-spectral"),reverse:()=>engine.reverb.setRate(-Math.abs(state.requested.materials.spectral.lastNonzero)),forward:()=>engine.reverb.setRate(Math.abs(state.requested.materials.spectral.lastNonzero)),
+    freeze:()=>engine.reverb.freeze(state.requested.materials.spectral.rate!==0),"unit-rate":()=>engine.reverb.setRate(1),
     retry:()=>engine.retry(),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
     "recall-a":()=>engine.compare.recall("A"),"recall-b":()=>engine.compare.recall("B")};
   for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn()).then(()=>render(engine.getState()));};
@@ -97,6 +107,9 @@ export function mountAuditionWorkspace(root,engine){
   $("[data-wet]").onchange=e=>call(engine.mix.setWet(Number(e.target.value)/100));
   $("[data-gain]").oninput=e=>call(engine.mix.setOutputGain(Number(e.target.value)/100));
   $("[data-strategy]").onchange=e=>call(engine.reverb.setStrategy(e.target.value));
+  $("[data-rate]").onchange=e=>call(engine.reverb.setRate(Number(e.target.value)));
+  $("[data-boundary]").onchange=e=>call(engine.reverb.setBoundary(e.target.value));
+  $("[data-reference]").onchange=e=>{const rate=state.applied?.ir.sampleRate;if(rate)call(engine.reverb.setReference({axis:"ir",sampleRate:rate,frame:Math.round(Number(e.target.value)*rate)}));};
   $("[data-placement]").onchange=e=>{const rate=state.applied?.ir.sampleRate??48000;call(engine.reverb.setPlacement({frames:Math.round(Number(e.target.value)*rate/1000),sampleRate:rate}));};
   $("[data-solo]").onchange=e=>call(engine.mix.setSolo(e.target.value));
   $("[data-calibration]").onchange=e=>call(engine.mix.setCalibration(e.target.value));

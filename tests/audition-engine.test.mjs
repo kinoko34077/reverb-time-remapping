@@ -40,6 +40,12 @@ test("headless actual state ownership, finite mix session reuse and comparison",
     const view=e.getState();view.requested.materials.source.params.frequency=9;
     assert.equal(e.getState().requested.materials.source.params.frequency,undefined);
     assert.equal((await e.reverb.freeze(true)).status,"unsupported");
+    assert.equal((await e.reverb.setStrategy("ir-spectral")).status,"accepted");
+    assert.equal((await e.reverb.setRate(-.5)).status,"accepted");
+    assert.equal((await e.reverb.freeze(true)).status,"accepted");
+    assert.equal(e.getState().applied.materials.spectral.rate,0);
+    assert.equal((await e.reverb.freeze(false)).status,"accepted");
+    assert.equal(e.getState().applied.materials.spectral.rate,-.5);
     await e.transport.stop();assert.equal(e.getState().transport.running,false);assert.equal(e.getState().transport.position.frame,0);
   }finally{await e.dispose();}
   assert.ok(routes.every(r=>r.disposed));assert.ok(bundles.every(b=>b.disposed));

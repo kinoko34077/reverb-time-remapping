@@ -1,15 +1,17 @@
 import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries} from "./browser-backend.mjs";
 import {SOURCE_TYPES,IR_TYPES} from "../materials.mjs";
+import {validatePlaybackSpeed,SPEED_LIMIT} from "../../shared/atf/source-timeline.mjs";
 
 // RTR application owner. No DOM, old controller, presentation lifecycle,
 // or DSP implementation. The backend owns PCM/session/route resources.
 // A candidate route remains paused until a serialized, latest-only commit.
 const defaults=()=>({source:{kind:"piano-like",params:{}},ir:{kind:"dense",params:{}},
-  placement:{frames:0,sampleRate:48000},strategy:"normal",range:null});
+  placement:{frames:0,sampleRate:48000},strategy:"normal",range:null,
+  spectral:{rate:1,lastNonzero:1,reference:null,boundary:"zero",outputFrames:null,fftFrames:2048,hopFrames:256,phaseLock:true}});
 const defaultMix=()=>({wet:.5,bypass:false,solo:"mix",gain:1,calibration:"natural"});
 const cloneDescriptor=d=>({kind:d.kind,params:{...d.params},...(d.file?{file:d.file}:{})});
 const descriptorView=d=>({kind:d.kind,params:{...d.params},name:d.file?.name??d.kind});
-const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null});
+const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null,spectral:{...s.spectral}});
 const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
 const sameMaterial=(a,b)=>a===b;
 
@@ -26,7 +28,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const t=active?.bundle.timeline,p=active?.player.state;
     return Object.freeze({requested:{materials:settingsView(requested),mix:{...mix}},
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
-        source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},seriesRevision,
+        source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
       transport:{intent,running:!!p?.running,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
@@ -57,7 +59,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       // selection does not mutate the old finite PCM. Progressive routes
       // may own mutable readers, so a non-live change uses a new session.
       if(old&&!old.bundle.progressive&&old.settings===job.settings)bundle=old.bundle;
-      else{bundle=await backend.prepare(job.settings,{signal:job.signal});owned=true;}
+      else{bundle=await backend.prepare(job.settings,{signal:job.signal,previous:old?.bundle});owned=true;}
       if(stale(job))return receipt(job.id,"superseded");
       const candidate=await bundle.createRoute(job.mix,s=>{if(active?.player===player){if(s.error)error={scope:"transport",reason:s.error};publish();}});
       player=candidate;
@@ -123,7 +125,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const allowed=which==="source"?SOURCE_TYPES:IR_TYPES;
     if(!d||(!d.file&&!allowed.includes(d.kind))||d.params&&typeof d.params!=="object")
       return rejected("invalid material descriptor");
-    return updateSettings({[which]:cloneDescriptor(d),...(which==="ir"?{range:null}:{})});
+    return updateSettings({[which]:cloneDescriptor(d),...(which==="ir"?{range:null,spectral:{...requested.spectral,reference:null,outputFrames:null}}:{})});
   }
   function updateParams(which,patch){
     if(!patch||typeof patch!=="object")return rejected("invalid material parameters");
@@ -182,12 +184,36 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(active){requested=active.settings;mix={...active.mix};}
     publish();return receipt(id,"accepted");
   }
+  function spectralPatch(patch){
+    if(requested.strategy!=="ir-spectral")return unsupported("select finite IR time processing first");
+    return updateSettings({spectral:{...requested.spectral,...patch}});
+  }
+  function setRate(value){
+    try{const rate=validatePlaybackSpeed(value);return spectralPatch({rate,...(rate===0?{}:{lastNonzero:rate})});}
+    catch(e){return rejected(e.message);}
+  }
+  function setReference(p){
+    if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.frame)||p.frame<0||p.frame>=active.bundle.ir.frames)return rejected("invalid IR reference");
+    const r=requested.range;
+    if(requested.spectral.boundary!=="zero"&&r&&(p.frame<r.start||p.frame>=r.end))return rejected("reference outside repeated range");
+    return spectralPatch({reference:p.frame});
+  }
+  function setRange(p){
+    if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>active.bundle.ir.frames)return rejected("invalid IR range");
+    const sp=requested.spectral,reference=sp.reference;
+    return updateSettings({range:{...p},spectral:{...sp,reference:reference===null?null:Math.max(p.start,Math.min(p.end-1,reference))}});
+  }
+  function setBoundary(boundary){
+    if(!["zero","repeat","pingpong"].includes(boundary))return rejected("invalid boundary");
+    const range=requested.range,ref=requested.spectral.reference;
+    return spectralPatch({boundary,reference:boundary!=="zero"&&range&&ref!==null?Math.max(range.start,Math.min(range.end-1,ref)):ref});
+  }
   function capabilities(){return Object.freeze({
-    targets:["ir"],strategies:["normal","reverse","ir-window"],positionDomain:"comparison",
-    sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:false,reverbReference:false,reverbBoundary:false,
+    targets:["ir"],strategies:["normal","reverse","ir-window","ir-spectral"],positionDomain:"comparison",
+    sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,background:false,spectrogram:false,
     series:Object.keys(active?.bundle.series??{}),finiteMix:"candidate",progressiveMix:"live-natural-positive",
-    protection:"fixed",reason:"N1 bounded normal/reverse/IR-window audition; other experimental routes pending"
+    protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
   function save(slot){
     if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
@@ -217,12 +243,15 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),
       setExcitation:()=>unsupported("independent excitation pending")}),
     reverb:Object.freeze({setTarget:t=>t==="ir"?Promise.resolve(receipt(nextId(),"accepted")):unsupported("target pending"),
-      setStrategy:s=>["normal","reverse","ir-window"].includes(s)?updateSettings({strategy:s}):unsupported("strategy pending"),
+      setStrategy:s=>["normal","reverse","ir-window","ir-spectral"].includes(s)?updateSettings({strategy:s}):unsupported("strategy pending"),
       setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
-      setRange:p=>p?.axis==="ir"&&Number.isSafeInteger(p.start)&&Number.isSafeInteger(p.end)&&p.start>=0&&p.end>p.start&&
-        active?.bundle.ir.sampleRate===p.sampleRate&&p.end<=active.bundle.ir.frames?updateSettings({range:{...p}}):rejected("invalid IR range"),
-      setRate:()=>unsupported("continuous reverb rate pending"),freeze:()=>unsupported("continuous Freeze pending"),
-      setReference:()=>unsupported("reference control pending"),setBoundary:()=>unsupported("boundary control pending"),setExperiment:()=>unsupported("experiment pending")}),
+      setRange,setRate,freeze:on=>typeof on==="boolean"?setRate(on?0:requested.spectral.lastNonzero):rejected("invalid freeze state"),
+      setReference,setBoundary,setExperiment:patch=>{
+        if(!patch||Object.keys(patch).some(k=>!["outputFrames","fftFrames","hopFrames","phaseLock"].includes(k)))return rejected("invalid experiment patch");
+        const p={...requested.spectral,...patch};
+        if(p.outputFrames!==null&&(!Number.isSafeInteger(p.outputFrames)||p.outputFrames<1)||![1024,2048,4096,8192].includes(p.fftFrames)||!Number.isSafeInteger(p.hopFrames)||p.hopFrames<1||p.fftFrames%p.hopFrames!==0||p.hopFrames>p.fftFrames/4||typeof p.phaseLock!=="boolean")return rejected("invalid spectral experiment");
+        return spectralPatch(patch);
+      }}),
     mix:Object.freeze({setWet:v=>finite(v,0,1)?updateMix({wet:v}):rejected("invalid mix"),
       setBypass:v=>typeof v==="boolean"?updateMix({bypass:v}):rejected("invalid bypass"),
       setSolo:v=>["mix","dry","wet"].includes(v)?updateMix({solo:v}):rejected("invalid solo"),

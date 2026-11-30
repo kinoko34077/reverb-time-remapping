@@ -13,6 +13,7 @@ import {createWetWaveView} from "./wet-wave-view.mjs";
 import {editAxisRange} from "./axis-range.mjs";
 import {createDigitWheelPicker} from "../shared/fw/digit-wheel-picker.mjs";
 import {createOutputSpectrumView} from "./output-spectrum-view.mjs";
+import {createMaterialSpectrumView} from "./material-spectrum-view.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../src/progressive-material.mjs";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
@@ -31,6 +32,7 @@ let appliedSourceKey=null,appliedSourceType="impulse",stopRevision=0,wetApplyTim
 let explicitStopIntent=false,stopping=false,activeTimeline=null;
 const status=$("status"),seek=$("seek"),transportState=$("transport-state");
 const outputSpectrum=createOutputSpectrumView({canvas:$("output-spectrum"),summary:$("output-spectrum-summary")});
+const materialSpectrum=workspaceB?createMaterialSpectrumView({canvas:$("material-spectrum"),summary:$("material-spectrum-summary"),measurement:$("material-spectrum-measurement")}):null;
 let savedAxes={};const dragging=new Set();
 let pendingWave=null,waveSeekWork=false,pendingWetWave=null,wetWaveSeekWork=false,waveGestureStart=null;
 function startWaveGesturePlayback(axis){
@@ -520,6 +522,7 @@ function controls(){
   for(const name of ["source","wet"])for(const suffix of ["seek","speed","repeat","range-start","range-end","loop-style"])
     $(name+"-"+suffix).disabled=busy||!session||!isScrubMode(appliedMode);
   refreshBTimeControls();
+  materialSpectrum?.update(session,appliedMode,player?.state.position??0,!!player?.state.running);
 }
 function outputTimeline(target,nextMode){
   if(target.progressive&&nextMode==="reverse")return target.outputFor("reverse").timeline;
@@ -545,6 +548,7 @@ function syncComparisonRange(next,{reset=false}={}){
   }
 }
 function show(frame){
+  materialSpectrum?.update(session,appliedMode,frame,!!player?.state.running);
   if(!session)return;
   const timeline=activeTimeline??session.timeline;
   if(!seeking)seek.value=String(timeline.clampFrame(frame));
@@ -1041,5 +1045,5 @@ if(workspaceB){
   };
   wetMove.addEventListener("blur",()=>{wetMoveDraft=null;refreshBTimeControls();});
 }
-window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();player?.dispose();void ctx?.close();},{once:true});
+window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();materialSpectrum?.dispose();player?.dispose();void ctx?.close();},{once:true});
 controls();

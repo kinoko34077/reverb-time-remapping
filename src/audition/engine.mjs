@@ -1,0 +1,231 @@
+import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries} from "./browser-backend.mjs";
+import {SOURCE_TYPES,IR_TYPES} from "../materials.mjs";
+
+// RTR application owner. No DOM, old controller, presentation lifecycle,
+// or DSP implementation. The backend owns PCM/session/route resources.
+// A candidate route remains paused until a serialized, latest-only commit.
+const defaults=()=>({source:{kind:"piano-like",params:{}},ir:{kind:"dense",params:{}},
+  placement:{frames:0,sampleRate:48000},strategy:"normal",range:null});
+const defaultMix=()=>({wet:.5,bypass:false,solo:"mix",gain:1,calibration:"natural"});
+const cloneDescriptor=d=>({kind:d.kind,params:{...d.params},...(d.file?{file:d.file}:{})});
+const descriptorView=d=>({kind:d.kind,params:{...d.params},name:d.file?.name??d.kind});
+const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null});
+const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
+const sameMaterial=(a,b)=>a===b;
+
+export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}){
+  let requested=defaults(),mix=defaultMix(),active=null,closed=false;
+  let sequence=0,revision=0,generation=0,pending=null,pumping=null,controller=null;
+  let intent="stopped",intentEpoch=0,error=null,operations=Promise.resolve();
+  const listeners=new Set(),slots=new Map();
+  const receipt=(id,status,reason)=>Object.freeze({requestId:id,status,appliedRevision:revision,...(reason?{reason}:{} )});
+  const nextId=()=>++sequence;
+  const unsupported=reason=>Promise.resolve(receipt(nextId(),"unsupported",reason));
+  const rejected=reason=>Promise.resolve(receipt(nextId(),"rejected",reason));
+  function getState(){
+    const t=active?.bundle.timeline,p=active?.player.state;
+    return Object.freeze({requested:{materials:settingsView(requested),mix:{...mix}},
+      applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
+        source:{...active.bundle.source},ir:{...active.bundle.ir},
+        timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
+      transport:{intent,running:!!p?.running,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
+  }
+  function publish(){const s=getState();for(const listener of [...listeners]){try{listener(s);}catch{}}}
+  function subscribe(listener){if(typeof listener!=="function")throw TypeError("listener required");listeners.add(listener);listener(getState());return ()=>listeners.delete(listener);}
+  function serialized(fn){
+    const task=operations.then(fn);operations=task.catch(()=>{});return task;
+  }
+  function stale(job){return closed||job.generation!==generation||job.signal.aborted;}
+  const safeDispose=x=>{try{x?.dispose();}catch{}};
+  function retire(route,bundle){safeDispose(route);safeDispose(bundle);}
+  function enqueue(){
+    const id=nextId();if(closed)return Promise.resolve(receipt(id,"rejected","engine disposed"));
+    ++generation;controller?.abort();
+    if(pending)pending.resolve(receipt(pending.id,"superseded"));
+    const job={id,generation,settings:requested,mix:{...mix}};
+    const promise=new Promise(resolve=>{job.resolve=resolve;});
+    pending=job;publish();pump();return promise;
+  }
+  async function build(job){
+    let bundle=null,player=null,owned=false,installed=false;
+    const old=active;
+    try{
+      await backend.activate();
+      if(stale(job))return receipt(job.id,"superseded");
+      // Reuse the accepted session for finite mix-only updates. Candidate
+      // selection does not mutate the old finite PCM. Progressive routes
+      // may own mutable readers, so a non-live change uses a new session.
+      if(old&&!old.bundle.progressive&&old.settings===job.settings)bundle=old.bundle;
+      else{bundle=await backend.prepare(job.settings,{signal:job.signal});owned=true;}
+      if(stale(job))return receipt(job.id,"superseded");
+      const candidate=await bundle.createRoute(job.mix,s=>{if(active?.player===player){if(s.error)error={scope:"transport",reason:s.error};publish();}});
+      player=candidate;
+      if(stale(job))return receipt(job.id,"superseded");
+      return await serialized(async()=>{
+        if(stale(job))return receipt(job.id,"superseded");
+        const previous=active,priorPosition=previous?.player.state.position??0;
+        const sameSource=previous&&sameMaterial(previous.settings.source,job.settings.source);
+        const time=sameSource?previous.bundle.timeline.timeAtFrame(priorPosition):bundle.timeline.timeAtFrame(0);
+        const frame=intent==="stopped"?0:bundle.timeline.clampFrame(bundle.timeline.frameAtTime(time));
+        await player.seek(frame);
+        if(stale(job))return receipt(job.id,"superseded");
+        // Old audio remains active until the candidate is prepared/seeked.
+        // The existing player owns the audio safety graph. This first
+        // handoff is pause/start, not a claimed sample-continuous crossfade.
+        const wasRunning=!!previous?.player.state.running;
+        if(wasRunning)await previous.player.pause();
+        if(stale(job)){
+          if(wasRunning&&intent==="playing"&&!closed)await previous.player.play();
+          return receipt(job.id,"superseded");
+        }
+        try{
+          const epoch=intentEpoch;
+          if(intent==="playing"){
+            const accepted=await player.play();
+            if(!accepted)throw Error("candidate playback rejected");
+            if(epoch!==intentEpoch||intent!=="playing")await player.pause();
+          }
+          if(stale(job)){
+            await player.pause();
+            if(wasRunning&&intent==="playing"&&!closed)await previous.player.play();
+            return receipt(job.id,"superseded");
+          }
+        }catch(e){
+          if(wasRunning&&intent==="playing"&&!closed)await previous.player.play();
+          throw e;
+        }
+        // Apply the latest independent master volume, even if preparation
+        // began before a volume edit. Never replay an outdated play intent.
+        player.setVolume(mix.gain);
+        active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain}};
+        installed=true;++revision;error=null;
+        if(previous)retire(previous.player,previous.bundle===bundle?null:previous.bundle);
+        publish();return receipt(job.id,"accepted");
+      });
+    }catch(e){
+      if(stale(job))return receipt(job.id,"superseded");
+      error={scope:"preparation",reason:String(e?.message??e)};publish();return receipt(job.id,"failed",error.reason);
+    }finally{if(!installed)retire(player,owned?bundle:null);}
+  }
+  function pump(){
+    if(pumping||!pending||closed)return;
+    pumping=(async()=>{
+      while(pending&&!closed){
+        const job=pending;pending=null;const aborter=new AbortController();controller=aborter;job.signal=aborter.signal;publish();
+        const result=await build(job);controller=null;job.resolve(result);publish();
+      }
+    })().finally(()=>{pumping=null;if(pending&&!closed)pump();});
+  }
+  function updateSettings(patch){requested={...requested,...patch};return enqueue();}
+  function select(which,d){
+    const allowed=which==="source"?SOURCE_TYPES:IR_TYPES;
+    if(!d||(!d.file&&!allowed.includes(d.kind))||d.params&&typeof d.params!=="object")
+      return rejected("invalid material descriptor");
+    return updateSettings({[which]:cloneDescriptor(d),...(which==="ir"?{range:null}:{})});
+  }
+  function updateParams(which,patch){
+    if(!patch||typeof patch!=="object")return rejected("invalid material parameters");
+    const prior=requested[which];if(prior.file)return unsupported("file parameters are not generated preset parameters");
+    return select(which,{kind:prior.kind,params:{...prior.params,...patch}});
+  }
+  function command(fn){
+    const id=nextId();return serialized(async()=>{
+      if(closed)return receipt(id,"rejected","engine disposed");
+      try{await fn();publish();return receipt(id,"accepted");}
+      catch(e){error={scope:"transport",reason:String(e?.message??e)};publish();return receipt(id,"failed",error.reason);}
+    });
+  }
+  function transportIntent(value){
+    if(closed)return rejected("engine disposed");
+    intent=value;++intentEpoch;publish();
+    const epoch=intentEpoch;
+    if(value==="playing"&&!active&&!controller&&!pending)return enqueue();
+    return command(async()=>{
+      if(epoch!==intentEpoch)return;
+      if(!active)return;
+      if(value==="playing"){await backend.activate();if(epoch===intentEpoch&&!await active.player.play())throw Error("playback rejected");}
+      else if(value==="stopped")await active.player.stop();
+      else await active.player.pause();
+    });
+  }
+  function seek(position){
+    const t=active?.bundle.timeline;
+    if(!t||position?.domain!=="comparison"||position.sampleRate!==t.sampleRate||!Number.isSafeInteger(position.frame)||position.frame<0||position.frame>t.length)
+      return rejected("seek requires applied comparison coordinate");
+    const owner=active;
+    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");await owner.player.seek(position.frame);if(intent==="stopped")intent="paused";});
+  }
+  function updateMix(patch){
+    if(closed)return rejected("engine disposed");
+    mix={...mix,...patch};
+    if(Object.keys(patch).length===1&&"gain" in patch){
+      const id=nextId();
+      if(active){active.player.setVolume(mix.gain);active.mix={...active.mix,gain:mix.gain};++revision;}
+      publish();return Promise.resolve(receipt(id,"accepted"));
+    }
+    if(active&&!pending&&!controller&&active.settings===requested&&active.bundle.progressive&&
+      active.settings.placement.frames>=0&&["normal","ir-window"].includes(active.settings.strategy)&&
+      mix.calibration==="natural"&&active.mix.calibration==="natural"&&active.player.setLiveMix(mix.wet,mix.bypass?"dry":mix.solo)){
+      const id=nextId();active.mix={...mix};++revision;publish();return Promise.resolve(receipt(id,"accepted"));
+    }
+    return enqueue();
+  }
+  function cancel(scope="preparation"){
+    const id=nextId();if(scope!=="preparation")return receipt(id,"unsupported","scope unavailable");
+    ++generation;controller?.abort();if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
+    if(active){requested=active.settings;mix={...active.mix};}
+    publish();return receipt(id,"accepted");
+  }
+  function capabilities(){return Object.freeze({
+    targets:["ir"],strategies:["normal","reverse","ir-window"],positionDomain:"comparison",
+    sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:false,reverbReference:false,reverbBoundary:false,
+    integrated:false,background:false,spectrogram:false,
+    series:Object.keys(active?.bundle.series??{}),finiteMix:"candidate",progressiveMix:"live-natural-positive",
+    protection:"fixed",reason:"N1 bounded normal/reverse/IR-window audition; other experimental routes pending"
+  });}
+  function save(slot){
+    if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
+    slots.set(slot,{settings:active.settings,mix:{...active.mix}});return Promise.resolve(receipt(nextId(),"accepted"));
+  }
+  function recall(slot){
+    const saved=slots.get(slot);
+    if(!saved||!active||saved.settings.source!==active.settings.source||saved.settings.ir!==active.settings.ir)
+      return rejected("comparison materials differ or slot unavailable");
+    requested=saved.settings;mix={...saved.mix};return enqueue();
+  }
+  async function analysis(name,request,measure){
+    const owner=active,appliedRevision=revision;if(!owner)return {status:"unsupported",reason:"no applied material"};
+    try{const data=await (measure?measureSeries:readSeries)(owner.bundle,name,request);
+      return active===owner&&!closed?{status:"accepted",appliedRevision,data}:{status:"superseded"};
+    }catch(e){return {status:"failed",reason:String(e?.message??e)};}
+  }
+  async function dispose(){
+    if(closed)return;closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
+    if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
+    await pumping;await operations;retire(active?.player,active?.bundle);active=null;listeners.clear();await backend.dispose();
+  }
+  return Object.freeze({getState,subscribe,capabilities,retry:()=>enqueue(),cancel,dispose,
+    materials:Object.freeze({selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
+      setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
+    transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
+      setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),
+      setExcitation:()=>unsupported("independent excitation pending")}),
+    reverb:Object.freeze({setTarget:t=>t==="ir"?Promise.resolve(receipt(nextId(),"accepted")):unsupported("target pending"),
+      setStrategy:s=>["normal","reverse","ir-window"].includes(s)?updateSettings({strategy:s}):unsupported("strategy pending"),
+      setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
+      setRange:p=>p?.axis==="ir"&&Number.isSafeInteger(p.start)&&Number.isSafeInteger(p.end)&&p.start>=0&&p.end>p.start&&
+        active?.bundle.ir.sampleRate===p.sampleRate&&p.end<=active.bundle.ir.frames?updateSettings({range:{...p}}):rejected("invalid IR range"),
+      setRate:()=>unsupported("continuous reverb rate pending"),freeze:()=>unsupported("continuous Freeze pending"),
+      setReference:()=>unsupported("reference control pending"),setBoundary:()=>unsupported("boundary control pending"),setExperiment:()=>unsupported("experiment pending")}),
+    mix:Object.freeze({setWet:v=>finite(v,0,1)?updateMix({wet:v}):rejected("invalid mix"),
+      setBypass:v=>typeof v==="boolean"?updateMix({bypass:v}):rejected("invalid bypass"),
+      setSolo:v=>["mix","dry","wet"].includes(v)?updateMix({solo:v}):rejected("invalid solo"),
+      setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
+      setCalibration:v=>["natural","compensated"].includes(v)?updateMix({calibration:v}):rejected("invalid calibration"),
+      setProtection:()=>unsupported("fixed safety boundary")}),
+    analysis:Object.freeze({describe:n=>describeSeries(active?.bundle,n),readWave:r=>analysis(r.series,r,false),
+      readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:()=>unsupported("spectrogram API pending")}),
+    compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix}}:null;}})
+  });
+}

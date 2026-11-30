@@ -1,4 +1,4 @@
-import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries} from "./browser-backend.mjs";
+import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram} from "./browser-backend.mjs";
 import {SOURCE_TYPES,IR_TYPES} from "../materials.mjs";
 import {validatePlaybackSpeed,SPEED_LIMIT} from "../../shared/atf/source-timeline.mjs";
 
@@ -163,19 +163,25 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     else return rejected("seek coordinate does not match applied source or comparison");
     return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
-  function updateMix(patch){
+  function canLiveMix(next=mix){
+    return !!(active&&!pending&&!controller&&active.settings===requested&&active.bundle.progressive&&
+      active.settings.placement.frames>=0&&["normal","ir-window"].includes(active.settings.strategy)&&
+      next.calibration==="natural"&&active.mix.calibration==="natural"&&typeof active.player.setLiveMix==="function");
+  }
+  function updateMix(patch,{liveOnly=false}={}){
     if(closed)return rejected("engine disposed");
-    mix={...mix,...patch};
+    const previous=mix,next={...mix,...patch};
+    if(liveOnly&&!canLiveMix(next))return unsupported("continuous mix unavailable on this route");
+    mix=next;
     if(Object.keys(patch).length===1&&"gain" in patch){
       const id=nextId();
       if(active){active.player.setVolume(mix.gain);active.mix={...active.mix,gain:mix.gain};++revision;}
       publish();return Promise.resolve(receipt(id,"accepted"));
     }
-    if(active&&!pending&&!controller&&active.settings===requested&&active.bundle.progressive&&
-      active.settings.placement.frames>=0&&["normal","ir-window"].includes(active.settings.strategy)&&
-      mix.calibration==="natural"&&active.mix.calibration==="natural"&&active.player.setLiveMix(mix.wet,mix.bypass?"dry":mix.solo)){
+    if(canLiveMix()&&active.player.setLiveMix(mix.wet,mix.bypass?"dry":mix.solo)){
       const id=nextId();active.mix={...mix};++revision;publish();return Promise.resolve(receipt(id,"accepted"));
     }
+    if(liveOnly){mix=previous;return unsupported("continuous mix unavailable on this route");}
     return enqueue();
   }
   function cancel(scope="preparation"){
@@ -211,7 +217,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function capabilities(){return Object.freeze({
     targets:["ir"],strategies:["normal","reverse","ir-window","ir-spectral"],positionDomain:"comparison",
     sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
-    integrated:false,background:false,spectrogram:false,
+    integrated:false,background:false,spectrogram:true,liveWet:canLiveMix(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
@@ -227,7 +233,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   }
   async function analysis(name,request,measure){
     const owner=active,appliedRevision=revision;if(!owner)return {status:"unsupported",reason:"no applied material"};
-    try{const data=await (measure?measureSeries:readSeries)(owner.bundle,name,request);
+    try{const data=await (measure==="spectrogram"?measureSpectrogram:measure?measureSeries:readSeries)(owner.bundle,name,request);
       return active===owner&&!closed?{status:"accepted",appliedRevision,data}:{status:"superseded"};
     }catch(e){return {status:"failed",reason:String(e?.message??e)};}
   }
@@ -253,13 +259,14 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         return spectralPatch(patch);
       }}),
     mix:Object.freeze({setWet:v=>finite(v,0,1)?updateMix({wet:v}):rejected("invalid mix"),
+      setWetLive:v=>finite(v,0,1)?updateMix({wet:v},{liveOnly:true}):rejected("invalid mix"),
       setBypass:v=>typeof v==="boolean"?updateMix({bypass:v}):rejected("invalid bypass"),
       setSolo:v=>["mix","dry","wet"].includes(v)?updateMix({solo:v}):rejected("invalid solo"),
       setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
       setCalibration:v=>["natural","compensated"].includes(v)?updateMix({calibration:v}):rejected("invalid calibration"),
       setProtection:()=>unsupported("fixed safety boundary")}),
     analysis:Object.freeze({describe:n=>{const m=describeSeries(active?.bundle,n);return m?{...m,seriesRevision}:null;},readWave:r=>analysis(r.series,r,false),
-      readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:()=>unsupported("spectrogram API pending")}),
+      readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),
     compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix}}:null;}})
   });
 }

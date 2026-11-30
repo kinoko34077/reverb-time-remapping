@@ -39,8 +39,32 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         const failed=await e.materials.selectSource({kind:"sine",params:{frequency:-1}});
         const retained=e.getState().applied.materials.source.params.frequency;
         await check(e.transport.stop());
-        return {peak,before,liveEvidence,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
+        const baseline={peak,before,liveEvidence,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
           spec:spec.data?.db.length,failed:failed.status,retained,running:e.getState().transport.running,frame:e.getState().transport.position.frame};
+        const response=await fetch("/tests/fixtures/three-minute-stereo-44k.mp3");
+        if(!response.ok)throw Error("long PCM fixture unavailable");
+        await check(e.materials.selectSource({file:new File([await response.blob()],"long.mp3",{type:"audio/mpeg"})}));
+        const src=e.analysis.describe("source"),dry=e.analysis.describe("dry"),wet=e.analysis.describe("wet");
+        const start=Math.floor(170*src.sampleRate);
+        const [original,dryWindow,wetWindow]=await Promise.all([
+          e.analysis.readWave({series:"source",start,frames:2048}),
+          e.analysis.readWave({series:"dry",start,frames:2048}),
+          e.analysis.readWave({series:"wet",start,frames:2048})
+        ]);
+        for(const v of [original,dryWindow,wetWindow])if(v.status!=="accepted")throw Error(JSON.stringify(v));
+        const dryMatch=original.data.channels.every((c,i)=>c.every((v,j)=>v===dryWindow.data.channels[i][j]));
+        const wetFinite=wetWindow.data.channels.every(c=>c.every(Number.isFinite));
+        const wetEnergy=wetWindow.data.channels.reduce((sum,c)=>sum+c.reduce((s,v)=>s+v*v,0),0);
+        const tail=await e.analysis.readWave({series:"dry",start:src.frames,frames:128});
+        const tailSilent=tail.status==="accepted"&&tail.data.channels.every(c=>c.every(v=>v===0));
+        const target=src.frames+128;
+        await check(e.transport.seek({domain:"comparison",sampleRate:dry.sampleRate,frame:target}));
+        const tailPosition=e.getState().transport.position.frame;
+        const spectrum=await e.analysis.readSpectrogram({series:"wet",start,end:start+4096,columns:4,columnCount:4});
+        await check(e.transport.stop());
+        return {...baseline,long:{bounded:src.bounded&&dry.bounded&&wet.bounded,dryBasis:dry.basis,wetBasis:wet.basis,
+          frames:src.frames,wetFrames:wet.frames,dryMatch,wetFinite,wetEnergy,tailSilent,target,tailPosition,
+          spectrum:spectrum.status==="accepted"?spectrum.data.results.length:0}};
       }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;}
     });
     assert.ok(result.peak>.01&&result.peak<=.901,JSON.stringify(result));
@@ -52,6 +76,11 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     // actual wet path; the dry signal remains at its natural amplitude.
     assert.ok(live.dryRMS>.2&&live.wetRMS<.025,JSON.stringify(live));
     assert.equal(result.wave,256);assert.equal(result.spec,1025);assert.equal(result.failed,"failed");
-    assert.equal(result.retained,250);assert.equal(result.running,false);assert.equal(result.frame,0);assert.deepEqual(errors,[]);
+    assert.equal(result.retained,250);assert.equal(result.running,false);assert.equal(result.frame,0);
+    const long=result.long;
+    assert.equal(long.bounded,true);assert.equal(long.dryBasis,"material-reference");assert.equal(long.wetBasis,"material-reference");
+    assert.ok(long.wetFrames>long.frames);assert.equal(long.dryMatch,true);assert.equal(long.wetFinite,true);
+    assert.ok(long.wetEnergy>0);assert.equal(long.tailSilent,true);assert.equal(long.tailPosition,long.target);assert.equal(long.spectrum,4);
+    assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

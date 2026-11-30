@@ -20,7 +20,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   };
   const seekReference=frame=>onSeek({domain:metadata.domain,frame,sampleRate:metadata.sampleRate});
   if(detail){
-    let pointers=new Set(),multi=false,referenceDraft=null;
+    const pointers=new Set();let multi=false,referenceDraft=null,gestureRevision=-1;
     const detailCanvas=root.querySelector("[data-detail]"),wrap=detailCanvas.parentElement;
     editor=createPlayerWaveEditor({canvas:detailCanvas,wrap,overviewSelection:range,
       markerA:root.querySelector("[data-edge-a]"),markerB:root.querySelector("[data-edge-b]"),
@@ -31,28 +31,29 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       // reference is committed once per deliberate single-pointer gesture.
       onPosition:seconds=>{
         center=Math.round(seconds*(metadata?.sampleRate??48000));
-        if(metadata&&pointers.size===1&&!multi&&!getViewOnly()&&wrap.dataset.interaction==="pan")
+        if(metadata&&gestureRevision===revision&&pointers.size===1&&!multi&&!getViewOnly()&&wrap.dataset.interaction==="pan")
           referenceDraft=Math.min(metadata.frames-1,Math.max(0,center));
         editor.refresh();
       },
       onStart:()=>{},onScrubMotion:()=>{},onScrubState:()=>{},
       onAB:(edge,frame)=>{
-        const current=dragRange??getRange();
-        if(edge&&current&&metadata){
+        const current=getViewOnly()?null:(dragRange??getRange());
+        if(edge&&current&&metadata&&gestureRevision===revision&&!multi){
           dragRange=onRangeDraft(edge,frame,current);return {a:dragRange.start,b:dragRange.end,enabled:true};
         }
         return current?{a:current.start,b:current.end,enabled:true}:{a:-1,b:(metadata?.frames??1)+1,enabled:false};
       }});
     detailCanvas.addEventListener("pointerdown",e=>{
       if(e.pointerType==="mouse"&&e.button!==0)return;
-      if(!pointers.size){multi=false;referenceDraft=null;}
+      if(!pointers.size){multi=false;referenceDraft=null;gestureRevision=revision;}
       pointers.add(e.pointerId);
       if(pointers.size>1){multi=true;referenceDraft=null;if(dragRange){dragRange=null;onRangeCancel();}}
     });
     detailCanvas.addEventListener("pointerup",e=>{
       if(!pointers.delete(e.pointerId))return;
-      if(!multi&&dragRange){const r=dragRange;dragRange=null;onRangeCommit(r);}
-      else if(!multi&&referenceDraft!==null&&metadata&&!getViewOnly())seekReference(referenceDraft);
+      if(!multi&&gestureRevision===revision&&dragRange&&!getViewOnly()){const r=dragRange;dragRange=null;onRangeCommit(r);}
+      else if(!multi&&gestureRevision===revision&&referenceDraft!==null&&metadata&&!getViewOnly())seekReference(referenceDraft);
+      else if(dragRange){dragRange=null;onRangeCancel();}
       if(!pointers.size){referenceDraft=null;multi=false;}
     });
     for(const event of ["pointercancel","lostpointercapture"])detailCanvas.addEventListener(event,e=>{

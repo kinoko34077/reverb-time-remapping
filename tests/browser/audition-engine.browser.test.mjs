@@ -14,30 +14,44 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     assert.ok(ready);
     const result=await page.evaluate(async()=>{
       const {createAuditionEngine}=await import("/src/audition/engine.mjs");
-      const old=AudioContext.prototype.createWaveShaper;let tap;
-      AudioContext.prototype.createWaveShaper=function(){const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
-      const e=createAuditionEngine(),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
+      const {createBrowserAuditionBackend}=await import("/src/audition/browser-backend.mjs");
+      const old=AudioContext.prototype.createWaveShaper;let tap,routeCount=0;
+      AudioContext.prototype.createWaveShaper=function(){routeCount++;const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
+      const e=createAuditionEngine({backend:createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000})})}),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
       try{
-        await check(e.materials.selectSource({kind:"sine",params:{seconds:2,frequency:440}}));
-        await check(e.materials.selectIR({kind:"delay",params:{seconds:.1}}));
+        await check(e.materials.selectSource({kind:"sine",params:{seconds:3,frequency:250}}));
+        await check(e.materials.selectIR({kind:"delay",params:{seconds:.102}}));
         const t=e.getState().applied.timeline;
         await check(e.transport.seek({domain:"comparison",sampleRate:t.sampleRate,frame:12000}));
         await check(e.transport.play());await new Promise(r=>setTimeout(r,140));
         const pcm=new Float32Array(tap.fftSize);tap.getFloatTimeDomainData(pcm);
         const peak=Math.max(...pcm.map(Math.abs)),before=e.getState().transport.position.frame;
+        const initialRoutes=routeCount,seriesRevision=e.analysis.describe("wet").seriesRevision,live=e.capabilities().liveWet;
+        const rms=()=>{const samples=new Float32Array(tap.fftSize);tap.getFloatTimeDomainData(samples);return Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length);};
+        const stable=()=>new Promise(r=>setTimeout(r,160));
+        await check(e.mix.setWetLive(0));await stable();const dryRMS=rms();
+        await check(e.mix.setWetLive(1));await stable();const wetRMS=rms();
+        const after=e.getState().transport.position.frame;
         await check(e.mix.setWet(.7));
+        const liveEvidence={live,initialRoutes,routeCount,dryRMS,wetRMS,after,seriesRetained:e.analysis.describe("wet").seriesRevision===seriesRevision};
         const wave=await e.analysis.readWave({series:"source",start:1000,frames:256});
         const spec=await e.analysis.readSpectrum({series:"source",centerFrame:12000,fftFrames:2048});
         const failed=await e.materials.selectSource({kind:"sine",params:{frequency:-1}});
         const retained=e.getState().applied.materials.source.params.frequency;
         await check(e.transport.stop());
-        return {peak,before,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
+        return {peak,before,liveEvidence,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
           spec:spec.data?.db.length,failed:failed.status,retained,running:e.getState().transport.running,frame:e.getState().transport.position.frame};
       }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;}
     });
     assert.ok(result.peak>.01&&result.peak<=.901,JSON.stringify(result));
     assert.ok(result.before>12000,JSON.stringify(result));assert.equal(result.mix,.7);
+    const live=result.liveEvidence;
+    assert.equal(live.live,true);assert.equal(live.routeCount,live.initialRoutes);
+    assert.equal(live.seriesRetained,true);assert.ok(live.after>result.before,JSON.stringify(live));
+    // A half-period delayed copy cancels the steady 250Hz input on the
+    // actual wet path; the dry signal remains at its natural amplitude.
+    assert.ok(live.dryRMS>.2&&live.wetRMS<.025,JSON.stringify(live));
     assert.equal(result.wave,256);assert.equal(result.spec,1025);assert.equal(result.failed,"failed");
-    assert.equal(result.retained,440);assert.equal(result.running,false);assert.equal(result.frame,0);assert.deepEqual(errors,[]);
+    assert.equal(result.retained,250);assert.equal(result.running,false);assert.equal(result.frame,0);assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

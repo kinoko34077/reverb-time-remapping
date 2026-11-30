@@ -3,9 +3,11 @@ import {createScrubPair} from "./scrub-pair.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {matchKernelSampleRate,renderConvolutionHistory} from "./progressive-convolution.mjs";
 import {axisPlan} from "./scrub-pair.mjs";
+import {createPreviewOutputProtection} from "./output-protection.mjs";
 import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuration} from "../shared/atf/scrub-kinetics.mjs";
 
-// Routes are independently attenuated before a shared preview-only ceiling.
+// Optional experiment calibration is applied on its route; the common
+// output stage protects the final mixed audition.
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
   restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser()}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
@@ -15,8 +17,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   const retiring=new Set();
   const readyWaiters=new Set();
   const gain=ctx.createGain();gain.gain.value=1;
-  const ceiling=ctx.createWaveShaper();
-  ceiling.curve=Float32Array.from({length:2049},(_,i)=>Math.max(-.9,Math.min(.9,i/1024-1)));
+  const protection=createPreviewOutputProtection(ctx),ceiling=protection.output;
   const volume=ctx.createGain();volume.gain.value=1;
   const outputAnalysers=[createAnalyser(),createAnalyser()];
   for(const analyser of outputAnalysers){
@@ -25,7 +26,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   const outputSplitter=ctx.createChannelSplitter(2),analysisMute=ctx.createGain();
   analysisMute.gain.value=0;
-  gain.connect(volume);volume.connect(ceiling);
+  gain.connect(volume);volume.connect(protection.input);
   // Keep the stereo output route intact; the silent tap branch measures L/R separately.
   ceiling.connect(ctx.destination);ceiling.connect(outputSplitter);
   outputSplitter.connect(outputAnalysers[0],0);outputSplitter.connect(outputAnalysers[1],1);
@@ -434,7 +435,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     waveGestures.clear();armedWaveGestures.clear();release(current,route,currentGraph,currentHistory);
     current=null;route=null;currentGraph=null;currentHistory=null;
     for(const prior of retiring)release(prior.bridge,prior.node,prior.graph,prior.history);retiring.clear();
-    gain.disconnect();volume.disconnect();ceiling.disconnect();outputSplitter.disconnect();
+    gain.disconnect();volume.disconnect();protection.dispose();outputSplitter.disconnect();
     for(const analyser of outputAnalysers)analyser.disconnect();analysisMute.disconnect();
   }
   function isWaveGestureActive(name){return waveGestures.has(name);}

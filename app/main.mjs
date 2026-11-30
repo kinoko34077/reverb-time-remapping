@@ -218,7 +218,7 @@ function readWindow(){
   return {start:readNumber("ir-window-start")/1000,duration:readNumber("ir-window-length")/1000,calibration:$("ir-calibration").value};
 }
 function showWindow(next,{latest=true}={}){
-  $("gain").textContent="共通プレビューゲイン "+next.gain.applied.toFixed(4)+" / 出力上限 ±"+next.gain.ceiling.toFixed(1);
+  $("gain").textContent="自然レベル ×"+next.gain.applied.toFixed(4)+" / 最終出力保護 ±"+next.gain.ceiling.toFixed(1);
   const range=next.irWindow,irSampleRate=next.irSampleRate??next.sampleRate;
   $("window-range").textContent="適用IR窓: "+(range.startFrame/irSampleRate*1000).toFixed(3)+" – "+(range.endFrame/irSampleRate*1000).toFixed(3)+" ms"+(range.truncated?"（IR終端まで）":"")+
     (next.irCalibration==="compensated"?" / RMS補正 ×"+next.irScale.toFixed(3):" / 自然減衰");

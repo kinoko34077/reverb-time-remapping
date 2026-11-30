@@ -29,7 +29,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
             if(measurement&&m?.type==="render-applied"&&m.running&&m.rawPCM&&
                m.missingFramesInBlock===0&&Number.isFinite(m.outputFrame)&&
                Math.abs(m.sourceFrame-measurement.seekFrame)<=128&&measurement.start===null){
-              measurement.start=m.outputFrame+Math.round((measurement.windowStart-m.sourceFrame)*measurement.rate/44100);
+              measurement.start=m.outputFrame+Math.round((measurement.windowStart-m.sourceFrame)*measurement.rate/44100)+measurement.protectionDelayFrames;
               measurement.receipt={sourceFrame:m.sourceFrame,outputFrame:m.outputFrame,missingFramesInBlock:m.missingFramesInBlock};
             }
             if(measurement&&m?.type==="progress"&&m.running&&m.rawPCM&&
@@ -70,13 +70,14 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
     const targetFrame=Math.round(170*44100),windowStart=targetFrame-22050,seekFrame=windowStart-44100;
     await page.evaluate(async()=>{
       const {observeStereoInterval}=await import("/tests/helpers/pcm-observation.mjs");
+      const {PREVIEW_PROTECTION}=await import("/src/output-protection.mjs");
       const ceiling=window.__levelCeiling,ctx=ceiling.context;
       await ctx.audioWorklet.addModule("/shared/atf/test-pcm-capture.worklet.js");
       const capture=new AudioWorkletNode(ctx,"audio-lab-test-pcm-capture",
         {channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});
       const mute=ctx.createGain();mute.gain.value=0;
       ceiling.connect(capture);capture.connect(mute);mute.connect(ctx.destination);
-      window.__levelCapture={capture,mute,rate:ctx.sampleRate};
+      window.__levelCapture={capture,mute,rate:ctx.sampleRate,protectionDelayFrames:Math.round(ctx.sampleRate*PREVIEW_PROTECTION.measuredLatencySeconds)};
       capture.port.onmessage=({data})=>{
         const m=window.__levelMeasurement;
         if(!m||m.done||m.error)return;
@@ -119,7 +120,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
     async function capture(){
       await seekReference(seekFrame);
       await page.evaluate(({seekFrame,windowStart})=>{
-        window.__levelMeasurement={seekFrame,windowStart,rate:window.__levelCapture.rate,start:null,blocks:[],frames:0,sum:0,peak:0,receipt:null,sourceMissingFrames:0,done:false,error:null};
+        window.__levelMeasurement={seekFrame,windowStart,rate:window.__levelCapture.rate,protectionDelayFrames:window.__levelCapture.protectionDelayFrames,start:null,blocks:[],frames:0,sum:0,peak:0,receipt:null,sourceMissingFrames:0,done:false,error:null};
       },{seekFrame,windowStart});
       await page.click("#play");
       await page.waitForFunction(()=>window.__levelMeasurement?.done||window.__levelMeasurement?.error,{timeout:15000})
@@ -141,7 +142,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
           !document.querySelector("#play").disabled,{timeout:30000});
       }
       const gain=await page.$eval("#gain",element=>element.textContent);
-      assert.match(gain,/0\.2500/,`${kind}: ${gain}`);
+      assert.match(gain,/1\.0000/,`${kind}: ${gain}`);
       await seekReference();
       await selectCalibration("natural");
       await page.select("#solo","dry");

@@ -1,4 +1,5 @@
 import {validatePCM} from "./convolution.mjs";
+import {PREVIEW_LEVEL} from "./output-protection.mjs";
 import {extractIRWindow} from "./ir-window.mjs";
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
 import {createProgressiveReversePCMReader} from "./progressive-reverse-reader.mjs";
@@ -9,8 +10,6 @@ import {validateCalibration,pcmRMS,rmsCorrection,measureProgressiveRMSCorrection
 
 const PROGRESSIVE_MODES=new Set(["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"]);
 const AVAILABLE_MODES=Object.freeze([...PROGRESSIVE_MODES]);
-const PREVIEW_REQUESTED_GAIN=.25;
-const PREVIEW_CEILING=.9;
 
 export function createProgressiveSession(source,ir,{predelay=0,
   irWindowSettings={start:0,duration:.1,calibration:"natural"},processingRate=ir?.sampleRate,
@@ -32,12 +31,9 @@ export function createProgressiveSession(source,ir,{predelay=0,
   const delayFrames=Math.max(0,signedDelayFrames);
   const irFramesAtSourceRate=Math.max(1,Math.round(kernel.channels[0].length*source.sampleRate/kernel.sampleRate));
   const wetOutputFrames=source.sourceFrames+delayFrames+irFramesAtSourceRate-1;
-  // Keep one comparison-wide preview level. A whole-IR L1 convolution bound
-  // is not a useful loudness estimate for programme material and made dense
-  // IRs and even Dry inaudible. The preview player's shared output ceiling is
-  // the final peak guard for every route.
-  const gain={applied:PREVIEW_REQUESTED_GAIN,ceiling:PREVIEW_CEILING,
-    strategy:"shared-output-ceiling"};
+  // No IR/preset-dependent attenuation; the common final output protection
+  // owns the playback peak boundary, not this material/session.
+  const gain=PREVIEW_LEVEL;
   const length=source.sourceFrames,sampleRate=source.sampleRate;
   const interval={start:0,end:length};
   const reverseDelayFrames=Math.round(predelay*sampleRate);

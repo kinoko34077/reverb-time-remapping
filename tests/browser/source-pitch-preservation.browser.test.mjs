@@ -67,10 +67,14 @@ test("bypass gestures and Wet Spectral source use the existing pitch-preserving 
       await field("source-speed",speed);
       const before=await position();
       await page.click("#play");await idle();
-      await page.waitForFunction(()=>{
+      const acceptedAt=await page.evaluate(()=>window.__pitchTap.context.currentTime);
+      await page.waitForFunction(acceptedAt=>{
         const tap=window.__pitchTap,carrier=window.__carrier;
-        return carrier(tap,440)>.35&&carrier(tap,440)>4*carrier(tap,220);
-      },{timeout:5000});
+        // The complete analyser window must follow this command, including
+        // the measured output-protection lookahead and one render quantum.
+        return tap.context.currentTime>=acceptedAt+(tap.fftSize+128)/tap.context.sampleRate+.006&&
+          carrier(tap,440)>.35&&carrier(tap,440)>4*carrier(tap,220);
+      },{timeout:5000},acceptedAt);
       if(speed!==0)await page.waitForFunction((before,speed)=>
         (Number(document.querySelector("#source-seek").value)-before)*Math.sign(speed)>1000,
         {timeout:3000},before,speed);
@@ -92,15 +96,17 @@ test("bypass gestures and Wet Spectral source use the existing pitch-preserving 
     });
     try{
       for(const speed of [.5,-.5,0]){
-        await page.evaluate(async speed=>{
-          const {player,frame}=window.__gesturePitch;
+        const acceptedAt=await page.evaluate(async speed=>{
+          const {player,frame,ctx}=window.__gesturePitch;
           player.beginWaveGesture("source");
           await player.waveScrub("source",frame,speed,speed===0?"hold":"move");
+          return ctx.currentTime;
         },speed);
-        await page.waitForFunction(()=>{
+        await page.waitForFunction(acceptedAt=>{
           const [l,r]=window.__gesturePitch.player.getOutputAnalysers(),carrier=window.__carrier;
-          return carrier(l,440)>.3&&carrier(r,660)>.3&&carrier(l,440)>3*carrier(l,220)&&carrier(r,660)>3*carrier(r,330);
-        },{timeout:5000});
+          return l.context.currentTime>=acceptedAt+(l.fftSize+128)/l.context.sampleRate+.006&&
+            carrier(l,440)>.3&&carrier(r,660)>.3&&carrier(l,440)>3*carrier(l,220)&&carrier(r,660)>3*carrier(r,330);
+        },{timeout:5000},acceptedAt);
       }
       await page.evaluate(async()=>{
         const {player,frame}=window.__gesturePitch;

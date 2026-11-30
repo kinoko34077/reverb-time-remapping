@@ -99,3 +99,30 @@ test("bounded spectrogram uses applied PCM and matches spectrum measurement",asy
     assert.equal((await e.analysis.readSpectrogram({series:"ir",start:0,end:4801,columns:8})).status,"failed");
   }finally{await e.dispose();}
 });
+
+test("ordinary IR controls choose the necessary finite strategy atomically",async()=>{
+  const {engine:e,bundles,routes}=harness();
+  try{
+    await e.transport.play();
+    const range={axis:"ir",sampleRate:48000,start:200,end:1200};
+    assert.equal((await e.reverb.editIR({range})).status,"accepted");
+    assert.equal(bundles.length,2);assert.equal(routes.length,2);
+    assert.equal(e.getState().applied.materials.strategy,"ir-window");
+    assert.deepEqual(e.getState().applied.materials.range,range);
+    const reference={axis:"ir",sampleRate:48000,frame:400};
+    assert.equal((await e.reverb.editIR({reference,rate:-.5,boundary:"repeat"})).status,"accepted");
+    assert.equal(bundles.length,3);assert.equal(routes.length,3);
+    const a=e.getState().applied.materials;
+    assert.equal(a.strategy,"ir-spectral");assert.equal(a.spectral.reference,400);assert.equal(a.spectral.rate,-.5);assert.equal(a.spectral.boundary,"repeat");
+    assert.deepEqual(a.range,range);
+    const before=e.getState().applied.revision;
+    assert.equal((await e.reverb.editIR({reference:{...reference,frame:1500}})).status,"rejected");
+    assert.equal((await e.reverb.editIR({rate:1,freeze:true})).status,"rejected");
+    assert.equal(e.getState().applied.revision,before);
+    await e.reverb.editIR({freeze:true});await e.reverb.editIR({freeze:false});
+    assert.equal(e.getState().applied.materials.spectral.rate,-.5);
+    await e.reverb.setStrategy("reverse");assert.equal(e.capabilities().ordinaryIR,false);
+    assert.equal((await e.reverb.editIR({rate:1})).status,"unsupported");
+    assert.equal(e.getState().applied.materials.strategy,"reverse");
+  }finally{await e.dispose();}
+});

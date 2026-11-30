@@ -20,7 +20,7 @@ export function mountAuditionWorkspace(root,engine){
 <div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="IR拡大波形"></canvas><span data-edge-a class="edge">開始</span><span data-edge-b class="edge">終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
 <div class="control-row"><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step=".001" min="0"> s</label><label class="compact">終了 <input data-end type="number" step=".001" min="0"> s</label></div></div>
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
-<section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label></section>
+<section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output><small data-wet-mode></small></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label></section>
 <details class="analysis"><summary>Dry / Wet スペクトラム</summary><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
 <section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div></section>
 <footer><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></footer></main>`;
@@ -70,7 +70,7 @@ export function mountAuditionWorkspace(root,engine){
     action("normal").setAttribute("aria-pressed",String(a?.materials.strategy==="normal"));action("window").setAttribute("aria-pressed",String(a?.materials.strategy==="ir-window"));
     action("time").setAttribute("aria-pressed",String(a?.materials.strategy==="ir-spectral"));
     const spectral=s.strategy==="ir-spectral";$("[data-time-controls]").hidden=!spectral;
-    const limit=engine.capabilities().rateLimit;$("[data-rate]").min=-limit;$("[data-rate]").max=limit;
+    const caps=engine.capabilities(),limit=caps.rateLimit;$("[data-wet-mode]").textContent=caps.liveWet?"連続適用":"確定時に適用";$("[data-rate]").min=-limit;$("[data-rate]").max=limit;
     setField($("[data-rate]"),s.spectral.rate);setField($("[data-boundary]"),s.spectral.boundary);
     action("freeze").setAttribute("aria-pressed",String(s.spectral.rate===0));
     if(a?.spectral)setField($("[data-reference]"),(a.spectral.startFrame/a.ir.sampleRate).toFixed(3));
@@ -103,8 +103,8 @@ export function mountAuditionWorkspace(root,engine){
   $("[data-ir]").onchange=e=>call(engine.materials.selectIR({kind:e.target.value}));
   $("[data-source-file]").onchange=e=>{if(e.target.files[0])call(engine.materials.selectSource({file:e.target.files[0]}));e.target.value="";};
   $("[data-ir-file]").onchange=e=>{if(e.target.files[0])call(engine.materials.selectIR({file:e.target.files[0]}));e.target.value="";};
-  $("[data-wet]").oninput=e=>{$("[data-wet-value]").textContent=e.target.value+"%";};
-  $("[data-wet]").onchange=e=>call(engine.mix.setWet(Number(e.target.value)/100));
+  $("[data-wet]").oninput=e=>{const v=Number(e.target.value)/100;$("[data-wet-value]").textContent=e.target.value+"%";if(engine.capabilities().liveWet)void call(engine.mix.setWetLive(v));};
+  $("[data-wet]").onchange=e=>{const v=Number(e.target.value)/100;if(engine.getState().requested.mix.wet!==v)void call(engine.mix.setWet(v));};
   $("[data-gain]").oninput=e=>call(engine.mix.setOutputGain(Number(e.target.value)/100));
   $("[data-strategy]").onchange=e=>call(engine.reverb.setStrategy(e.target.value));
   $("[data-rate]").onchange=e=>call(engine.reverb.setRate(Number(e.target.value)));

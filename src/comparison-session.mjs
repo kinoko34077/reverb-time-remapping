@@ -1,5 +1,6 @@
-import {renderConvolution,comparisonInterval,alignPCM,mixAligned,previewGain,secondsToFrames,validatePCM,DEFAULT_PCM_BUDGET_BYTES} from "./convolution.mjs";
+import {renderConvolution,comparisonInterval,alignPCM,mixAligned,secondsToFrames,validatePCM,DEFAULT_PCM_BUDGET_BYTES} from "./convolution.mjs";
 import {extractIRWindow} from "./ir-window.mjs";
+import {PREVIEW_LEVEL} from "./output-protection.mjs";
 import {renderIRSpectral} from "./ir-spectral.mjs";
 import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
@@ -36,7 +37,7 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
     algorithm:"exact-raw",fftFrames:2048,hopFrames:256,phaseLock:true}};
   function session(window,spectral,interval,base){
     const signals={...base,"ir-window":window.signal,"ir-spectral":spectral.signal};
-    const gain=previewGain(Object.values(signals),.25,.9),length=interval.end-interval.start;
+    const gain=PREVIEW_LEVEL,length=interval.end-interval.start;
     const sourceStart=(input.origin??0)-interval.start;
     const sourceTimelineEnd=Math.min(length,sourceStart+input.channels[0].length);
     function normalWetCalibrationAt(frame=0){

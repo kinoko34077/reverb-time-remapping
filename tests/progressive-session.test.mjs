@@ -204,8 +204,8 @@ test("progressive IR Spectral uses the finite remapped kernel with the existing 
   assert.deepEqual(signal.output.requiredSourceRange(2,3),{
     start:0,end:5,lookaheadFrames:0,tailFrames:3
   });
-  assert.equal(remapped.gain.applied,.25);
-  assert.equal(remapped.gain.strategy,"shared-output-ceiling");
+  assert.equal(remapped.gain.applied,1);
+  assert.equal(remapped.gain.strategy,"shared-output-protection");
   assert.deepEqual((await remapped.select("normal")).ir.channels,session.ir.channels,"Normal retains the unmodified original IR");
   assert.equal((await remapped.select("ir-window")).ir.channels[0].length,3,"IR Window still addresses the original IR");
   assert.deepEqual(reads,[],"building/selecting an IR kernel must not read or materialize the full Source");
@@ -243,12 +243,12 @@ test("progressive preview keeps its common level for large and compensated IRs",
   const session=createProgressiveSession(source,{origin:0,sampleRate:48_000,channels:[samples]},
     {irWindowSettings:{start:90_000/48_000,duration:10_000/48_000,calibration:"compensated"}});
   assert.equal(session.irScale,8);
-  assert.deepEqual(session.gain,{applied:.25,ceiling:.9,strategy:"shared-output-ceiling"});
+  assert.deepEqual(session.gain,{applied:1,ceiling:.9,strategy:"shared-output-protection"});
   assert.equal((await session.select("normal")).ir.channels[0],samples);
   assert.equal((await session.select("ir-window")).ir.channels[0].length,10_000);
   const resampled=session.withProcessingRate(96_000);
   assert.equal(resampled.processingRate,96_000);
-  assert.deepEqual(resampled.gain,{applied:.25,ceiling:.9,strategy:"shared-output-ceiling"});
+  assert.deepEqual(resampled.gain,{applied:1,ceiling:.9,strategy:"shared-output-protection"});
 });
 
 test("Dense and Band Decay long-playback presets keep the same usable preview level",()=>{
@@ -260,7 +260,7 @@ test("Dense and Band Decay long-playback presets keep the same usable preview le
     session.dispose();
   }
   for(const kind of ["delay","sparse","dense","band-decay"])
-    assert.equal(measured[kind].applied,.25,`${kind}: ${JSON.stringify(measured[kind])}`);
+    assert.equal(measured[kind].applied,1,`${kind}: ${JSON.stringify(measured[kind])}`);
   assert.deepEqual(measured.dense,measured.delay);
   assert.deepEqual(measured["band-decay"],measured.delay);
 });

@@ -95,6 +95,7 @@ async function openApp(){
     const address=`http://127.0.0.1:${server.address().port}/app/`;
     const response=await page.goto(address);
     assert.ok(response?.ok(),"application entry should load");
+    await page.click("#detail-toggle");
     return {browser,page,server,errors};
   }catch(error){
     await browser?.close();

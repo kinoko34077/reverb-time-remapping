@@ -94,3 +94,11 @@ body{overflow-wrap:anywhere;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 label{grid-template-columns:minmax(0,1fr)}
 input[type=range]{margin-inline:0;min-inline-size:0}
 #ir-wave-panel[hidden]{display:none}
+/* Detail visibility does not own DSP state or clone canonical controls. */
+#operation-detail[hidden],#audition[data-detail="false"] [data-experiment]{display:none!important}
+.operation-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;flex-wrap:wrap}
+.operation-heading h2{margin:0}
+.operation-heading button,.operation-actions button{min-height:44px}
+.operation-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.operation-factors{margin-bottom:8px}
+#operation-current{font-size:.88rem;overflow-wrap:anywhere}

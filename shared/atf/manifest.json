@@ -109,6 +109,10 @@
     "scrub-kinetics.test.mjs": {
       "source": "web-demo/scrub-kinetics.test.mjs",
       "gitBlob": "a69a6f7460dba0a8e8efddcd4e3433a8f55aa5ba"
+    },
+    "test-pcm-capture.worklet.js": {
+      "source": "web-demo/test-pcm-capture.worklet.js",
+      "gitBlob": "8c849994d2d918358a7b297eaeb34b61711eb99d"
     }
   }
 }

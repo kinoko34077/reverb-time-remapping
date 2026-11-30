@@ -23,12 +23,14 @@ test("audition workspace keeps mode choice readable and places controls with the
         const r=document.querySelector(selector).getBoundingClientRect();
         return {x:r.x,y:r.y,width:r.width,height:r.height};
       };
-      const modes=[...document.querySelectorAll("[data-mode]")].map(button=>{
+      const modes=[...document.querySelectorAll("[data-mode]")].filter(button=>button.getBoundingClientRect().width>0).map(button=>{
         const r=button.getBoundingClientRect();
         return {label:button.textContent.trim(),x:r.x,y:r.y,width:r.width,height:r.height,
           writingMode:getComputedStyle(button).writingMode};
       });
       return {viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth,modes,
+        basic:["#bypass","#normal-reverb","#ir-speed-reverse","#ir-speed-hold","#ir-speed-forward"].map(rect),
+        detail:document.querySelector("#detail-toggle").getAttribute("aria-expanded"),
         prepare:rect("#prepare"),play:rect("#play"),wave:rect("#source-wave-panel"),
         abButtons:["#ab-listen-a","#ab-listen-b"].map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}}),
         workspaceColumns:getComputedStyle(document.querySelector(".player-workspace")).gridTemplateColumns,
@@ -38,23 +40,29 @@ test("audition workspace keeps mode choice readable and places controls with the
 
     await page.setViewport({width:320,height:700,isMobile:true,hasTouch:true});
     const narrow=await measure();
-    assert.equal(narrow.modes.length,7);
-    assert.ok(narrow.modes.every(mode=>mode.width>=112&&mode.height>=44&&mode.height<=72&&mode.writingMode==="horizontal-tb"),JSON.stringify(narrow));
+    assert.equal(narrow.detail,"false");assert.equal(narrow.modes.length,0);
+    assert.ok(narrow.basic.every(button=>button.width>=112&&button.height>=44),JSON.stringify(narrow.basic));
     assert.ok(narrow.abButtons.every(button=>button.width>=112&&button.height>=44),JSON.stringify(narrow.abButtons));
-    assert.ok(new Set(narrow.modes.map(mode=>Math.round(mode.x))).size>=2,JSON.stringify(narrow.modes));
+    assert.ok(new Set(narrow.basic.map(button=>Math.round(button.x))).size>=2,JSON.stringify(narrow.basic));
     assert.ok(narrow.scrollWidth<=320,JSON.stringify(narrow));
-    assert.ok(narrow.prepare.y<narrow.modes[0].y&&narrow.modes[0].y<narrow.play.y&&narrow.play.y<narrow.wave.y,JSON.stringify(narrow));
+    assert.ok(narrow.prepare.y<narrow.basic[0].y&&narrow.basic[0].y<narrow.play.y&&narrow.play.y<narrow.wave.y,JSON.stringify(narrow));
     assert.equal(narrow.advancedOpen,false);
     assert.equal(narrow.abOpen,false);
 
     await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
     const phone=await measure();
     assert.ok(phone.scrollWidth<=390,JSON.stringify(phone));
-    assert.ok(phone.modes.every(mode=>mode.width>=112&&mode.height<=72),JSON.stringify(phone.modes));
+    assert.equal(phone.modes.length,0);
+    assert.ok(phone.basic.every(button=>button.width>=112&&button.height>=44),JSON.stringify(phone.basic));
     assert.ok(phone.abButtons.every(button=>button.width>=112&&button.height>=44),JSON.stringify(phone.abButtons));
     assert.ok(phone.workspaceColumns.trim().split(/\s+/).length>=2,JSON.stringify(phone));
     assert.ok(Math.abs(phone.play.y-phone.wave.y)<24,JSON.stringify(phone));
 
+    await page.click("#detail-toggle");
+    const detail=await measure();
+    assert.equal(detail.detail,"true");assert.equal(detail.modes.length,7);
+    assert.ok(detail.modes.every(mode=>mode.width>=112&&mode.height>=44&&mode.height<=72&&mode.writingMode==="horizontal-tb"),JSON.stringify(detail));
+    assert.ok(detail.scrollWidth<=390,JSON.stringify(detail));
     await page.click(".advanced-settings summary");
     await page.click(".ab-configuration summary");
     assert.equal(await page.$eval(".advanced-settings",element=>element.open),true);

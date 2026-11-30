@@ -8,13 +8,14 @@ import {createWetMixBinding,mountWetMixField} from "../src/wet-mix.mjs";
 import {createSourceWaveView} from "./source-wave-view.mjs";
 import {createIRWaveView} from "./ir-wave-view.mjs";
 import {spectralSelection,editSpectralSelection} from "./ir-selection.mjs";
+import {routeFactors,routeFromFactors,restoreWetRoute} from "./operation-route.mjs";
 import {createWetWaveView} from "./wet-wave-view.mjs";
 import {editAxisRange} from "./axis-range.mjs";
 import {createOutputSpectrumView} from "./output-spectrum-view.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../src/progressive-material.mjs";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
-let ctx,player,session,mode="dry",appliedMode="dry",busy=false,seeking=false,sourceFile=null,irFile=null;
+let ctx,player,session,mode="normal",appliedMode="normal",busy=false,seeking=false,sourceFile=null,irFile=null;
 let previousGeneratedSource="impulse";
 let sourceFileRevision=0,preparationRevision=0,preparationWork=null,queuedPreparation=null;
 const fileReadRevision={source:0,ir:0};
@@ -217,7 +218,7 @@ function readWindow(){
   return {start:readNumber("ir-window-start")/1000,duration:readNumber("ir-window-length")/1000,calibration:$("ir-calibration").value};
 }
 function showWindow(next,{latest=true}={}){
-  $("gain").textContent="共通プレビューゲイン "+next.gain.applied.toFixed(4)+" / 出力上限 ±"+next.gain.ceiling.toFixed(1);
+  $("gain").textContent="自然レベル ×"+next.gain.applied.toFixed(4)+" / 最終出力保護 ±"+next.gain.ceiling.toFixed(1);
   const range=next.irWindow,irSampleRate=next.irSampleRate??next.sampleRate;
   $("window-range").textContent="適用IR窓: "+(range.startFrame/irSampleRate*1000).toFixed(3)+" – "+(range.endFrame/irSampleRate*1000).toFixed(3)+" ms"+(range.truncated?"（IR終端まで）":"")+
     (next.irCalibration==="compensated"?" / RMS補正 ×"+next.irScale.toFixed(3):" / 自然減衰");
@@ -346,6 +347,57 @@ function showCalibration(value){
 }
 function message(s){status.textContent=s;}
 const abModes={a:"dry",b:"normal"};
+let lastWetMode="normal";
+const factorIds=["processing-target","processing-strategy","processing-placement"];
+function showOperationControls(){
+  const available=session?.availableModes??[];
+  const bypass=appliedMode==="dry";
+  const route=bypass?restoreWetRoute(lastWetMode,available):appliedMode;
+  const factors=routeFactors(route);
+  $("processing-target").value=factors.target;
+  $("processing-strategy").value=factors.strategy;
+  $("processing-placement").value=factors.placement;
+  $("processing-strategy").querySelector('[value="identity"]').disabled=factors.target==="wet";
+  for(const id of factorIds)$(id).disabled=busy||!session;
+  $("processing-placement").disabled||=factors.target!=="input"||factors.strategy!=="identity";
+  $("bypass").disabled=busy||!session||!available.includes("dry")||!restoreWetRoute(lastWetMode,available);
+  $("bypass").setAttribute("aria-pressed",String(bypass));
+  $("normal-reverb").disabled=busy||!available.includes("normal");
+  $("normal-reverb").setAttribute("aria-pressed",String(!bypass&&appliedMode==="normal"));
+  const speedEnabled=!!session&&available.includes("ir-spectral")&&(!busy||windowApplying&&appliedMode==="ir-spectral");
+  for(const [id,speed] of [["ir-speed-reverse",-1],["ir-speed-hold",0],["ir-speed-forward",1]]){
+    $(id).disabled=!speedEnabled;
+    $(id).setAttribute("aria-pressed",String(appliedMode==="ir-spectral"&&session?.irSpectral?.speed===speed));
+  }
+  $("operation-current").textContent=!session?"未準備":bypass?"バイパス中":
+    appliedMode==="ir-spectral"?"現在入力へのIR再合成":
+    appliedMode==="wet-buffer"||appliedMode==="wet-spectral"?"合成済みWetの参照":
+    appliedMode==="ir-window"?"IR抽出":appliedMode==="reverse"?"逆方向配置":"通常の残響";
+}
+$("detail-toggle").onclick=()=>{
+  const detail=$("audition").dataset.detail!=="true";
+  $("audition").dataset.detail=String(detail);
+  $("operation-detail").hidden=!detail;
+  $("detail-toggle").setAttribute("aria-expanded",String(detail));
+  $("detail-toggle").textContent=detail?"通常モード":"詳細モード";
+};
+$("bypass").onclick=()=>run(async()=>{
+  const next=appliedMode==="dry"?restoreWetRoute(lastWetMode,session.availableModes):"dry";
+  if(next)await choose(next);
+});
+$("normal-reverb").onclick=()=>run(()=>choose("normal"));
+for(const id of factorIds)$(id).onchange=()=>{
+  // Read requested values before run() projects the applied state.
+  const target=$("processing-target").value;
+  let strategy=$("processing-strategy").value;
+  const placement=$("processing-placement").value;
+  if(target==="wet"&&strategy==="identity")strategy="spectral";
+  const next=routeFromFactors({target,strategy,placement:target==="input"&&strategy==="identity"?placement:"forward"});
+  void run(async()=>{
+    if(!session.availableModes.includes(next))throw Error("この素材では処理方式が未対応です");
+    await choose(next);
+  });
+};
 function controls(){
   for(const id of ["source","source-file","ir","ir-file","frequency","ir-length","predelay","ir-window-start","ir-window-length","ir-calibration","prepare","wet","solo"])$(id).disabled=busy;
   for(const b of document.querySelectorAll("[data-mode]")){b.disabled=busy||!session||!session.availableModes.includes(b.dataset.mode);b.setAttribute("aria-pressed",String(b.dataset.mode===appliedMode));}
@@ -365,8 +417,8 @@ function controls(){
   $("ir-live").hidden=appliedMode!=="ir-window";
   $("ir-wave-panel").hidden=!["ir-window","ir-spectral"].includes(appliedMode);
   $("ir-spectral-live").hidden=appliedMode!=="ir-spectral";
-  for(const id of [...spectralFields,"ir-speed-reverse","ir-speed-hold","ir-speed-forward"])
-    $(id).disabled=(busy&&!windowApplying)||!session||appliedMode!=="ir-spectral";
+  for(const id of spectralFields)$(id).disabled=(busy&&!windowApplying)||!session||appliedMode!=="ir-spectral";
+  showOperationControls();
   $("ir-window-scrub").disabled=(busy&&!windowApplying)||!session||appliedMode!=="ir-window";
   if(windowApplying)for(const id of ["ir-window-start","ir-window-length","ir-calibration"])$(id).disabled=false;
   $("scrub-axes").hidden=!isScrubMode(appliedMode);
@@ -505,7 +557,8 @@ async function choose(next){
   activeTimeline=nextTimeline;seek.max=String(activeTimeline.length);
   wave.setInterval({interval:activeTimeline});
   if(isScrubMode(next)){showAxes(player.state.axes);showCalibration(player.state.calibration);}
-  mode=appliedMode=next;pendingWave=null;pendingWetWave=null;wave.refresh(true);
+  mode=appliedMode=next;if(next!=="dry")lastWetMode=next;
+  pendingWave=null;pendingWetWave=null;wave.refresh(true);
   wetWave.setSignal(isScrubMode(next)?player.state.wetSignal:null);
   if(next==="ir-spectral")showSpectral(session,{reset:!!session.progressive});
   if(next==="ir-window")showWindow(session);
@@ -628,7 +681,7 @@ async function applyPreparation(job,next){
       accepted=await loadMode(next,nextMode,{frame:0,resume:false,reset:true,positions:{}});
     if(!accepted)return;
     if(stopRevision!==stopToken)await player.stop();
-    mode=appliedMode=nextMode;
+    mode=appliedMode=nextMode;if(nextMode!=="dry")lastWetMode=nextMode;
     wetApplyRequested=false;clearTimeout(wetApplyTimer);wetApplyTimer=null;
     const priorSession=session,priorProgressive=session?.progressive?session.source:null;
     const priorReader=activeSourceReader,waveSourceChanged=sourceChanged||activeWaveSource!==job.waveSource;
@@ -768,7 +821,14 @@ $("wet-calibration").onchange=()=>run(async()=>{
 $("ir-window-scrub").oninput=()=>{$("ir-window-start").value=$("ir-window-scrub").value;requestWindow();};
 for(const id of ["ir-window-start","ir-window-length","ir-calibration"])$(id).onchange=()=>requestWindow();
 for(const [id,speed] of [["ir-speed-reverse",-1],["ir-speed-hold",0],["ir-speed-forward",1]]){
-  $(id).onclick=()=>{$("ir-spectral-speed").value=String(speed);requestWindow("ir-spectral");};
+  $(id).onclick=()=>{
+    if(appliedMode==="ir-spectral"){$("ir-spectral-speed").value=String(speed);requestWindow("ir-spectral");showOperationControls();return;}
+    void run(async()=>{
+      await choose("ir-spectral");
+      if(appliedMode!=="ir-spectral")return;
+      $("ir-spectral-speed").value=String(speed);requestWindow("ir-spectral");
+    });
+  };
 }
 $("ir-spectral-scrub").oninput=()=>{$("ir-spectral-start").value=$("ir-spectral-scrub").value;requestWindow("ir-spectral");};
 for(const id of spectralFields.filter(id=>id!=="ir-spectral-scrub"))$(id).onchange=()=>{

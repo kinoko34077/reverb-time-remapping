@@ -16,7 +16,7 @@ test("generated fixtures are deterministic, finite and nonempty",()=>{
     assert.equal(h.channels.length,2);assert.ok(h.channels.every(c=>c.length===4800&&c.every(Number.isFinite)&&c.some(v=>v!==0)));
   }
 });
-test("common interval, Dry bypass, reverse origin and shared safe gain",async()=>{
+test("common interval, Dry bypass, reverse origin and natural common gain",async()=>{
   const x={sampleRate:sr,origin:0,channels:[Float32Array.of(1,2)]};
   const h={sampleRate:sr,origin:0,channels:[Float32Array.of(.5,.25),Float32Array.of(-.5,.25)]};
   const c=await prepareComparison(x,h,{predelay:-1/sr,renderMono:mono});
@@ -29,7 +29,8 @@ test("common interval, Dry bypass, reverse origin and shared safe gain",async()=
   assert.equal(c.select("normal",.7,"wet"),c.signals.normal);
   assert.deepEqual(Array.from(c.signals.reverse.channels[0]),[.25,1,1,0]);
   assert.deepEqual(Array.from(c.select("normal",0).channels[0]),Array.from(c.signals.dry.channels[0]));
-  assert.ok(c.gain.peak*c.gain.applied<=.900000000001);
+  assert.deepEqual(c.gain,{applied:1,ceiling:.9,strategy:"shared-output-protection"});
+  assert.equal(c.signals.dry.channels[0][3],2,"material amplitude is not normalized to other modes");
   await assert.rejects(prepareComparison(x,h,{maxBytes:4,renderMono:mono}),/予算/);
 });
 test("Normal IR compensation matches the selected Source interval and scales only Wet",async()=>{

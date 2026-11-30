@@ -21,13 +21,15 @@ test("BB03 compares native compression and current peak guard on real IR and str
     assert.ok(ready);
     const results=await page.evaluate(async()=>{
       const {makeSource,makeIR}=await import("/src/materials.mjs");
+      const {createPreviewOutputProtection}=await import("/src/output-protection.mjs");
       const {renderConvolution,alignPCM,mixAligned,previewGain}=await import("/src/convolution.mjs");
       const sr=48000,ceiling=.9,pad=Math.round(sr*.05);
       const presets=[
         {name:"unity-guard",gain:1},
         {name:"native-3",gain:1,threshold:-3,knee:0,ratio:12,attack:.003,release:.12},
         {name:"native-6",gain:1,threshold:-6,knee:0,ratio:20,attack:.001,release:.12},
-        {name:"native-9",gain:1,threshold:-9,knee:3,ratio:20,attack:.003,release:.2}
+        {name:"native-9",gain:1,threshold:-9,knee:3,ratio:20,attack:.003,release:.2},
+        {name:"selected-production",gain:1,production:true}
       ];
       const round=x=>Number(x.toFixed(7));
       async function render(channels,preset,trim=1){
@@ -36,6 +38,15 @@ test("BB03 compares native compression and current peak guard on real IR and str
         channels.forEach((c,i)=>input.copyToChannel(c,i));
         const source=ctx.createBufferSource();source.buffer=input;
         const gain=ctx.createGain();gain.gain.value=preset.gain??1;source.connect(gain);
+        if(preset.production){
+          const protection=createPreviewOutputProtection(ctx),pre=ctx.createChannelSplitter(2),post=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(4);
+          gain.connect(protection.input);protection.preGuard.connect(pre);protection.output.connect(post);
+          for(let i=0;i<2;i++){pre.connect(merge,i,i);post.connect(merge,i,i+2);}
+          merge.connect(ctx.destination);source.start();
+          const output=await ctx.startRendering();
+          protection.dispose();
+          return Array.from({length:4},(_,i)=>Float32Array.from(output.getChannelData(i)));
+        }
         let end=gain;
         if(preset.threshold!==undefined){
           const comp=ctx.createDynamicsCompressor();
@@ -87,7 +98,7 @@ test("BB03 compares native compression and current peak guard on real IR and str
         const latency=peakIndex-256;
         const q=await render(quiet,preset);
         const quietGain=rms(q.slice(0,2),sr/4+latency,sr*3/4+latency)/quietRMS;
-        models.push({preset,latency,quietGain,trim:1/quietGain});
+        models.push({preset,latency,quietGain,trim:preset.production?1:1/quietGain});
       }
       const observations=[];
       for(const fixture of fixtures){
@@ -117,5 +128,13 @@ test("BB03 compares native compression and current peak guard on real IR and str
     assert.ok(stress.find(o=>o.model==="unity-guard").guardedFraction>0,"overload actually exercises guard");
     assert.ok(stress.some(o=>o.model.startsWith("native-")&&o.guardedFraction<stress.find(v=>v.model==="unity-guard").guardedFraction),
       "at least one candidate reduces reliance on hard guard");
+    const selected=results.models.find(m=>m.name==="selected-production");
+    assert.ok(Math.abs(selected.quietGain-1)<.02,"native makeup compensation must preserve quiet gain");
+    assert.equal(selected.latencyFrames,288,"measured Chromium 48 kHz delay");
+    assert.equal(stress.find(o=>o.model==="selected-production").guardedFraction,0);
+    for(const fixture of ["dry","dense-wet","dense-mix","band-decay-wet","band-decay-mix"]){
+      const measured=results.observations.find(o=>o.fixture===fixture&&o.model==="selected-production");
+      assert.ok(measured.outputRmsRatio>.97&&measured.outputRmsRatio<1.03,JSON.stringify(measured));
+    }
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

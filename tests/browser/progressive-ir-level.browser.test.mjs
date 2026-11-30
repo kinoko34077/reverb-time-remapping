@@ -28,8 +28,13 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
             const m=event.data,measurement=window.__levelMeasurement;
             if(measurement&&m?.type==="render-applied"&&m.running&&m.rawPCM&&
                m.missingFramesInBlock===0&&Number.isFinite(m.outputFrame)&&
-               Math.abs(m.sourceFrame-measurement.seekFrame)<=128&&measurement.start===null)
+               Math.abs(m.sourceFrame-measurement.seekFrame)<=128&&measurement.start===null){
               measurement.start=m.outputFrame+Math.round((measurement.windowStart-m.sourceFrame)*measurement.rate/44100);
+              measurement.receipt={sourceFrame:m.sourceFrame,outputFrame:m.outputFrame,missingFramesInBlock:m.missingFramesInBlock};
+            }
+            if(measurement&&m?.type==="progress"&&m.running&&m.rawPCM&&
+              m.sourceFrame>=measurement.seekFrame&&m.sourceFrame<=measurement.windowStart+44100+256)
+              measurement.sourceMissingFrames=Math.max(measurement.sourceMissingFrames,m.missingFrames??0);
             handler.call(this,event);
           });
         }
@@ -64,6 +69,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
     // command receipts and convolution-history transitions do not bias RMS.
     const targetFrame=Math.round(170*44100),windowStart=targetFrame-22050,seekFrame=windowStart-44100;
     await page.evaluate(async()=>{
+      const {observeStereoInterval}=await import("/tests/helpers/pcm-observation.mjs");
       const ceiling=window.__levelCeiling,ctx=ceiling.context;
       await ctx.audioWorklet.addModule("/shared/atf/test-pcm-capture.worklet.js");
       const capture=new AudioWorkletNode(ctx,"audio-lab-test-pcm-capture",
@@ -73,33 +79,21 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       window.__levelCapture={capture,mute,rate:ctx.sampleRate};
       capture.port.onmessage=({data})=>{
         const m=window.__levelMeasurement;
-        if(!m||m.done)return;
-        // MessagePorts are independent: PCM may arrive before the render
-        // receipt that identifies its interval. Keep the bounded observation
-        // until both streams can be correlated on the audio clock.
+        if(!m||m.done||m.error)return;
+        // The two MessagePorts have independent delivery order. Correlate by
+        // output frame, then finalize exactly once, without reprocessing a
+        // partial result or overwriting its first failure.
         m.blocks.push(data);
         if(m.blocks.length>4096){m.error="capture observation budget exceeded";return;}
         if(m.start===null)return;
         const last=m.blocks.at(-1);
         if(last.startFrame+(last.channels[0]?.length??0)<m.start+m.rate)return;
-        const ordered=m.blocks.slice().sort((a,b)=>a.startFrame-b.startFrame);
-        for(const block of ordered){
-          const channels=block.channels;
-          const from=Math.max(0,m.start-block.startFrame),to=Math.min(channels[0]?.length??0,m.start+m.rate-block.startFrame);
-          if(to<=from)continue;
-          if(channels.length!==2||channels[1].length!==channels[0].length){m.error="stereo PCM required";return;}
-          const absolute=block.startFrame+from;
-          if(absolute!==m.start+m.frames){
-            m.error="noncontiguous output PCM: expected "+(m.start+m.frames)+", observed "+absolute+
-              ", interval "+m.start+".."+(m.start+m.rate)+", rate "+m.rate;return;
-          }
-          for(let i=from;i<to;i++){
-            for(const ch of channels){const sample=ch[i];m.sum+=sample*sample;m.peak=Math.max(m.peak,Math.abs(sample));}
-            m.frames++;
-          }
+        try{
+          Object.assign(m,observeStereoInterval(m.blocks,m.start,m.rate),{done:true});
+        }catch(error){
+          m.error=error.message+"; receipt="+JSON.stringify(m.receipt)+
+            "; sourceMissingFrames="+m.sourceMissingFrames;
         }
-        if(m.frames===m.rate)m.done=true;
-        else m.error="incomplete output PCM: "+m.frames+"/"+m.rate;
       };
     });
     async function seekReference(frame=targetFrame){
@@ -125,7 +119,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
     async function capture(){
       await seekReference(seekFrame);
       await page.evaluate(({seekFrame,windowStart})=>{
-        window.__levelMeasurement={seekFrame,windowStart,rate:window.__levelCapture.rate,start:null,blocks:[],frames:0,sum:0,peak:0,done:false,error:null};
+        window.__levelMeasurement={seekFrame,windowStart,rate:window.__levelCapture.rate,start:null,blocks:[],frames:0,sum:0,peak:0,receipt:null,sourceMissingFrames:0,done:false,error:null};
       },{seekFrame,windowStart});
       await page.click("#play");
       await page.waitForFunction(()=>window.__levelMeasurement?.done||window.__levelMeasurement?.error,{timeout:15000})

@@ -163,7 +163,8 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     if(name==="wet")applyCalibration(true);
   };
   function dispose(){if(closed)return;closed=true;for(const route of [...routes])release(route);for(const node of nodes)node.disconnect();progressiveWet?.dispose();}
-  try{await setup("source",dry,"raw",gains[0]);await setup("wet",wet,mode==="wet-spectral"?"pv":"raw",gains[1]);}
+  try{const processingMode=mode==="wet-spectral"?"pv":"raw";
+    await setup("source",dry,processingMode,gains[0]);await setup("wet",wet,processingMode,gains[1]);}
   catch(error){dispose();throw error;}
   async function configure(name,config,{temporary=false}={}){
     ensure();if(!tracks[name])throw Error("参照軸がありません");

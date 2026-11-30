@@ -71,7 +71,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
        typeof target.setLoopConfiguration!=="function")
       throw Error("この再生方式では波形スクラブを利用できません");
     const plan=axisPlan({frame,speed,rangeStartFrame:0,rangeEndFrame:length},
-      length,currentSignal.sampleRate,"raw");
+      length,currentSignal.sampleRate,target.processingMode??"raw");
     if(!gesture.loop||gesture.loop.a!==plan.a||gesture.loop.b!==plan.b||gesture.loop.enabled!==plan.loop){
       await target.setLoopConfiguration(plan.a,plan.b,plan.loop);
       gesture.loop={a:plan.a,b:plan.b,enabled:plan.loop};
@@ -101,7 +101,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(length<1)throw new RangeError("波形スクラブ範囲がありません");
     const frame=Math.max(0,Math.min(length-1,Math.round(gesture.frame)));
     const plan=axisPlan({frame,speed,rangeStartFrame:0,rangeEndFrame:length},
-      length,currentSignal.sampleRate,"raw");
+      length,currentSignal.sampleRate,target.processingMode??"raw");
     if(!gesture.loop||gesture.loop.a!==plan.a||gesture.loop.b!==plan.b||gesture.loop.enabled!==plan.loop){
       await target.setLoopConfiguration(plan.a,plan.b,plan.loop);
       gesture.loop={a:plan.a,b:plan.b,enabled:plan.loop};
@@ -123,7 +123,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       if(length>0){
         const frame=Math.min(length-1,Math.max(0,Math.round(gesture.frame)));
         const plan=axisPlan({frame,speed,rangeStartFrame:0,rangeEndFrame:length},
-          length,currentSignal.sampleRate,"raw");
+          length,currentSignal.sampleRate,target.processingMode??"raw");
         await target.setLoopConfiguration(plan.a,plan.b,plan.loop);
         gesture.loop={a:plan.a,b:plan.b,enabled:plan.loop};
         const receipt=await target.scrub(plan.frame,plan.speed);
@@ -223,7 +223,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     });
   }
   const wetAmount=(mix,solo)=>solo==="dry"?0:solo==="wet"?1:mix;
-  async function load(signal,appliedGain,{frame=position,resume=running,reset=false,preserveFrame=false,scrub=null,positions={},crossfade=false,preserveWaveGestures=false}={}){
+  async function load(signal,appliedGain,{frame=position,resume=running,reset=false,preserveFrame=false,scrub=null,positions={},crossfade=false,preserveWaveGestures=false,processingMode="raw"}={}){
     ensure();if(!preserveWaveGestures)await cancelWaveGestures();const token=++revision;
     const reader=signal?.source&&typeof signal.source.read==="function"?signal.source:null;
     const length=reader?signal.sourceFrames:signal.channels[0].length;
@@ -247,7 +247,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       next=scrub?await createScrubPair({ctx,dry:signal,wet:scrub.wet,mode:scrub.mode,mix:scrub.mix,solo:scrub.solo,calibration:scrub.calibration,onEvent,
         positions:{source:{frame:initial,...positions.source},wet:{frame:initial,...positions.wet}}}):
         await createBridge({ctx,source:reader,sourceChannels:signal.channels,sourceSampleRate:signal.sampleRate,
-          sourceFrames:reader?signal.sourceFrames:undefined,startFrame:initial,processingMode:"raw",onEvent});
+          sourceFrames:reader?signal.sourceFrames:undefined,startFrame:initial,processingMode,onEvent});
       if(stale())return abandon();
       nextRoute=ctx.createGain();nextRoute.gain.value=0;
       if(reader&&["normal","ir-window"].includes(signal.mode)){

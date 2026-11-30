@@ -526,7 +526,8 @@ async function loadMode(target,next,options={}){
     const calibration=selected.normalWetCalibration??target.normalWetCalibration;
     const applied=target.gain.applied*(selected.playbackGainScale??1);
     const accepted=await player.load(selected,applied,
-      {...options,preserveFrame:options.preserveFrame??(options.frame!==undefined&&next!==appliedMode)});
+      {...options,processingMode:next==="dry"?"pv":"raw",
+        preserveFrame:options.preserveFrame??(options.frame!==undefined&&next!==appliedMode)});
     if(accepted&&next==="normal"){
       const calibrationFrame=options.frame??player.state.position;
       const timeline=target.progressive?target.outputFor("normal").timeline:target.timeline;

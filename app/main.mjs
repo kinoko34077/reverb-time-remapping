@@ -14,6 +14,7 @@ import {editAxisRange} from "./axis-range.mjs";
 import {createDigitWheelPicker} from "../shared/fw/digit-wheel-picker.mjs";
 import {createOutputSpectrumView} from "./output-spectrum-view.mjs";
 import {createMaterialSpectrumView} from "./material-spectrum-view.mjs";
+import {createMaterialSpectrogramView} from "./material-spectrogram-view.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../src/progressive-material.mjs";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
@@ -33,6 +34,24 @@ let explicitStopIntent=false,stopping=false,activeTimeline=null;
 const status=$("status"),seek=$("seek"),transportState=$("transport-state");
 const outputSpectrum=createOutputSpectrumView({canvas:$("output-spectrum"),summary:$("output-spectrum-summary")});
 const materialSpectrum=workspaceB?createMaterialSpectrumView({canvas:$("material-spectrum"),summary:$("material-spectrum-summary"),measurement:$("material-spectrum-measurement")}):null;
+const materialSpectrogram=workspaceB?createMaterialSpectrogramView({canvas:$("material-spectrogram"),summary:$("material-spectrogram-summary"),measurement:$("material-spectrogram-measurement"),details:$("spectrogram-details")}):null;
+function syncMaterialSpectrogram(){
+  if(!materialSpectrogram)return;
+  const target=$("spectrogram-target").value,selected=$("spectrogram-scope").value==="selection";
+  const wetMode=isScrubMode(appliedMode)?"normal":appliedMode;
+  const pcm=target==="ir"?activeIRSource:appliedMode==="dry"?null:session?.signals?.[wetMode];
+  const length=pcm?.channels?.[0]?.length??0;
+  const range=target==="ir"&&["ir-window","ir-spectral"].includes(appliedMode)&&session?irWaveRange():
+    target==="wet"&&isScrubMode(appliedMode)?player?.state.axes?.wet:null;
+  const start=range?.start??range?.rangeStartFrame,end=range?.end??range?.rangeEndFrame;
+  const useSelection=selected&&Number.isFinite(start)&&Number.isFinite(end)&&end>start;
+  const label=target==="ir"?"原IR":isScrubMode(appliedMode)?"Wet素材（変速前）":"準備済みWet";
+  materialSpectrogram.update({pcm,start:useSelection?start:0,end:useSelection?end:length,
+    origin:target==="ir"?0:session?.interval?.start??0,
+    label:label+(useSelection?" / 選択区間":" / 全体"),
+    reason:!session?"未準備":target==="wet"&&appliedMode==="dry"?"バイパス中：Wetなし":"この経路のWet計測は未対応"});
+}
+if(workspaceB)for(const id of ["spectrogram-target","spectrogram-scope"])$(id).onchange=syncMaterialSpectrogram;
 let savedAxes={};const dragging=new Set();
 let pendingWave=null,waveSeekWork=false,pendingWetWave=null,wetWaveSeekWork=false,waveGestureStart=null;
 function startWaveGesturePlayback(axis){
@@ -203,7 +222,7 @@ function showIRWaveSelection(requested=false){
   const inactive=spectral&&$("ir-spectral-boundary").value==="zero"?"（反復未適用）":"";
   $("ir-wave-selection").textContent=(range.start/rate*1000).toFixed(3)+" – "+
     (range.end/rate*1000).toFixed(3)+" ms"+inactive+(requested?"（要求）":"");
-  irWave.refresh(true);refreshBTimeControls();
+  irWave.refresh(true);refreshBTimeControls();syncMaterialSpectrogram();
 }
 async function applyWaveRange(name,edge,frame,length){
   const current=player.state.axes?.[name];
@@ -409,7 +428,7 @@ function showAxes(axes){
       $(name+"-position").textContent=seconds(axis.frame).toFixed(3)+" s";
     }
   }
-  refreshBTimeControls();
+  refreshBTimeControls();syncMaterialSpectrogram();
 }
 function showCalibration(value){
   if(!value)return;
@@ -522,7 +541,7 @@ function controls(){
   for(const name of ["source","wet"])for(const suffix of ["seek","speed","repeat","range-start","range-end","loop-style"])
     $(name+"-"+suffix).disabled=busy||!session||!isScrubMode(appliedMode);
   refreshBTimeControls();
-  materialSpectrum?.update(session,appliedMode,player?.state.position??0,!!player?.state.running);
+  materialSpectrum?.update(session,appliedMode,player?.state.position??0,!!player?.state.running);syncMaterialSpectrogram();
 }
 function outputTimeline(target,nextMode){
   if(target.progressive&&nextMode==="reverse")return target.outputFor("reverse").timeline;
@@ -1045,5 +1064,5 @@ if(workspaceB){
   };
   wetMove.addEventListener("blur",()=>{wetMoveDraft=null;refreshBTimeControls();});
 }
-window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();materialSpectrum?.dispose();player?.dispose();void ctx?.close();},{once:true});
+window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();materialSpectrum?.dispose();materialSpectrogram?.dispose();player?.dispose();void ctx?.close();},{once:true});
 controls();

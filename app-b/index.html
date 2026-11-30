@@ -105,6 +105,16 @@
 <output id="material-spectrum-measurement" aria-live="off">グラフに触れて測定</output>
 <p class="note">有限素材の同時刻比較 · Mix・Normal比較補正・安全段前 / 振幅dBFS</p>
 </section>
+<section aria-label="素材の時間周波数分析">
+<details id="spectrogram-details"><summary id="spectrogram-toggle">時間・周波数（スペクトログラム）</summary>
+<div class="fields b-spectrogram-controls"><label>対象<select id="spectrogram-target"><option value="wet">Wet</option><option value="ir">原IR</option></select></label>
+<label>範囲<select id="spectrogram-scope"><option value="all">全体</option><option value="selection">選択区間（なければ全体）</option></select></label></div>
+<output id="material-spectrogram-summary" aria-live="off">未準備</output>
+<canvas id="material-spectrogram" tabindex="0" role="img" aria-label="素材スペクトログラム。タッチまたは矢印キーで測定" aria-describedby="material-spectrogram-measurement"></canvas>
+<div class="b-spectrogram-scale"><span>−100</span><span></span><span>0 dBFS</span></div>
+<output id="material-spectrogram-measurement" aria-live="off">時間・周波数をタッチして測定</output>
+<p class="note">2048点 Hann窓・ch最大 / 時間軸は最大128窓の実測概要。原IRは再合成前、WetはMix・安全段前の素材。</p>
+</details></section>
 <section><div class="output-spectrum-panel" aria-label="出力スペクトル">
 <div class="wave-editor-toolbar"><strong>出力スペクトル</strong><output id="output-spectrum-summary" aria-live="off">再生すると表示します</output></div>
 <canvas id="output-spectrum" role="img" aria-label="出力安全段後の音声を20 Hzから可聴上限まで表示する周波数スペクトル" aria-describedby="output-spectrum-summary"></canvas>

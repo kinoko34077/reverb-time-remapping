@@ -125,16 +125,32 @@ function spectralWaveSelection(rate,frames){
     end:frame("ir-spectral-range-end"),reference:frame("ir-spectral-start"),
     looping:$("ir-spectral-boundary").value!=="zero"});
 }
-function editSpectralWave({deltaSeconds,edge,frame}){
-  if(!session)return;
-  const rate=session.irSampleRate??session.ir?.sampleRate??session.sampleRate;
-  const selection=spectralWaveSelection(rate,session.irFrames);
-  const next=editSpectralSelection(selection,{edge,frame,delta:Math.round((deltaSeconds??0)*rate)});
+function writeSpectralSelection(next,rate){
   const ms=value=>String(value*1000/rate);
   $("ir-spectral-range-start").value=ms(next.start);
   $("ir-spectral-range-end").value=ms(next.end);
   $("ir-spectral-start").value=ms(next.reference);
   $("ir-spectral-scrub").value=ms(next.reference);
+}
+function reconcileBIRSelection(id){
+  if(!workspaceB||!session||appliedMode!=="ir-spectral")return;
+  const rate=session.irSampleRate??session.sampleRate,frames=session.irFrames;
+  const start=secondsToFrames(readNumber("ir-spectral-range-start")/1000,rate);
+  const end=secondsToFrames(readNumber("ir-spectral-range-end")/1000,rate);
+  const reference=secondsToFrames(readNumber("ir-spectral-start")/1000,rate);
+  const looping=$("ir-spectral-boundary").value!=="zero";
+  let bounds={rangeStartFrame:start,rangeEndFrame:end};
+  if(id==="ir-spectral-range-start")bounds=editAxisRange(bounds,"a",start,frames);
+  else if(id==="ir-spectral-range-end")bounds=editAxisRange(bounds,"b",end,frames);
+  writeSpectralSelection(spectralSelection({frames,start:bounds.rangeStartFrame,
+    end:bounds.rangeEndFrame,reference,looping}),rate);
+}
+function editSpectralWave({deltaSeconds,edge,frame}){
+  if(!session)return;
+  const rate=session.irSampleRate??session.ir?.sampleRate??session.sampleRate;
+  const selection=spectralWaveSelection(rate,session.irFrames);
+  const next=editSpectralSelection(selection,{edge,frame,delta:Math.round((deltaSeconds??0)*rate)});
+  writeSpectralSelection(next,rate);
   requestWindow("ir-spectral");
 }
 function showIRWaveSelection(requested=false){
@@ -361,7 +377,6 @@ function refreshBTimeControls(){
   const speed=Number(irSpeedField.value);
   if(Number.isFinite(speed))$("ir-speed-rail").value=String(speed);
   const isIR=["ir-window","ir-spectral"].includes(appliedMode);
-  const rate=session?.irSampleRate??session?.sampleRate??48000;
   const irRange=isIR&&session?irWaveRange():null;
   const irMove=$("ir-range-move");
   irMove.disabled=!irRange||busy&&!windowApplying;
@@ -894,10 +909,17 @@ for(const [id,speed] of [["ir-speed-reverse",-1],["ir-speed-hold",0],["ir-speed-
     });
   };
 }
-$("ir-spectral-scrub").oninput=()=>{$("ir-spectral-start").value=$("ir-spectral-scrub").value;requestWindow("ir-spectral");};
+function requestSpectralEdit(id){
+  if(workspaceB&&["ir-spectral-start","ir-spectral-range-start","ir-spectral-range-end","ir-spectral-boundary"].includes(id)){
+    try{reconcileBIRSelection(id);}
+    catch(error){message("IRを更新できません: "+error.message);return;}
+  }
+  requestWindow("ir-spectral");
+}
+$("ir-spectral-scrub").oninput=()=>{$("ir-spectral-start").value=$("ir-spectral-scrub").value;requestSpectralEdit("ir-spectral-start");};
 for(const id of spectralFields.filter(id=>id!=="ir-spectral-scrub"))$(id).onchange=()=>{
   if(id==="ir-spectral-start")$("ir-spectral-scrub").value=$(id).value;
-  requestWindow("ir-spectral");
+  requestSpectralEdit(id);
 };
 if(workspaceB){
   // Same IR coordinate/selection contract as the existing wave adapter.

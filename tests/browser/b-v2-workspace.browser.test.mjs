@@ -33,6 +33,17 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===0,{timeout:30000});
     await page.click('[data-action="freeze"]');
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
+    await page.$eval(".spectrogram",e=>e.open=true);
+    await page.select("[data-spectrogram-series]","reconstructed-ir");
+    await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.analysis==="ready",{timeout:30000});
+    await page.$eval("[data-spectrogram]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));});
+    const measured=await page.evaluate(async()=>{
+      const d=document.querySelector("[data-spectrogram]").dataset,frame=Number(d.measureFrame),hz=Number(d.measureHz);
+      const r=await fixtureEngine.analysis.readSpectrum({series:"reconstructed-ir",centerFrame:frame});
+      return {frame,hz,time:Number(d.measureTime),db:Number(d.measureDb),expected:r.data.db[Math.round(hz/r.data.binHz)],rate:r.data.sampleRate};
+    });
+    assert.ok(Number.isFinite(measured.hz)&&measured.hz>0);assert.equal(measured.db,measured.expected);assert.equal(measured.time,measured.frame/measured.rate);
+    await page.$eval(".spectrogram",e=>e.open=false);
     const before=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
     await page.click('[data-action="detail"]');assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),before);
     for(const [width,height] of [[390,844],[1280,800],[844,390]]){

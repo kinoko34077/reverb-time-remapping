@@ -1,4 +1,6 @@
 # R2b 有限比較プレイヤー
+
+> **履歴資料（2026-12-01）**：以下は旧正規版 `app/` のR2b設計・実装記録。現行開発・受入対象は正規版B `app-b/` のみであり、旧版の動作互換や旧UIへの機能追従は要求しない。最新要求は [#21](https://github.com/kinoko34077/reverb-time-remapping/issues/21)、UI/API責務境界は [#48](https://github.com/kinoko34077/reverb-time-remapping/issues/48)、正式計画は [#61](https://github.com/kinoko34077/reverb-time-remapping/issues/61) を参照。既存機能APIの実装・テスト証拠は必要な範囲で再利用する。
 正規版の独立入口 app/。先行 prototype/ は比較基準として保持。R2bの限定実装は生成音源（ピアノ・ドラム風は合成）、生成IR、ローカルWAV、正負Predelay、Dry/Normal/Reverse、Dry/Wetソロ、共通時間座標での再生・一時停止・seek・方式比較。
 - FWのWAV readerと数値binding、ATFのPCM bridge/Workletの固定供給を利用。Workletが静的importするdual/rustモジュールも依存として供給するが、正規入口はraw処理のみ利用。WASM処理・別モデルを有効化しない。
 - 素材・比較信号・再生の責務を分離。native OfflineAudioContextの有限畳み込みを利用し、比較用3信号を共通座標に整列。先読み負配置を含むため負の共通時刻が表示される。比較全体で同一の安全ゲインを用いる。

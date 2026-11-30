@@ -2,21 +2,18 @@
 
 残響の時間発展と音波の振動を分離し、原音・IR・Wetの時間参照を独立制御する音響実験用Webアプリ。
 
-正規版A（再設計前のUI）は `app-a/` に退避しています。現行公開入口 `app/` はこの退避工程では変更せず、Muse実験版は `prototype/` に保持します。正規版は公開・開発中で、現行画面には旧分類の7方式が実装されています。最新要求では方式数を完成条件とせず、通常/詳細の共通操作体系、寄与別残響時間制御、全長連続試聴、Muse操作性、実音源の聴感と物理端末受入を追跡します。上位要求と残件は [Issue #1](https://github.com/kinoko34077/reverb-time-remapping/issues/1)、全体回帰・制約・開発配分は [Issue #21](https://github.com/kinoko34077/reverb-time-remapping/issues/21)、正式ロードマップは [計画B #61](https://github.com/kinoko34077/reverb-time-remapping/issues/61)、利用者起点UI/UXの再設計は [Issue #48](https://github.com/kinoko34077/reverb-time-remapping/issues/48) を参照してください。
+**正規版Bのみが現行の開発・製品受入対象です。** 公開B版（開発中）：<https://kinoko34077.github.io/reverb-time-remapping/app-b/>
 
-公開版: <https://kinoko34077.github.io/reverb-time-remapping/app/>
+上位要求と残件は [#1](https://github.com/kinoko34077/reverb-time-remapping/issues/1)、総合是正・最新要求は [#21](https://github.com/kinoko34077/reverb-time-remapping/issues/21)、正式ロードマップは [#61](https://github.com/kinoko34077/reverb-time-remapping/issues/61)、UI/UX・API責務分離は [#48](https://github.com/kinoko34077/reverb-time-remapping/issues/48) を参照してください。技術正本は [実験仕様](docs/SPECIFICATION.md) と [時間モデル](docs/TIME_MODEL_CONTRACT.md)。開発運用は [devflow](https://github.com/kinoko34077/devflow/blob/main/AGENTS.md) に従います。
 
-Muse実験版: <https://kinoko34077.github.io/reverb-time-remapping/prototype/>
+## 開発境界
 
-開発運用: https://github.com/kinoko34077/devflow/blob/main/AGENTS.md
+- BのUIは機能APIを呼び出し、状態・適用結果を表示する。機能・処理順序・実行状態は画面から分離する。既存DSP、ATF/FW等の機能APIは必要な範囲で再利用する。
+- 現在のBは旧コントローラを参照しており、全面再設計・API責務分離は未達。有限素材の全体波形・精密操作・Dry/Wetスペクトラム・原IR/Wetスペクトログラムは限定実装済み。背景再生・音程保持・音切れ・寄与別Freeze・実機/聴感等の完成条件は維持する。
+- 旧UI互換・旧版の動作維持や機能追従は要求しない。Bと共通機能の必要回帰、安全性、音響契約は保証対象とする。
 
-## 正規版Aの保存境界
+## 歴史的参考版
 
-- 保存元: `7088764608d7f22542a55aad249cca45c5372fe6` の `app/`（Git tree `803c7323c9b0686ba17010a1ddd7b50bcb7d9819`）。`app-a/` はこのUIツリーをそのまま保存したものです。
-- `src/` と `shared/` は共通の実装を参照し、DSP・再生機構・共有部品を別管理しません。保存元commitで当時の全実装も復元できます。現在の共通機構を使うA版と、保存元全体の厳密な歴史再現は区別します。
-- `app/` と `app-a/` の同一UIは退避時点の一時的な重複です。A版は比較用の保存UIとして扱い、並行して同じ機能の改修を繰り返すことはしません。
-- 正規版A/B（UIの世代）と、計画A/B（開発ロードマップ）は別概念です。正規版Bの設計・実装はこの退避工程の対象外です。
-
-## 正規版B（開発中）
-
-- 独立入口 `app-b/`。現行 `app/` と保存版 `app-a/` は保持。UI/UX計画は #48 の comment 7283998264。U1では既存 controller と共有部品を共用し、独立レイアウト・初回再生・基本操作を接続する。A/B設定snapshot・全体波形・完全な残響時計は後続工程。
+- A保存版 `app-a/` は `7088764608d7f22542a55aad249cca45c5372fe6` の `app/`（tree `803c7323c9b0686ba17010a1ddd7b50bcb7d9819`）を保存したUI。厳密な当時の全実装は保存元commitから参照する。
+- 旧 `app/` とMuse `prototype/` は履歴・参考資産。現行機能との互換性を保証しない。旧版の削除・URL変更は今回行わない。
+- 正規版A/B（UI世代）と計画A/B（ロードマップ世代）は別概念。旧計画A #4は履歴。

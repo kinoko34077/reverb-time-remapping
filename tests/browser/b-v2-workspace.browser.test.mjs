@@ -15,7 +15,9 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.click('[data-action="play"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.running,{timeout:30000});
     await page.click('[data-action="pause"]');await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
     await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0&&Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
-    await page.click('[data-action="window"]');await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
+    assert.equal(await page.$('[data-action="window"]'),null);
+    await page.$eval("[data-end]",e=>{e.value=".1";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
     const range=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
     assert.ok(range.end>range.start);
     await page.$eval("[data-wet]",e=>{e.value="70";e.dispatchEvent(new Event("change"));});
@@ -23,8 +25,6 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     // Use a short real kernel to verify finite IR time rendering, not a
     // simulated rate flag or the unrelated contribution-age Freeze.
     await page.evaluate(async()=>{const r=await fixtureEngine.materials.setIRParams({seconds:.08});if(r.status!=="accepted")throw Error(JSON.stringify(r));});
-    await page.click('[data-action="time"]');
-    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-spectral",{timeout:30000});
     await page.$eval("[data-rate]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
     const spectral=await page.evaluate(()=>({applied:fixtureEngine.getState().applied.spectral,ir:fixtureEngine.analysis.describe("reconstructed-ir")}));
@@ -33,6 +33,16 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===0,{timeout:30000});
     await page.click('[data-action="freeze"]');
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
+    // Reference selection is an actual finite IR operation; view-only movement
+    // and zoom must not change the applied revision or reference.
+    const prior=await page.evaluate(()=>({revision:fixtureEngine.getState().applied.revision,ref:fixtureEngine.getState().applied.spectral.startFrame,series:fixtureEngine.analysis.describe("ir").seriesRevision}));
+    await page.click('[data-action="viewport"]');
+    await page.$eval("[data-ir-wave] [data-overview]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),prior.revision);
+    await page.click('[data-action="viewport"]');
+    await page.$eval("[data-ir-wave] [data-overview]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true}));e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral.startFrame>0,{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.analysis.describe("ir").seriesRevision),prior.series);
     await page.$eval(".spectrogram",e=>e.open=true);
     await page.select("[data-spectrogram-series]","reconstructed-ir");
     await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.analysis==="ready",{timeout:30000});

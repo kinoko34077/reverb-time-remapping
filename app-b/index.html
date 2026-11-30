@@ -98,6 +98,13 @@
 </div></details>
 </section>
 <aside class="b-analysis" aria-label="分析と比較">
+<section class="b-material-spectrum" aria-label="原音と残響の素材スペクトル比較">
+<div class="wave-editor-toolbar"><strong>Dry / Wet 比較</strong><output id="material-spectrum-summary">未準備</output></div>
+<div class="b-spectrum-legend"><span class="b-spectrum-dry">Dry 原音</span><span class="b-spectrum-wet">Wet 残響</span></div>
+<canvas id="material-spectrum" role="slider" tabindex="0" aria-label="素材スペクトル測定周波数" aria-valuemin="20" aria-valuemax="20000" aria-valuenow="1000" aria-describedby="material-spectrum-measurement"></canvas>
+<output id="material-spectrum-measurement" aria-live="off">グラフに触れて測定</output>
+<p class="note">有限素材の同時刻比較 · Mix・Normal比較補正・安全段前 / 振幅dBFS</p>
+</section>
 <section><div class="output-spectrum-panel" aria-label="出力スペクトル">
 <div class="wave-editor-toolbar"><strong>出力スペクトル</strong><output id="output-spectrum-summary" aria-live="off">再生すると表示します</output></div>
 <canvas id="output-spectrum" role="img" aria-label="出力安全段後の音声を20 Hzから可聴上限まで表示する周波数スペクトル" aria-describedby="output-spectrum-summary"></canvas>

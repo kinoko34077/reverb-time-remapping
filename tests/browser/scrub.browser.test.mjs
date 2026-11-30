@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
+import {wetPanTarget} from "./wet-pan-target.mjs";
 
 test("real Wet Buffer/PV Worklets keep independent axes and non-DC freeze output",async()=>{
   const port=18768,server=spawn(process.env.PYTHON_BIN||"python3",["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
@@ -256,11 +257,9 @@ test("real Wet Buffer/PV Worklets keep independent axes and non-DC freeze output
     await field("source-speed",0);await page.click("#play");await enabled();
     const wetBeforeGesture=await pos("wet");
     await page.$eval("#wet-wave-detail",el=>el.scrollIntoView({block:"center"}));
-    const wetDrag=await page.evaluate(()=>{
-      const c=document.querySelector("#wet-wave-detail"),r=c.getBoundingClientRect();
-      return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width};
-    });
+    const wetDrag=await wetPanTarget(page,{preferred:.5,min:.2,max:.85});
     await page.mouse.move(wetDrag.x,wetDrag.y);await page.mouse.down();
+    assert.equal(await page.$eval("#wet-wave-detail-wrap",el=>el.dataset.interaction),"pan");
     await page.mouse.move(wetDrag.x-wetDrag.w*.08,wetDrag.y,{steps:6});
     await page.waitForFunction(before=>Number(document.querySelector("#wet-seek").value)!==before,
       {timeout:2000},wetBeforeGesture);

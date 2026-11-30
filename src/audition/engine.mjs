@@ -15,7 +15,7 @@ const sameMaterial=(a,b)=>a===b;
 
 export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}){
   let requested=defaults(),mix=defaultMix(),active=null,closed=false;
-  let sequence=0,revision=0,generation=0,pending=null,pumping=null,controller=null;
+  let sequence=0,revision=0,seriesRevision=0,generation=0,pending=null,pumping=null,controller=null;
   let intent="stopped",intentEpoch=0,error=null,operations=Promise.resolve();
   const listeners=new Set(),slots=new Map();
   const receipt=(id,status,reason)=>Object.freeze({requestId:id,status,appliedRevision:revision,...(reason?{reason}:{} )});
@@ -26,7 +26,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const t=active?.bundle.timeline,p=active?.player.state;
     return Object.freeze({requested:{materials:settingsView(requested),mix:{...mix}},
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
-        source:{...active.bundle.source},ir:{...active.bundle.ir},
+        source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
       transport:{intent,running:!!p?.running,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
@@ -98,6 +98,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         // Apply the latest independent master volume, even if preparation
         // began before a volume edit. Never replay an outdated play intent.
         player.setVolume(mix.gain);
+        if(previous?.bundle!==bundle)++seriesRevision;
         active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain}};
         installed=true;++revision;error=null;
         if(previous)retire(previous.player,previous.bundle===bundle?null:previous.bundle);
@@ -151,10 +152,14 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   }
   function seek(position){
     const t=active?.bundle.timeline;
-    if(!t||position?.domain!=="comparison"||position.sampleRate!==t.sampleRate||!Number.isSafeInteger(position.frame)||position.frame<0||position.frame>t.length)
-      return rejected("seek requires applied comparison coordinate");
-    const owner=active;
-    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");await owner.player.seek(position.frame);if(intent==="stopped")intent="paused";});
+    if(!t||!Number.isSafeInteger(position?.frame)||position.frame<0)return rejected("invalid seek coordinate");
+    const owner=active,source=owner.bundle.source;
+    let frame;
+    if(position.domain==="comparison"&&position.sampleRate===t.sampleRate&&position.frame<=t.length)frame=position.frame;
+    else if(position.domain==="source"&&position.sampleRate===source.sampleRate&&position.frame<=source.frames)
+      frame=t.clampFrame(t.frameAtTime(position.frame/source.sampleRate));
+    else return rejected("seek coordinate does not match applied source or comparison");
+    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
   function updateMix(patch){
     if(closed)return rejected("engine disposed");
@@ -224,7 +229,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
       setCalibration:v=>["natural","compensated"].includes(v)?updateMix({calibration:v}):rejected("invalid calibration"),
       setProtection:()=>unsupported("fixed safety boundary")}),
-    analysis:Object.freeze({describe:n=>describeSeries(active?.bundle,n),readWave:r=>analysis(r.series,r,false),
+    analysis:Object.freeze({describe:n=>{const m=describeSeries(active?.bundle,n);return m?{...m,seriesRevision}:null;},readWave:r=>analysis(r.series,r,false),
       readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:()=>unsupported("spectrogram API pending")}),
     compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix}}:null;}})
   });

@@ -56,7 +56,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         series.wet={pcm:session.signals[mode],domain:"comparison",origin:timeline.start};
       }
       return {timeline,progressive:!!reader,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
-        series,mode,
+        series,mode,irRange:{axis:"ir",start:session.irWindow.startFrame,end:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
         async createRoute(mix,onState){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;

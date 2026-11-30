@@ -1,0 +1,65 @@
+import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
+import {buildWaveformOverview,drawOverviewPeaks} from "../shared/atf/waveform-range-peaks.mjs";
+
+// Thin presentation adapter. The API supplies bounded PCM; the shared
+// ATF editor and overview own waveform sampling, drawing and gesture geometry.
+export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeCommit=()=>{},onSeek=()=>{},getFrame=()=>0}){
+  const canvas=root.querySelector("[data-overview]"),position=root.querySelector("[data-position]"),
+    range=root.querySelector("[data-range]");
+  let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null;
+  const paint=()=>{
+    if(!reader||disposed||!canvas.clientWidth)return;
+    drawOverviewPeaks(canvas,reader.overviewPeaks,{source:reader,cssHeight:canvas.clientHeight,minWidth:1});
+    const n=reader.sourceFrames;
+    canvas.dataset.ready=String(reader.overviewPeaks?.filter(Boolean).length??0);
+    position.style.left=100*Math.max(0,Math.min(n,getFrame()))/n+"%";
+    canvas.setAttribute("aria-valuemax",String(n-1));
+    canvas.setAttribute("aria-valuenow",String(Math.min(n-1,Math.max(0,Math.round(getFrame())))));
+    const r=getRange();range.hidden=!r;
+    if(r){range.style.left=100*r.start/n+"%";range.style.width=100*(r.end-r.start)/n+"%";}
+  };
+  if(detail){
+    const detailCanvas=root.querySelector("[data-detail]"),wrap=detailCanvas.parentElement;
+    editor=createPlayerWaveEditor({canvas:detailCanvas,wrap,overviewSelection:range,
+      markerA:root.querySelector("[data-edge-a]"),markerB:root.querySelector("[data-edge-b]"),
+      zoomIn:root.querySelector("[data-zoom-in]"),zoomOut:root.querySelector("[data-zoom-out]"),
+      zoomLabel:root.querySelector("[data-zoom-label]"),rulerTicks:[...root.querySelectorAll("[data-ruler-tick]")],
+      getPosition:()=>metadata?center/metadata.sampleRate:0,
+      // The shared editor's relocation callback is intentionally visual here.
+      // It does not seek or alter the IR processing reference.
+      onPosition:seconds=>{center=Math.round(seconds*(metadata?.sampleRate??48000));editor.refresh();},
+      onStart:()=>{},onScrubMotion:()=>{},onScrubState:()=>{},
+      onAB:(edge,frame)=>{
+        const current=dragRange??getRange();
+        if(edge&&current&&metadata){
+          dragRange=onRangeDraft(edge,frame,current);return {a:dragRange.start,b:dragRange.end,enabled:true};
+        }
+        return current?{a:current.start,b:current.end,enabled:true}:{a:-1,b:(metadata?.frames??1)+1,enabled:false};
+      }});
+    detailCanvas.addEventListener("pointerup",()=>{if(dragRange){const r=dragRange;dragRange=null;onRangeCommit(r);}});
+    for(const event of ["pointercancel","lostpointercapture"])detailCanvas.addEventListener(event,()=>{if(dragRange){dragRange=null;editor.refresh(true);}});
+  }
+  function setSeries(next){
+    if(!next||next.seriesRevision===revision)return;
+    revision=next.seriesRevision;metadata=next;center=Math.floor(next.frames/2);
+    const candidate={sourceFrames:next.frames,windowFrames:65536,maxReadFrames:65536,async read(start,count){
+      const result=await engine.analysis.readWave({series,start,frames:count});
+      if(result.status!=="accepted"||reader!==candidate)throw Error("stale PCM");
+      return result.data;
+    }};
+    reader=candidate;editor?.setSource(reader,next.sampleRate);
+    work=buildWaveformOverview(candidate,{isSourceCurrent:()=>!disposed&&reader===candidate,
+      onStart:paint,onBins:(start,end,bin)=>{editor?.refreshOverview(start,end,bin);paint();},onComplete:paint})
+      .catch(()=>{if(reader===candidate)canvas.dataset.ready="unavailable";});
+  }
+  const seek=frame=>{
+    if(!metadata)return;frame=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));
+    if(detail){center=frame;editor.refresh(true);paint();}
+    else onSeek({domain:metadata.domain,frame,sampleRate:metadata.sampleRate});
+  };
+  canvas.addEventListener("pointerdown",e=>{if(!metadata)return;const rect=canvas.getBoundingClientRect();seek((e.clientX-rect.left)/rect.width*metadata.frames);});
+  canvas.addEventListener("keydown",e=>{if(!metadata||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    e.preventDefault();seek(e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail?center:getFrame())+(e.key==="ArrowLeft"?-1:1)*Math.max(1,Math.round(metadata.frames/100)));});
+  const observer=new ResizeObserver(()=>{paint();editor?.refresh(true);});observer.observe(root);
+  return {setSeries,refresh(){paint();editor?.refresh();},dispose(){disposed=true;reader=null;observer.disconnect();editor?.setSource(null,48000);}};
+}

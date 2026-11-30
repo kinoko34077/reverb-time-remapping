@@ -1,0 +1,114 @@
+import {createWorkspaceWave} from "./workspace-wave.mjs";
+import {editAxisRange} from "../src/axis-range.mjs";
+import {createSpectrumPlot} from "../ui/spectrum-plot.mjs";
+
+// The view owns focus, disclosure, drafts and graph viewport only.
+// Every audio action and measurement is requested through the engine API.
+export function mountAuditionWorkspace(root,engine){
+  root.innerHTML=`<main class="rtr-workspace">
+<header><strong>Reverb Time Remapping</strong><button data-action="detail" aria-expanded="false">詳細</button></header>
+<section class="materials">
+  <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label>ファイル<input data-source-file type="file" accept="audio/*"></label></details>
+  <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label>ファイル<input data-ir-file type="file" accept="audio/*"></label></details>
+</section>
+<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button></div>
+<div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div></div></section>
+<section class="reverb"><div class="control-row"><strong>残響時間</strong><span class="grow"></span><output data-target>現在入力へのIR</output></div>
+<div class="control-row"><button data-action="normal" aria-pressed="true">通常</button><button data-action="window" aria-pressed="false">範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
+<div data-ir-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="IR全体波形"></canvas><span data-range hidden></span><i data-position></i></div>
+<div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="IR拡大波形"></canvas><span data-edge-a class="edge">開始</span><span data-edge-b class="edge">終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
+<div class="control-row"><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step=".001" min="0"> s</label><label class="compact">終了 <input data-end type="number" step=".001" min="0"> s</label></div></div>
+<div class="control-row"><small data-capability>残響進行・Freezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
+<section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label></section>
+<details class="analysis"><summary>Dry / Wet スペクトラム</summary><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
+<section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div></section>
+<footer><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></footer></main>`;
+  const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
+  let state=engine.getState(),rangeDraft=null,dead=false,lastAnalysis=0,measuring=false,analysisResults=null,selectedHz=null,raf=0;
+  const call=async promise=>{try{const r=await promise;if(!["accepted","superseded"].includes(r.status))$("[data-status]").textContent=r.reason??r.status;}catch(e){$("[data-status]").textContent=e.message;}};
+  const currentRange=()=>state.applied?.materials.strategy==="ir-window"?(rangeDraft??state.applied.irRange):null;
+  const sourceFrame=()=>{const p=state.transport.position,t=state.applied?.timeline,s=state.applied?.source;
+    return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
+  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",getFrame:sourceFrame,onSeek:p=>call(engine.transport.seek(p))});
+  const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,series:"ir",detail:true,getRange:currentRange,
+    getFrame:()=>currentRange()?.start??0,
+    onRangeDraft:(edge,frame,r)=>{
+      const result=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge,frame,state.applied.ir.frames);
+      rangeDraft={...r,start:result.rangeStartFrame,end:result.rangeEndFrame};return rangeDraft;
+    },
+    onRangeCommit:r=>{rangeDraft=null;call(engine.reverb.setRange(r));}});
+  const plot=createSpectrumPlot($("[data-spectrum]"),{topDb:0});
+  function drawSpectrum(){
+    if(!analysisResults)return;
+    const {dry,wet,maxHz}=analysisResults,bin=Math.min(dry.db.length-1,Math.max(1,Math.round((selectedHz??1000)/dry.binHz)));
+    const hz=bin*dry.binHz,fmt=v=>Number.isFinite(v)?v.toFixed(1):"−∞";
+    plot.paint({maxHz,series:[{data:[dry.db],binHz:dry.binHz,color:"#70baff"},{data:[wet.db],binHz:wet.binHz,color:"#ffbd70"}],markerHz:selectedHz===null?null:hz});
+    if(selectedHz!==null)$("[data-measure]").textContent=hz.toFixed(1)+" Hz · Dry "+fmt(dry.db[bin])+" / Wet "+fmt(wet.db[bin])+" dBFS";
+  }
+  async function analyze(){
+    if(dead||measuring||document.hidden||!$(".analysis").open||!state.applied)return;
+    const d=engine.analysis.describe("dry"),w=engine.analysis.describe("wet");
+    if(!d||!w){analysisResults=null;plot.paint();$("[data-measure]").textContent="この経路の実分岐計測は未対応";return;}
+    const frame=Math.min(d.frames-1,Math.max(0,Math.round(state.transport.position.frame)));
+    const key=d.seriesRevision+":"+frame;if(key===lastAnalysis)return;lastAnalysis=key;measuring=true;
+    try{
+      const [dry,wet]=await Promise.all([engine.analysis.readSpectrum({series:"dry",centerFrame:frame}),engine.analysis.readSpectrum({series:"wet",centerFrame:frame})]);
+      if(!dead&&dry.status==="accepted"&&wet.status==="accepted"&&dry.data&&wet.data&&dry.appliedRevision===wet.appliedRevision&&engine.analysis.describe("dry")?.seriesRevision===d.seriesRevision){
+        analysisResults={dry:dry.data,wet:wet.data,maxHz:Math.min(20000,d.sampleRate/2)};drawSpectrum();
+      }
+    }finally{measuring=false;}
+  }
+  const setField=(el,value)=>{if(document.activeElement!==el)el.value=String(value);};
+  function render(next){
+    if(dead)return;state=next;
+    const a=state.applied,m=state.requested.mix,s=state.requested.materials;
+    $("[data-source-name]").textContent=a?.materials.source.name??s.source.name;
+    $("[data-ir-name]").textContent=a?.materials.ir.name??s.ir.name;
+    $("[data-time]").textContent=a?((a.timeline.start+state.transport.position.frame)/a.timeline.sampleRate).toFixed(2)+" s":"0.00 s";
+    action("play").setAttribute("aria-pressed",String(state.transport.running));action("bypass").setAttribute("aria-pressed",String(m.bypass));
+    action("normal").setAttribute("aria-pressed",String(a?.materials.strategy==="normal"));action("window").setAttribute("aria-pressed",String(a?.materials.strategy==="ir-window"));
+    setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
+    $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
+    setField($("[data-source]"),s.source.kind);setField($("[data-ir]"),s.ir.kind);setField($("[data-strategy]"),s.strategy);
+    setField($("[data-placement]"),1000*s.placement.frames/s.placement.sampleRate);setField($("[data-solo]"),m.solo);setField($("[data-calibration]"),m.calibration);
+    const range=currentRange();
+    for(const el of [$("[data-start]"),$("[data-end]")])el.disabled=!range;
+    if(range){setField($("[data-start]"),(range.start/range.sampleRate).toFixed(3));setField($("[data-end]"),(range.end/range.sampleRate).toFixed(3));}
+    $("[data-range-label]").textContent=range?((range.end-range.start)/range.sampleRate).toFixed(3)+" s":"全IR";
+    const pending=state.pending.includes("preparation");
+    $("[data-status]").textContent=state.error?.reason??(pending?"準備中 · 現在の音を維持":a?(state.transport.running?"再生中":"準備済み"):"未準備");
+    action("retry").hidden=!state.error;
+    for(const slot of ["a","b"])action("recall-"+slot).disabled=!engine.compare.describe(slot.toUpperCase());
+    const sd=engine.analysis.describe("source"),id=engine.analysis.describe("ir");
+    if(sd)sourceWave.setSeries(sd);if(id)irWave.setSeries(id);
+    sourceWave.refresh();irWave.refresh();
+  }
+  const handlers={play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
+    bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),normal:()=>engine.reverb.setStrategy("normal"),window:()=>engine.reverb.setStrategy("ir-window"),
+    retry:()=>engine.retry(),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
+    "recall-a":()=>engine.compare.recall("A"),"recall-b":()=>engine.compare.recall("B")};
+  for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn()).then(()=>render(engine.getState()));};
+  action("detail").onclick=()=>{const p=$(".experiment");p.hidden=!p.hidden;action("detail").setAttribute("aria-expanded",String(!p.hidden));};
+  $("[data-source]").onchange=e=>call(engine.materials.selectSource({kind:e.target.value}));
+  $("[data-ir]").onchange=e=>call(engine.materials.selectIR({kind:e.target.value}));
+  $("[data-source-file]").onchange=e=>{if(e.target.files[0])call(engine.materials.selectSource({file:e.target.files[0]}));e.target.value="";};
+  $("[data-ir-file]").onchange=e=>{if(e.target.files[0])call(engine.materials.selectIR({file:e.target.files[0]}));e.target.value="";};
+  $("[data-wet]").oninput=e=>{$("[data-wet-value]").textContent=e.target.value+"%";};
+  $("[data-wet]").onchange=e=>call(engine.mix.setWet(Number(e.target.value)/100));
+  $("[data-gain]").oninput=e=>call(engine.mix.setOutputGain(Number(e.target.value)/100));
+  $("[data-strategy]").onchange=e=>call(engine.reverb.setStrategy(e.target.value));
+  $("[data-placement]").onchange=e=>{const rate=state.applied?.ir.sampleRate??48000;call(engine.reverb.setPlacement({frames:Math.round(Number(e.target.value)*rate/1000),sampleRate:rate}));};
+  $("[data-solo]").onchange=e=>call(engine.mix.setSolo(e.target.value));
+  $("[data-calibration]").onchange=e=>call(engine.mix.setCalibration(e.target.value));
+  for(const edge of ["start","end"])$("[data-"+edge+"]").onchange=e=>{
+    const r=currentRange();if(!r)return;const frame=Math.round(Number(e.target.value)*r.sampleRate);
+    const result=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge==="start"?"a":"b",frame,state.applied.ir.frames);
+    call(engine.reverb.setRange({...r,start:result.rangeStartFrame,end:result.rangeEndFrame}));
+  };
+  $("[data-spectrum]").onpointerdown=e=>{if(analysisResults){selectedHz=plot.frequencyAt(e.clientX,analysisResults.maxHz);drawSpectrum();}};
+  $(".analysis").ontoggle=()=>{if($(".analysis").open){lastAnalysis=0;void analyze();}};
+  let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;void analyze();}raf=requestAnimationFrame(frame);}
+  raf=requestAnimationFrame(frame);
+  const unsubscribe=engine.subscribe(render);
+  return {dispose(){dead=true;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();root.replaceChildren();}};
+}

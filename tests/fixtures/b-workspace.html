@@ -1,0 +1,6 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>B v2 integration fixture</title><link rel="stylesheet" href="../../app-b/workspace.css"><div id="root"></div><script type="module">
+import {createAuditionEngine} from "../../src/audition/engine.mjs";
+import {mountAuditionWorkspace} from "../../app-b/workspace.mjs";
+const engine=createAuditionEngine(),view=mountAuditionWorkspace(document.querySelector("#root"),engine);
+window.fixtureEngine=engine;window.fixtureView=view;
+</script></html>

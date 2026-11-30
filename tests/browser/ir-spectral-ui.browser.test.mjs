@@ -33,6 +33,7 @@ test("IR Spectral actual UI renders kernels in a Worker, retains output and appl
       if(!ready)await new Promise(r=>setTimeout(r,200));
     }
     assert.ok(ready);
+    await page.click("#detail-toggle");
     await page.select("#source","sine");await page.select("#ir","delay");
     await page.$eval("#ir-length",el=>el.value="0.1");
     await page.click("#prepare");

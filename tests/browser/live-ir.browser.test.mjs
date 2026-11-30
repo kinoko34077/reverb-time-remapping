@@ -27,6 +27,7 @@ test("IR window changes keep old output while rendering and apply only the lates
       if(!ready)await new Promise(r=>setTimeout(r,200));
     }
     assert.ok(ready);
+    await page.click("#detail-toggle");
     await page.click(".advanced-settings summary");
     await page.select("#source","sine");await page.select("#ir","delay");
     await page.$eval("#ir-length",el=>el.value="0.1");

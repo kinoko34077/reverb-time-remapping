@@ -26,6 +26,7 @@ test("three-minute stereo MP3 plays through the progressive IR Spectral kernel a
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready,"test HTTP server unavailable");
+    await page.click("#detail-toggle");
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
     await page.evaluate(async()=>{

@@ -22,6 +22,7 @@ test("actual MP3 source and IR import, comparison, and last-good rejection",asyn
       if(!ready)await new Promise(r=>setTimeout(r,200));
     }
     assert.ok(ready);
+    await page.click("#detail-toggle");
     const result=await page.evaluate(async(mono,stereo)=>{
       const {readLocalAudio}=await import("/src/materials.mjs");
       const file=(s,name)=>new File([Uint8Array.from(atob(s),c=>c.charCodeAt(0))],name,{type:"audio/mpeg"});

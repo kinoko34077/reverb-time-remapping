@@ -24,6 +24,7 @@ test("three-minute stereo MP3 plays full-length progressive Reverse",async()=>{
       await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.equal(response?.status(),200,"app test server unavailable");
+    await page.click("#detail-toggle");
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み:"),{timeout:15000});
     await page.click('[data-mode="reverse"]');

@@ -28,6 +28,7 @@ test("three-minute stereo MP3 uses the bounded progressive Wet reader with PV pl
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready,"test HTTP server unavailable");
+    await page.click("#detail-toggle");
     stage="prepare generated source";
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み"),{timeout:30000});

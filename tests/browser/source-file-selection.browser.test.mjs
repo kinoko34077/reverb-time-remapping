@@ -21,6 +21,7 @@ test("source file selection and timeline edits preserve usable scrub state",asyn
       if(!ready)await new Promise(resolve=>setTimeout(resolve,100));
     }
     assert.ok(ready,"test HTTP server unavailable");
+    await page.click("#detail-toggle");
     const before=await page.evaluate(()=>({
       selected:document.querySelector("#source").value,
       optionDisabled:document.querySelector('#source option[value="file"]').disabled,

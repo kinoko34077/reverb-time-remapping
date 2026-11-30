@@ -25,6 +25,7 @@ test("real Wet Buffer/PV Worklets keep independent axes and non-DC freeze output
       if(!ready)await new Promise(r=>setTimeout(r,200));
     }
     assert.ok(ready);
+    await page.click("#detail-toggle");
     const enabled=()=>page.waitForFunction(()=>!document.querySelector("#play").disabled);
     const choose=async mode=>{
       await page.click('[data-mode="'+mode+'"]');

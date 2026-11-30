@@ -57,6 +57,7 @@ test("regular entry prepares audio, switches comparison, seeks and retains last 
       if(!ready)await new Promise(r=>setTimeout(r,200));
     }
     assert.ok(ready);
+    await page.click("#detail-toggle");
     await page.select("#source","sine");
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled,

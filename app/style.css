@@ -93,3 +93,4 @@ main{max-width:1280px}
 body{overflow-wrap:anywhere;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 label{grid-template-columns:minmax(0,1fr)}
 input[type=range]{margin-inline:0;min-inline-size:0}
+#ir-wave-panel[hidden]{display:none}

@@ -1,6 +1,7 @@
 import {createWorkspaceWave} from "./workspace-wave.mjs";
 import {editAxisRange} from "../src/axis-range.mjs";
 import {createSpectrumPlot} from "../ui/spectrum-plot.mjs";
+import {createMaterialSpectrogramView} from "../ui/material-spectrogram-view.mjs";
 
 // The view owns focus, disclosure, drafts and graph viewport only.
 // Every audio action and measurement is requested through the engine API.
@@ -22,6 +23,7 @@ export function mountAuditionWorkspace(root,engine){
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
 <section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output><small data-wet-mode></small></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label></section>
 <details class="analysis"><summary>Dry / Wet スペクトラム</summary><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
+<details class="spectrogram"><summary>スペクトログラム</summary><label>分析対象 <select data-spectrogram-series><option value="ir">IR</option><option value="reconstructed-ir">再合成IR</option><option value="source">原音</option><option value="dry">Dry素材</option><option value="wet">Wet素材</option></select></label><small data-spectrogram-status></small><canvas data-spectrogram tabindex="0" aria-label="時刻・周波数・レベルの測定" style="display:block;width:100%;height:180px;touch-action:none"></canvas><output data-spectrogram-measure></output></details>
 <section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div></section>
 <footer><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></footer></main>`;
   const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
@@ -38,6 +40,13 @@ export function mountAuditionWorkspace(root,engine){
       rangeDraft={...r,start:result.rangeStartFrame,end:result.rangeEndFrame};return rangeDraft;
     },
     onRangeCommit:r=>{rangeDraft=null;call(engine.reverb.setRange(r));},onRangeCancel:()=>{rangeDraft=null;}});
+  const spectrogram=createMaterialSpectrogramView({canvas:$("[data-spectrogram]"),summary:$("[data-spectrogram-status]"),measurement:$("[data-spectrogram-measure]"),details:$(".spectrogram")});
+  function updateSpectrogram(){
+    if(dead)return;
+    const select=$("[data-spectrogram-series]"),name=select.value,m=engine.analysis.describe(name);
+    spectrogram.update(m?{series:m,origin:m.origin,start:0,end:m.frames,label:select.selectedOptions[0].textContent,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})}:{reason:"この分析対象は現在の経路では取得不可"});
+  }
+  $("[data-spectrogram-series]").onchange=updateSpectrogram;
   const plot=createSpectrumPlot($("[data-spectrum]"),{topDb:0});
   function drawSpectrum(){
     if(!analysisResults)return;
@@ -89,7 +98,7 @@ export function mountAuditionWorkspace(root,engine){
     for(const slot of ["a","b"])action("recall-"+slot).disabled=!engine.compare.describe(slot.toUpperCase());
     const sd=engine.analysis.describe("source"),id=engine.analysis.describe("ir");
     if(sd)sourceWave.setSeries(sd);if(id)irWave.setSeries(id);
-    sourceWave.refresh();irWave.refresh();
+    sourceWave.refresh();irWave.refresh();updateSpectrogram();
   }
   const handlers={play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
     bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),normal:()=>engine.reverb.setStrategy("normal"),window:()=>engine.reverb.setStrategy("ir-window"),
@@ -123,5 +132,5 @@ export function mountAuditionWorkspace(root,engine){
   let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;void analyze();}raf=requestAnimationFrame(frame);}
   raf=requestAnimationFrame(frame);
   const unsubscribe=engine.subscribe(render);
-  return {dispose(){dead=true;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();root.replaceChildren();}};
+  return {dispose(){dead=true;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();spectrogram.dispose();root.replaceChildren();}};
 }

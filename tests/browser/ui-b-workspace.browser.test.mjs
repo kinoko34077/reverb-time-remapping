@@ -102,14 +102,20 @@ test("B independent entry starts real playback, preserves state on detail toggle
     await page.waitForFunction(()=>!document.querySelector("#wet-wave-panel").hidden);
     await page.waitForFunction(()=>Number(document.querySelector("#wet-wave-overview").dataset.overviewReadyBins)>0);
     await page.waitForFunction(()=>!document.querySelector("#wet-range-end").disabled);
+    // The common comparison interval includes negative reverse pre-roll.
+    // Set BOTH endpoints: an end of +0.2s alone is not a 0.2s interval.
+    const originalStart=await page.$eval("#wet-range-start",e=>Number(e.value));
+    assert.ok(originalStart<0,"fixture includes signed comparison pre-roll");
+    await page.$eval("#wet-range-start",e=>{e.value="0";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>!document.querySelector("#wet-range-end").disabled);
     await page.$eval("#wet-range-end",e=>{e.value="0.2";e.dispatchEvent(new Event("change"));});
-    await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("0.2000 s")&&!document.querySelector("#wet-repeat").disabled);
+    await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("0.0000 – 0.2000 s")&&!document.querySelector("#wet-repeat").disabled);
     await page.click("#wet-repeat");
     await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("反復中")&&!document.querySelector("#wet-range-move").disabled);
     // Use the rail's actual domain, not the possibly different common seek axis.
     const wetMove=await page.$eval("#wet-range-move",e=>({min:Number(e.min),max:Number(e.max),value:Number(e.value)}));
     assert.ok(wetMove.max>wetMove.min,JSON.stringify(wetMove));
-    const requested=Math.round(wetMove.max/2);
+    const requested=Math.round((wetMove.value+wetMove.max)/2);
     assert.ok(requested>0&&requested!==wetMove.value,JSON.stringify({requested,wetMove}));
     await page.$eval("#wet-range-move",(e,value)=>{e.value=String(value);e.dispatchEvent(new Event("input"));e.dispatchEvent(new Event("change"));},requested);
     await page.waitForFunction(()=>!document.querySelector("#processing-target").disabled);
@@ -123,6 +129,7 @@ test("B independent entry starts real playback, preserves state on detail toggle
     }));
     assert.equal(wetApplied.rail,requested,JSON.stringify(wetApplied));
     assert.ok(wetApplied.start>0,JSON.stringify(wetApplied));
+    assert.match(wetApplied.status,/Wet の反復区間を移動/);
     const wetBounds=await page.evaluate(()=>[Number(document.querySelector("#wet-range-start").value),Number(document.querySelector("#wet-range-end").value)]);
     assert.ok(Math.abs(wetBounds[1]-wetBounds[0]-.2)<.0001,JSON.stringify(wetBounds));
     await page.select("#processing-target","input");

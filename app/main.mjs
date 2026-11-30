@@ -15,6 +15,8 @@ import {createOutputSpectrumView} from "./output-spectrum-view.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../src/progressive-material.mjs";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
+const workspaceB=document.body.dataset.uiVersion==="b";
+let initialPlayRequested=false;
 let ctx,player,session,mode="normal",appliedMode="normal",busy=false,seeking=false,sourceFile=null,irFile=null;
 let previousGeneratedSource="impulse";
 let sourceFileRevision=0,preparationRevision=0,preparationWork=null,queuedPreparation=null;
@@ -411,9 +413,11 @@ function controls(){
     assign.disabled=busy||!available(appliedMode);
   }
   $("ab-state").textContent=`${session?`現在: ${describe(appliedMode)}`:"未準備"} / A: ${describe(abModes.a)} / B: ${describe(abModes.b)}`;
-  $("play").disabled=busy||!session||stopping;
+  $("play").disabled=busy||(!session&&!workspaceB)||stopping||initialPlayRequested;
   for(const id of ["pause","seek"])$(id).disabled=busy||!session;
-  $("stop").disabled=!session;
+  $("stop").disabled=!session&&!initialPlayRequested;
+  if($("wet-rail"))$("wet-rail").disabled=busy;
+  if(workspaceB)for(const name of ["source","ir"])$("open-"+name).disabled=$(name+"-file").disabled;
   $("ir-live").hidden=appliedMode!=="ir-window";
   $("ir-wave-panel").hidden=!["ir-window","ir-spectral"].includes(appliedMode);
   $("ir-spectral-live").hidden=appliedMode!=="ir-spectral";
@@ -519,7 +523,14 @@ function flushWetApply(){
   void run(()=>choose(mode));
 }
 function applyPendingWetEdit(){if(wetApplyRequested)scheduleWetApply();}
-mountWetMixField({field:$("wet"),binding,onChanged:scheduleWetApply});
+mountWetMixField({field:$("wet"),binding,onChanged:()=>{
+  if($("wet-rail"))$("wet-rail").value=String(binding.value*100);
+  scheduleWetApply();
+}});
+if($("wet-rail"))$("wet-rail").oninput=()=>{
+  binding.setCanonical(Number($("wet-rail").value)/100,{origin:"slider"});
+  $("wet").value=String(binding.display(3));scheduleWetApply();
+};
 $("wet").addEventListener("blur",applyPendingWetEdit);
 async function loadMode(target,next,options={}){
   if(isScrubMode(next)){
@@ -597,7 +608,7 @@ function requestPreparation(){
   queuedPreparation=null;cancelWindowRequests();spectralWorker.cancel();
   let job;
   try{job=preparationJob(revision);}
-  catch(error){message("比較音を更新できません: "+error.message);return;}
+  catch(error){initialPlayRequested=false;controls();message("比較音を更新できません: "+error.message);return;}
   queuedPreparation=job;
   message("比較音を更新中…（適用中の音を維持）");
   // Create/resume the player while the control change still has user activation.
@@ -637,11 +648,15 @@ function pumpPreparation(){
       if(job.revision!==preparationRevision)return;
       await applyPreparation(job,next);
     }catch(error){if(job.revision===preparationRevision){
+      initialPlayRequested=false;controls();
       if(job.sourceKey!==appliedSourceKey)$("source").value=appliedSourceType;
       message("比較音を更新できません: "+error.message);
     }}
   })().finally(()=>{
     preparationWork=null;
+    // A rejected candidate/load error is not a pending initial Play forever.
+    // A newer queued request retains the intent; otherwise allow retry.
+    if(initialPlayRequested&&!session&&!queuedPreparation){initialPlayRequested=false;controls();}
     if(queuedPreparation&&!busy)pumpPreparation();
     else if(!busy)pumpWindow();
   });
@@ -735,6 +750,10 @@ async function applyPreparation(job,next){
     else initializeProgressiveSpectralControls(next);
     message(fallbackReason?`準備済み: ${fallbackReason}。長尺逐次再生 / Dry・Normal・Reverse・IR Window・Wet Buffer・IR Spectral`:
       next.progressive?"準備済み: 長尺逐次再生 / Dry・Normal・Reverse・IR Window・Wet Buffer・IR Spectral":"準備済み: "+mode);status.dataset.prepared="true";
+    if(initialPlayRequested){
+      initialPlayRequested=false;
+      if(stopRevision===stopToken&&!explicitStopIntent)await player.play();
+    }
   });
 }
 $("prepare").onclick=requestPreparation;
@@ -762,7 +781,7 @@ for(const [id,select,set] of [["source-file","source",v=>sourceFile=v],["ir-file
       if(revision!==fileReadRevision[select])return;
       set(data);
       if(select==="source")sourceFileRevision++;
-      const opt=$(select).querySelector('[value="file"]');opt.textContent=select==="source"?"読み込み済み音声":"読み込み済みIR";
+      const opt=$(select).querySelector('[value="file"]');opt.textContent=workspaceB?file.name:select==="source"?"読み込み済み音声":"読み込み済みIR";
       opt.disabled=false;$(select).value="file";
       requestPreparation();
     }catch(error){if(revision===fileReadRevision[select]){
@@ -785,6 +804,11 @@ $("normal-calibration").onchange=()=>{
 };
 $("play").onclick=()=>{
   explicitStopIntent=false;
+  if(workspaceB&&!session){
+    initialPlayRequested=true;controls();
+    if(!preparationWork&&!queuedPreparation)requestPreparation();
+    return;
+  }
   void run(async()=>{
     const intent=stopRevision;
     await audio();if(intent!==stopRevision)return;
@@ -799,7 +823,8 @@ $("pause").onclick=()=>{
   void run(async()=>{await player.pause();message("一時停止");});
 };
 $("stop").onclick=()=>{
-  if(!player)return;
+  initialPlayRequested=false;
+  if(!player){controls();return;}
   explicitStopIntent=true;stopping=true;controls();
   const request=++stopRevision;
   void player.stop().then(()=>{

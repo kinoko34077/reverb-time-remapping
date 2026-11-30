@@ -1,0 +1,49 @@
+/* B's layout is independent; existing wave/editor/field geometry comes from its owner. */
+[hidden]{display:none!important}
+body{background:Canvas;color:CanvasText}
+.b-workspace{max-width:none;display:grid;gap:8px;padding:10px;line-height:1.35}
+.b-workspace :is(section,aside,div,label){min-width:0}
+.b-workspace section{margin:0;padding:8px;border-color:color-mix(in srgb,CanvasText 24%,Canvas)}
+.b-header,.b-status,.b-top,.b-transport{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.b-header{justify-content:space-between}
+.b-header h1{font-size:1rem}
+.b-header small{font-size:.75em;color:GrayText}
+.b-top{align-items:end}
+.b-materials,.b-mix{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr));flex:1 1 280px}
+.b-mix{grid-template-columns:repeat(3,minmax(0,1fr))}
+.material{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:end}
+.material select{width:100%}
+.b-top .operation-actions{flex:0 1 auto;gap:4px}
+.b-workspace button{min-height:40px;padding:4px 8px}
+.b-workspace .modes{margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.b-workspace .modes button{min-width:0;min-height:40px}
+.b-workspace .common-seek{flex:1 1 150px}
+.b-transport .transport-actions{flex:0 1 235px}
+.b-transport .transport-state{min-width:5ch;font-size:.8rem}
+.b-source .wave-detail-wrap{height:clamp(68px,12vh,100px)}
+.b-work{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:8px;align-items:start}
+.b-reverb,.b-analysis,.b-detail{display:grid;gap:8px}
+.b-reverb h2,.b-analysis h2,.b-reverb h3{font-size:.95rem;margin:0}
+.b-time-actions{display:grid;gap:5px}
+.b-workspace .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:6px}
+.b-workspace #ir-wave-panel .wave-detail-wrap,.b-workspace #wet-wave-panel .wave-detail-wrap{height:clamp(130px,24vh,230px)}
+.b-workspace[data-detail="false"] [data-experiment]{display:none!important}
+.b-workspace .note{font-size:.77rem}
+.b-workspace .mix-value{display:flex;gap:3px;align-items:center}
+.b-workspace #wet{width:100%;font-variant-numeric:tabular-nums}
+.b-workspace #status{flex:1 1 220px;min-height:2.6em;font-size:.82rem;margin:0}
+.b-status nav{display:flex;gap:10px;font-size:.82rem}
+.b-workspace #output-spectrum{height:clamp(100px,17vh,170px)}
+.b-workspace .ab-state{font-size:.8rem}
+.b-workspace .wave-editor-toolbar output{font-size:.8rem}
+.b-workspace details summary{cursor:pointer;min-height:36px;align-content:center}
+@media(max-width:740px){
+  .b-work{grid-template-columns:minmax(0,1fr)}
+  .b-workspace{padding:6px;gap:6px}
+  .b-materials,.b-mix{flex-basis:100%}
+  .b-top .operation-actions{flex:1 1 100%}
+  .b-workspace .b-transport{gap:4px}
+  .b-transport .transport-actions{flex:1 1 180px}
+  .b-workspace .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .b-analysis{grid-template-columns:minmax(0,1fr)}
+}

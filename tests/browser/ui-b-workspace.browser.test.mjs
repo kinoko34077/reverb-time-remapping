@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import puppeteer from "puppeteer-core";
+import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
+
+test("B independent entry starts real playback, preserves state on detail toggle and fits narrow viewports",async()=>{
+  const port=18789,windows=process.platform==="win32";
+  const server=spawn(process.env.PYTHON_BIN||(windows?"C:/Users/kinok/AppData/Local/Programs/Python/Python310/python.exe":"python3"),["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
+  let browser;
+  try{
+    browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||(windows?"C:/Program Files/Google/Chrome/Application/chrome.exe":"/usr/bin/google-chrome"),headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--mute-audio","--autoplay-policy=no-user-gesture-required"]});
+    const page=await browser.newPage(),errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    let ready=false;
+    for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto(`http://127.0.0.1:${port}/app-b/`))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
+    assert.ok(ready);
+    await page.waitForFunction(()=>!document.querySelector("#play").disabled);
+    // Invalid initial material must leave a usable retry path, without audio.
+    await page.$eval("#frequency",e=>{e.value="0";});
+    await page.click("#play");
+    await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("更新できません")&&!document.querySelector("#play").disabled);
+    await page.$eval("#frequency",e=>{e.value="440";});
+    await page.click("#play");
+    await page.waitForFunction(()=>document.querySelector("#transport-state").dataset.running==="true",{timeout:30000});
+    await page.waitForFunction(()=>Number(document.querySelector("#seek").value)>0,{timeout:30000});
+    await page.$eval("#wet-rail",e=>{e.value="37.5";e.dispatchEvent(new Event("input"));});
+    assert.equal(await page.$eval("#wet",e=>Number(e.value)),37.5);
+    const before=await page.evaluate(()=>[document.querySelector("#source").value,document.querySelector("#ir").value,document.querySelector("#wet").value]);
+    await page.click("#detail-toggle");
+    assert.equal(await page.$eval("#operation-detail",e=>e.hidden),false);
+    await page.click("#detail-toggle");
+    assert.equal(await page.$eval("#operation-detail",e=>e.hidden),true);
+    assert.deepEqual(await page.evaluate(()=>[document.querySelector("#source").value,document.querySelector("#ir").value,document.querySelector("#wet").value]),before);
+    await page.waitForFunction(()=>!document.querySelector("#ir-speed-hold").disabled);
+    await page.click("#ir-speed-hold");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0× / ")&&!document.querySelector("#ir-wave-panel").hidden,{timeout:30000});
+    assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0");
+    for(const [width,height] of [[1280,800],[390,844],[844,390]]){
+      await page.setViewport({width,height});
+      const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,visible:document.querySelector("#ir-wave-detail").getBoundingClientRect().width}));
+      assert.ok(layout.scroll<=layout.width+1,JSON.stringify(layout));
+      assert.ok(layout.visible>0,JSON.stringify(layout));
+    }
+    assert.deepEqual(errors,[]);
+    await page.goto(`http://127.0.0.1:${port}/app-a/`);
+    await page.waitForFunction(()=>!document.querySelector("#prepare").disabled);
+    assert.equal(await page.$eval("#play",e=>e.disabled),true);
+  }finally{await cleanupTestProcesses(browser,[server]);}
+});

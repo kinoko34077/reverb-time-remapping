@@ -354,7 +354,7 @@ function showOperationControls(){
   const speedEnabled=!!session&&available.includes("ir-spectral")&&(!busy||windowApplying&&appliedMode==="ir-spectral");
   for(const [id,speed] of [["ir-speed-reverse",-1],["ir-speed-hold",0],["ir-speed-forward",1]]){
     $(id).disabled=!speedEnabled;
-    $(id).setAttribute("aria-pressed",String(appliedMode==="ir-spectral"&&Number($("ir-spectral-speed").value)===speed));
+    $(id).setAttribute("aria-pressed",String(appliedMode==="ir-spectral"&&session?.irSpectral?.speed===speed));
   }
   $("operation-current").textContent=!session?"未準備":bypass?"バイパス中":
     appliedMode==="ir-spectral"?"現在入力へのIR再合成":

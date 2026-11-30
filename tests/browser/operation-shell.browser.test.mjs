@@ -65,10 +65,13 @@ test("normal and detail share real audio state; direct IR operation and bypass r
       source:document.querySelector("#source").value,ir:document.querySelector("#ir").value,mix:document.querySelector("#wet").value,
       requests:window.__kernelRequests}));
     assert.deepEqual(snapshot,initial,"view-only transition must not change settings or request a new kernel");
+    const pausedFrame=await page.$eval("#seek",e=>Number(e.value));
     await page.click("#bypass");await route("dry");
+    assert.equal(await page.$eval("#seek",e=>Number(e.value)),pausedFrame);
     assert.equal(await page.$eval("#bypass",e=>e.getAttribute("aria-pressed")),"true");
     await page.click("#bypass");await route("ir-spectral");
     assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0");
+    assert.equal(await page.$eval("#seek",e=>Number(e.value)),pausedFrame);
     await page.click("#detail-toggle");
     await page.select("#processing-target","wet");await route("wet-spectral");
     await page.select("#processing-strategy","raw");await route("wet-buffer");

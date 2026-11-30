@@ -3,7 +3,7 @@ import {createOverviewView,overviewReader} from "./overview-view.mjs";
 
 // The editor owns waveform gestures and painting. Numeric window fields remain
 // canonical so direct manipulation and precise entry stay synchronized.
-export function createIRWaveView({getWindow,onStart,onEdge,canEdit}){
+export function createIRWaveView({getWindow,getReference=()=>getWindow().start,onStart,onEdge,canEdit}){
   const $=id=>document.getElementById(id);
   const canvas=$("ir-wave-detail"),wrap=$("ir-wave-detail-wrap");
   let ir=null,closed=false,viewportFrame=null,anchorRefreshPending=false,
@@ -59,7 +59,7 @@ export function createIRWaveView({getWindow,onStart,onEdge,canEdit}){
   canvas.addEventListener("wheel",event=>{
     if(event.ctrlKey||event.metaKey)visualRelocation=false;
   });
-  const overview=createOverviewView({prefix:"ir-wave",editor,getFrame:()=>viewportFrame??getWindow().start,
+  const overview=createOverviewView({prefix:"ir-wave",editor,getFrame:getReference,
     getRange:getWindow,onSeek:frame=>{if(!ir||!canEdit())return;const range=getWindow();
       onStart((frame-(range.start+range.end)/2)/ir.sampleRate);}});
   const resize=new ResizeObserver(()=>{if(!closed)editor.refresh(true);});

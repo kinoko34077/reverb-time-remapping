@@ -84,6 +84,7 @@ const wetWave=createWetWaveView({
 });
 const irWave=createIRWaveView({
   getWindow:irWaveRange,
+  getReference:()=>appliedMode==="ir-spectral"?bIRSelection?.reference??irWaveRange().start:irWaveRange().start,
   canEdit:()=>!!session&&(!busy||windowApplying)&&["ir-window","ir-spectral"].includes(appliedMode),
   onStart:deltaSeconds=>{
     if(workspaceB&&bIRSelection)return editBIRRange({deltaSeconds});

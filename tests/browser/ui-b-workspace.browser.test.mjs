@@ -49,6 +49,12 @@ test("B independent entry starts real playback, preserves state on detail toggle
     assert.equal(await page.$eval("#vr-wheel-overlay",e=>e.hidden),false);
     await page.click("[data-wheel-done]");
     assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0.5");
+    await page.click("#ir-speed-wheel");
+    await page.focus('[data-wheel-place="-1"]');
+    await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.6× / "));
+    await page.click(".vr-wheel-header [data-wheel-cancel]");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.5× / "));
     // Select a short repeat window, then move the entire frame interval.
     await page.$eval("#ir-spectral-range-start",e=>{e.value="100";e.dispatchEvent(new Event("change"));});
     await page.$eval("#ir-spectral-range-end",e=>{e.value="200";e.dispatchEvent(new Event("change"));});
@@ -92,6 +98,15 @@ test("B independent entry starts real playback, preserves state on detail toggle
     await page.select("#processing-target","wet");
     await page.waitForFunction(()=>!document.querySelector("#wet-wave-panel").hidden);
     await page.waitForFunction(()=>Number(document.querySelector("#wet-wave-overview").dataset.overviewReadyBins)>0);
+    await page.waitForFunction(()=>!document.querySelector("#wet-range-end").disabled);
+    await page.$eval("#wet-range-end",e=>{e.value="0.2";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("0.2000 s")&&!document.querySelector("#wet-repeat").disabled);
+    await page.click("#wet-repeat");
+    await page.waitForFunction(()=>document.querySelector("#wet-range-applied").textContent.includes("反復中")&&!document.querySelector("#wet-range-move").disabled);
+    await page.$eval("#wet-range-move",e=>{e.value=String(Math.min(Number(e.max),Math.round(Number(document.querySelector("#wet-seek").max)+1)/4));e.dispatchEvent(new Event("input"));e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>Number(document.querySelector("#wet-range-start").value)>0&&!document.querySelector("#processing-target").disabled);
+    const wetBounds=await page.evaluate(()=>[Number(document.querySelector("#wet-range-start").value),Number(document.querySelector("#wet-range-end").value)]);
+    assert.ok(Math.abs(wetBounds[1]-wetBounds[0]-.2)<.0001,JSON.stringify(wetBounds));
     await page.select("#processing-target","input");
     await page.waitForFunction(()=>!document.querySelector("#ir-wave-panel").hidden);
     await page.click("#detail-toggle");

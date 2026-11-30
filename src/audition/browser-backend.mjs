@@ -1,6 +1,9 @@
 import {makeSource,makeIR,readLocalAudio,SAMPLE_RATE} from "../materials.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../progressive-material.mjs";
 import {prepareComparison} from "../comparison-session.mjs";
+import {extractIRWindow} from "../ir-window.mjs";
+import {secondsToFrames} from "../convolution.mjs";
+import {SOURCE_WINDOW_FRAMES} from "../../shared/atf/source-pcm-renderer.mjs";
 import {createProgressiveSession} from "../progressive-session.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
@@ -89,7 +92,20 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         series.wet={pcm:session.signals[mode],domain:"comparison",origin:timeline.start};
       }
       if(reconstructed)series["reconstructed-ir"]={pcm:reconstructed,domain:"reconstructed-ir",origin:0};
-      return {timeline,progressive:!!reader,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
+      // The finite comparison already owns an aligned Dry series, including
+      // signed leading silence and the entire Wet tail. Feed that same clock
+      // through the existing single-reader live graph rather than start two
+      // independently acknowledged transports. Keep the prepared Wet oracle.
+      const liveFinite=!reader&&ctx.sampleRate===timeline.sampleRate&&predelay>=0&&predelay<=60&&
+        ["normal","ir-window","ir-spectral"].includes(mode);
+      const liveKernel=liveFinite?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
+      const dryReader=liveFinite?Object.freeze({
+        sourceFrames:timeline.length,channelCount:series.dry.pcm.channels.length,sampleRate:timeline.sampleRate,
+        maxReadFrames:SOURCE_WINDOW_FRAMES,windowFrames:SOURCE_WINDOW_FRAMES,
+        async read(start,frames){return readSeries({series},"dry",{start,frames});}
+      }):null;
+      const liveMix=liveFinite||!!reader&&predelay>=0&&predelay<=60&&["normal","ir-window","ir-spectral"].includes(mode);
+      return {timeline,progressive:!!reader,liveMix,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
         series,mode,settings,kernel,sourcePCM,baseSession:reusableBase,
         spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
         irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
@@ -97,7 +113,11 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         async createRoute(mix,onState){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
-          const selected=await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
+          const selected=liveFinite&&mix.calibration==="natural"?
+            {source:dryReader,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
+              mode:"normal",ir:liveKernel,mix:mix.wet,solo,
+              predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
+            await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
           const player=createPreviewPlayer(ctx,{onState});
           try{
             player.setVolume(mix.gain);

@@ -1,5 +1,6 @@
 import {createWorkspaceWave} from "./workspace-wave.mjs";
 import {editAxisRange} from "../src/axis-range.mjs";
+import {spectralSelection,editSharedIRSelection} from "../src/ir-selection.mjs";
 import {createSpectrumPlot} from "../ui/spectrum-plot.mjs";
 import {createMaterialSpectrogramView} from "../ui/material-spectrogram-view.mjs";
 
@@ -17,7 +18,7 @@ export function mountAuditionWorkspace(root,engine){
 <section class="reverb"><div class="control-row"><strong>残響時間</strong><span class="grow"></span><output data-target>現在入力へのIR</output></div>
 <div class="control-row"><button data-action="full-range">全範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
 <div class="control-row" data-time-controls><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step=".01"> ×</label><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>位置 <input data-reference type="number" min="0" step=".001"> s</label></div>
-<div data-ir-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="IR全体波形"></canvas><span data-range hidden></span><i data-position></i></div>
+<div data-ir-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="IR全体波形"></canvas><span data-range hidden></span><i data-position></i><button type="button" data-range-move role="slider" aria-label="IR範囲を幅を保って移動" hidden>↔</button></div>
 <div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="IR拡大波形"></canvas><span data-edge-a class="edge">開始</span><span data-edge-b class="edge">終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
 <div class="control-row"><button data-action="viewport" aria-pressed="false">表示移動</button><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step=".001" min="0"> s</label><label class="compact">終了 <input data-end type="number" step=".001" min="0"> s</label></div></div>
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
@@ -46,7 +47,19 @@ export function mountAuditionWorkspace(root,engine){
       const result=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge,frame,state.applied.ir.frames);
       rangeDraft={...r,start:result.rangeStartFrame,end:result.rangeEndFrame};return rangeDraft;
     },
-    onRangeCommit:r=>{rangeDraft=null;editIR({range:r});},onRangeCancel:()=>{rangeDraft=null;}});
+    onRangeMoveDraft:(delta,r)=>{
+      const a=state.applied;if(!a)return r;
+      const spectral=state.requested.materials.strategy==="ir-spectral"&&a.spectral;
+      const selection=spectralSelection({frames:a.ir.frames,start:r.start,end:r.end,reference:spectral?a.spectral.startFrame:r.start,looping:spectral&&state.requested.materials.spectral.boundary!=="zero"});
+      const next=editSharedIRSelection(selection,{delta});
+      rangeDraft={...r,start:next.start,end:next.end,...(spectral?{reference:next.reference}:{})};
+      return rangeDraft;
+    },
+    onRangeCommit:r=>{
+      rangeDraft=null;
+      const {reference,...range}=r;
+      editIR({range,...(reference===undefined?{}:{reference:{axis:"ir",frame:reference,sampleRate:range.sampleRate}})});
+    },onRangeCancel:()=>{rangeDraft=null;}});
   const spectrogram=createMaterialSpectrogramView({canvas:$("[data-spectrogram]"),summary:$("[data-spectrogram-status]"),measurement:$("[data-spectrogram-measure]"),details:$(".spectrogram")});
   function updateSpectrogram(){
     if(dead)return;

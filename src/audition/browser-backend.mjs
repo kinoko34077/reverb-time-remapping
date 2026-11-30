@@ -1,0 +1,103 @@
+import {makeSource,makeIR,readLocalAudio,SAMPLE_RATE} from "../materials.mjs";
+import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../progressive-material.mjs";
+import {prepareComparison} from "../comparison-session.mjs";
+import {createProgressiveSession} from "../progressive-session.mjs";
+import {createPreviewPlayer} from "../preview-player.mjs";
+import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
+
+const framesOf=pcm=>pcm?.sourceFrames??pcm?.channels?.[0]?.length??0;
+const meta=(pcm,domain,origin=0)=>({domain,origin,frames:framesOf(pcm),sampleRate:pcm.sampleRate,channels:pcm.channelCount??pcm.channels.length});
+const abort=signal=>{if(signal.aborted)throw Error("preparation cancelled");};
+
+// Browser/audio dependencies live here, not in the presentation. Use the
+// accepted finite comparison and progressive reader/session contracts.
+export function createBrowserAuditionBackend({createContext=()=>new AudioContext()}={}){
+  let ctx=null,closed=false;
+  async function activate(){
+    if(closed)throw Error("audio backend disposed");
+    ctx??=createContext();await ctx.resume();return ctx;
+  }
+  async function prepare(settings,{signal}){
+    const {source,ir,placement}=settings;
+    let reader=null,session=null,sourcePCM=null;
+    try{
+      const kernel=ir.file?await readLocalAudio(ir.file,{signal}):makeIR(ir.kind,ir.params);
+      abort(signal);
+      const predelay=placement.frames/placement.sampleRate;
+      if(source.file){
+        reader=await openProgressiveMaterial(source.file);
+        abort(signal);
+        const estimate=estimatePreparedComparisonBytes({sourceFrames:reader.sourceFrames,sourceSampleRate:reader.sampleRate,
+          sourceChannels:reader.channelCount,irFrames:framesOf(kernel),irSampleRate:kernel.sampleRate,
+          irChannels:kernel.channels.length,processingRate:kernel.sampleRate,delaySeconds:predelay});
+        if(estimate.withinBudget){
+          sourcePCM=await resamplePCM(await readLocalAudio(source.file,{signal}),kernel.sampleRate);
+          reader.dispose();reader=null;
+        }else if(reader.canReadPCM===false)throw Error("This browser cannot decode this long source progressively");
+      }else sourcePCM=await resamplePCM(makeSource(source.kind,source.params),kernel.sampleRate);
+      abort(signal);
+      const range=settings.range;
+      if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
+      const irWindow=range?{start:range.start/kernel.sampleRate,duration:(range.end-range.start)/kernel.sampleRate,calibration:"natural"}:undefined;
+      session=reader?createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
+        await prepareComparison(sourcePCM,kernel,{predelay,irWindow});
+      abort(signal);
+      let disposed=false;
+      const mode=settings.strategy;
+      // A window's range and original IR are material properties. The
+      // actual rendered comparison timeline may have a signed origin.
+      const timeline=session.progressive?session.outputFor(mode).timeline:session.timeline;
+      const series={
+        source:{pcm:sourcePCM??reader,domain:"source",origin:0},
+        ir:{pcm:kernel,domain:"ir",origin:0}
+      };
+      if(!session.progressive){
+        series.dry={pcm:session.signals.dry,domain:"comparison",origin:timeline.start};
+        series.wet={pcm:session.signals[mode],domain:"comparison",origin:timeline.start};
+      }
+      return {timeline,progressive:!!reader,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
+        series,mode,
+        async createRoute(mix,onState){
+          if(disposed)throw Error("session disposed");
+          const solo=mix.bypass?"dry":mix.solo;
+          const selected=await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
+          const player=createPreviewPlayer(ctx,{onState});
+          try{
+            player.setVolume(mix.gain);
+            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true}))
+              throw Error("audio route was not accepted");
+            return player;
+          }catch(e){player.dispose();throw e;}
+        },
+        dispose(){if(disposed)return;disposed=true;session.dispose?.();reader?.dispose();}
+      };
+    }catch(e){session?.dispose?.();reader?.dispose();throw e;}
+  }
+  async function dispose(){closed=true;if(ctx&&ctx.state!=="closed")await ctx.close();}
+  return {activate,prepare,dispose,sampleRate:SAMPLE_RATE};
+}
+
+export function describeSeries(bundle,name){
+  const series=bundle?.series?.[name];return series?meta(series.pcm,series.domain,series.origin):null;
+}
+export async function readSeries(bundle,name,{start,frames}){
+  const series=bundle?.series?.[name];
+  if(!series)throw Error("series unavailable");
+  const pcm=series.pcm;
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(frames)||start<0||frames<1||frames>65536||start+frames>framesOf(pcm))
+    throw RangeError("invalid bounded PCM window");
+  const result=pcm.channels?{startFrame:start,channels:pcm.channels.map(c=>c.slice(start,start+frames))}:
+    await pcm.read(start,frames,{priority:"waveform"});
+  if(result?.startFrame!==start||result.channels?.length!==(pcm.channelCount??pcm.channels.length)||
+    !result.channels.every(c=>c instanceof Float32Array&&c.length===frames))
+    throw Error("PCM window unavailable");
+  return {...meta(pcm,series.domain,series.origin),startFrame:start,channels:result.channels.map(c=>c.slice())};
+}
+export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
+  const m=describeSeries(bundle,name);
+  if(!m||!Number.isSafeInteger(centerFrame)||centerFrame<0||centerFrame>=m.frames)throw RangeError("invalid analysis position");
+  const analyzer=createPCMSpectrum({sampleRate:m.sampleRate,fftFrames});
+  const start=Math.max(0,centerFrame-fftFrames/2),end=Math.min(m.frames,centerFrame+fftFrames/2);
+  const window=await readSeries(bundle,name,{start,frames:end-start});
+  return analyzer.measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
+}

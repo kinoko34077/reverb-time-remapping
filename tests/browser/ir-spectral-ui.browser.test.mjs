@@ -86,9 +86,27 @@ test("IR Spectral actual UI renders kernels in a Worker, retains output and appl
     await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("IR再合成を適用")&&!document.querySelector("#play").disabled);
     await page.select("#ir-spectral-boundary","pingpong");
     await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes("pingpong")&&!document.querySelector("#play").disabled);
-    await page.$eval("#ir-spectral-speed",el=>{el.value="-1";el.dispatchEvent(new Event("change"));});
+    await page.click("#ir-speed-reverse");
     await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes("0.000 ms / -1×")&&!document.querySelector("#play").disabled);
     assert.match(await page.$eval("#ir-spectral-applied",el=>el.textContent),/pingpong/);
+    // Both IR algorithms use the same waveform editor. Edit the spectral
+    // repeat interval, not the extraction window.
+    const canvas=await page.$("#ir-wave-detail");
+    await canvas.evaluate(el=>el.scrollIntoView({block:"center"}));
+    const box=await canvas.boundingBox();
+    assert.ok(box,"shared IR waveform is visible in spectral mode");
+    const rangeBefore=await page.$eval("#ir-spectral-range-end",el=>Number(el.value));
+    const extraction=await page.$eval("#ir-window-length",el=>el.value);
+    const marker=await page.$eval("#ir-wave-b-marker",el=>({hidden:el.hidden,x:el.getBoundingClientRect().x+el.getBoundingClientRect().width/2}));
+    assert.equal(marker.hidden,false);
+    await page.mouse.move(marker.x,box.y+box.height/2);await page.mouse.down();
+    assert.equal(await page.$eval("#ir-wave-detail-wrap",el=>el.dataset.interaction),"b");
+    await page.mouse.move(Math.min(box.x+box.width-5,marker.x+box.width*.15),box.y+box.height/2,{steps:4});
+    await page.mouse.up();
+    const rangeAfter=await page.$eval("#ir-spectral-range-end",el=>Number(el.value));
+    assert.ok(rangeAfter>rangeBefore,`${rangeBefore} -> ${rangeAfter}`);
+    await page.waitForFunction(end=>document.querySelector("#ir-spectral-applied").textContent.includes(" – "+end.toFixed(3)+" ms")&&!document.querySelector("#play").disabled,{},rangeAfter);
+    assert.equal(await page.$eval("#ir-window-length",el=>el.value),extraction);
     await page.$eval("#seek",el=>{el.value="16000";el.dispatchEvent(new Event("input"));el.dispatchEvent(new Event("change"));});await enabled();
     await page.click("#play");await enabled();await audible();
     await page.click("#pause");await enabled();

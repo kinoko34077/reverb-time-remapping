@@ -25,6 +25,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready,"test HTTP server unavailable");
+    assert.equal(await page.$eval("#normal-calibration",el=>el.value),"natural");
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
     await page.evaluate(async()=>{
@@ -43,6 +44,11 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       {timeout:15000});
     const targetFrame=Math.round(170*44100);
     async function seekReference(){
+      // A calibration change (including a same-value native select event) can
+      // still be preparing a route. Do not dispatch a synthetic change on a
+      // disabled transport; that is not a permitted user action.
+      await page.waitForFunction(()=>!document.querySelector("#seek").disabled&&
+        !document.querySelector("#play").disabled,{timeout:15000});
       await page.$eval("#seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
         element.dispatchEvent(new Event("change"));},targetFrame);
       await page.waitForFunction(frame=>Number(document.querySelector("#seek").value)===frame&&
@@ -52,7 +58,8 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       await page.select("#normal-calibration",value);
       await page.waitForFunction(value=>{
         const message=document.querySelector("#normal-calibration-applied").textContent;
-        return document.querySelector("#normal-calibration").value===value&&
+        return !document.querySelector("#play").disabled&&
+          document.querySelector("#normal-calibration").value===value&&
           (value==="natural"?message==="自然減衰 ×1":message.startsWith("原音RMS補正 ×"));
       },{timeout:15000},value);
     }

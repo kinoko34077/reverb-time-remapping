@@ -18,7 +18,8 @@ export function createOverviewView({prefix,editor,onSeek,getFrame,getRange}){
   const canvas=document.getElementById(prefix+"-overview");
   if(!canvas)return null;
   const container=canvas.parentElement,position=container.querySelector("[data-overview-position]"),
-    rangeMarker=container.querySelector("[data-overview-range]"),label=container.querySelector("[data-overview-status]");
+    rangeMarker=container.querySelector("[data-overview-range]"),label=container.querySelector("[data-overview-status]"),
+    viewport=container.querySelector("[data-overview-viewport]"),detail=document.getElementById(prefix+"-detail");
   let reader=null,revision=0,disposed=false,work=null,raf=0,failed=false;
   const visible=()=>!disposed&&canvas.isConnected&&canvas.clientWidth>0&&canvas.clientHeight>0;
   const current=(candidate,token)=>!disposed&&reader===candidate&&revision===token;
@@ -40,9 +41,18 @@ export function createOverviewView({prefix,editor,onSeek,getFrame,getRange}){
     }).catch(()=>{if(current(candidate,token)){failed=true;schedule();}})
       .finally(()=>{if(current(candidate,token)){work=null;if(visible()&&!failed)build();}});
   }
+  function projectViewport(){
+    if(!reader){viewport.hidden=true;return;}
+    const n=reader.sourceFrames,span=Number(detail.dataset.spanFrames),center=Number(detail.getAttribute("aria-valuenow"));
+    if(!(span>0)||!Number.isFinite(center)){viewport.hidden=true;return;}
+    const start=Math.max(0,Math.min(n,center-span/2)),end=Math.max(start,Math.min(n,center+span/2));
+    viewport.hidden=false;viewport.style.left=(100*start/n)+"%";viewport.style.width=(100*(end-start)/n)+"%";
+  }
+  const viewportObserver=new MutationObserver(projectViewport);
+  viewportObserver.observe(detail,{attributes:true,attributeFilter:["data-span-frames","aria-valuenow"]});
   function refresh(){
     if(!visible())return;
-    build();
+    build();projectViewport();
     if(!reader)return;
     const n=reader.sourceFrames,frame=Math.min(n-1,Math.max(0,Math.round(getFrame())));
     position.style.left=(100*frame/n)+"%";
@@ -77,7 +87,7 @@ export function createOverviewView({prefix,editor,onSeek,getFrame,getRange}){
     revision++;reader=value;work=null;failed=false;
     schedule();refresh();
   },refresh,dispose(){
-    disposed=true;revision++;reader=null;resize.disconnect();
+    disposed=true;revision++;reader=null;resize.disconnect();viewportObserver.disconnect();
     if(raf)cancelAnimationFrame(raf);raf=0;
   }};
 }

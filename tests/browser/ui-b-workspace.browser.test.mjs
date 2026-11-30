@@ -86,9 +86,12 @@ test("B independent entry starts real playback, preserves state on detail toggle
       const e=document.getElementById(prefix+"-overview");
       return Number(e.dataset.overviewReadyBins)>0&&Number(e.dataset.overviewReadyBins)===Number(e.dataset.overviewBins);
     }));
-    const beforeZoom=await page.$eval("#ir-wave-overview-selection",e=>parseFloat(e.style.width));
+    await page.waitForFunction(()=>!document.querySelector("#ir-wave-overview-viewport").hidden&&parseFloat(document.querySelector("#ir-wave-overview-viewport").style.width)>0);
+    const beforeZoom=await page.$eval("#ir-wave-overview-viewport",e=>parseFloat(e.style.width));
+    const beforeSpan=await page.$eval("#ir-wave-detail",e=>Number(e.dataset.spanFrames));
     await page.click("#ir-wave-zoom-in");
-    await page.waitForFunction(before=>parseFloat(document.querySelector("#ir-wave-overview-selection").style.width)<before,{},beforeZoom);
+    await page.waitForFunction(before=>parseFloat(document.querySelector("#ir-wave-overview-viewport").style.width)<before,{},beforeZoom);
+    assert.ok(await page.$eval("#ir-wave-detail",e=>Number(e.dataset.spanFrames))<beforeSpan);
     const irRangeBefore=await page.$eval("#ir-spectral-range-start",e=>e.value);
     assert.equal(Number(irRangeBefore),400);
     await page.click("#ir-wave-overview");

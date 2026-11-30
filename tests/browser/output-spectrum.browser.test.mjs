@@ -21,6 +21,8 @@ test("output spectrum follows the audible dry signal on a narrow viewport",async
     await page.select("#source","sine");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
       !document.querySelector("#play").disabled,{timeout:30000});
+    await page.click("#bypass");
+    await page.waitForFunction(()=>document.querySelector("#bypass").getAttribute("aria-pressed")==="true"&&!document.querySelector("#play").disabled);
     const view=await page.evaluate(()=>({width:document.querySelector("#output-spectrum").clientWidth,
       label:document.querySelector("#output-spectrum").getAttribute("aria-label"),
       scrollWidth:document.documentElement.scrollWidth,innerWidth}));

@@ -18,6 +18,7 @@ test("A/B assignment reuses mode choice and switches without changing comparison
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready);
+    await page.click("#detail-toggle");
     await page.select("#source","sine");await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&!document.querySelector("#play").disabled);
     assert.match(await page.$eval("#ab-state",element=>element.textContent),/A: Dry \/ B: Normal/);

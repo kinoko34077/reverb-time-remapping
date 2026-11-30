@@ -25,6 +25,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready,"test HTTP server unavailable");
+    await page.click("#detail-toggle");
     assert.equal(await page.$eval("#normal-calibration",el=>el.value),"natural");
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});

@@ -18,6 +18,7 @@ test("IR window endpoints are directly editable on the real IR waveform",async()
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready,"test HTTP server unavailable");
+    await page.click("#detail-toggle");
     await page.select("#source","sine");await page.select("#ir","delay");
     await page.$eval("#ir-length",element=>{element.value="0.2";});
     await page.$eval("#ir-window-length",element=>{element.value="20";});

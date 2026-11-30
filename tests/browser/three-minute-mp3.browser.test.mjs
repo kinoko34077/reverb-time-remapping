@@ -30,6 +30,7 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready,"test HTTP server unavailable");
+    await page.click("#detail-toggle");
     await page.click("#prepare");
     await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み"),{timeout:30000})
       .catch(async error=>{throw Error(`${error.message}; status=${await page.$eval("#status",e=>e.textContent)}; errors=${JSON.stringify(errors)}`);});

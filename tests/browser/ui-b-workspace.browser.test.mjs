@@ -36,6 +36,19 @@ test("B independent entry starts real playback, preserves state on detail toggle
     await page.click("#ir-speed-hold");
     await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0× / ")&&!document.querySelector("#ir-wave-panel").hidden,{timeout:30000});
     assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0");
+    await page.waitForFunction(()=>!document.querySelector("#ir-speed-rail").disabled);
+    await page.$eval("#ir-speed-rail",e=>{e.value="0.5";e.dispatchEvent(new Event("input"));});
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.5× / "));
+    await page.click("#ir-speed-hold");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0× / "));
+    await page.waitForFunction(()=>!document.querySelector("#ir-speed-hold").disabled);
+    await page.click("#ir-speed-hold");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.5× / "));
+    await page.waitForFunction(()=>!document.querySelector("#ir-speed-wheel").disabled);
+    await page.click("#ir-speed-wheel");
+    assert.equal(await page.$eval("#vr-wheel-overlay",e=>e.hidden),false);
+    await page.click("[data-wheel-done]");
+    assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0.5");
     for(const [width,height] of [[1280,800],[390,844],[844,390]]){
       await page.setViewport({width,height});
       const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,visible:document.querySelector("#ir-wave-detail").getBoundingClientRect().width}));

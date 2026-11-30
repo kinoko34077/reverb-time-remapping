@@ -11,12 +11,15 @@ import {spectralSelection,editSpectralSelection} from "./ir-selection.mjs";
 import {routeFactors,routeFromFactors,restoreWetRoute} from "./operation-route.mjs";
 import {createWetWaveView} from "./wet-wave-view.mjs";
 import {editAxisRange} from "./axis-range.mjs";
+import {createDigitWheelPicker} from "../shared/fw/digit-wheel-picker.mjs";
 import {createOutputSpectrumView} from "./output-spectrum-view.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../src/progressive-material.mjs";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
 const $=id=>document.getElementById(id);
 const workspaceB=document.body.dataset.uiVersion==="b";
 let initialPlayRequested=false;
+let lastIRNonzeroSpeed=1;
+const irSpeedField=$("ir-spectral-speed");
 let ctx,player,session,mode="normal",appliedMode="normal",busy=false,seeking=false,sourceFile=null,irFile=null;
 let previousGeneratedSource="impulse";
 let sourceFileRevision=0,preparationRevision=0,preparationWork=null,queuedPreparation=null;
@@ -142,7 +145,7 @@ function showIRWaveSelection(requested=false){
   const inactive=spectral&&$("ir-spectral-boundary").value==="zero"?"（反復未適用）":"";
   $("ir-wave-selection").textContent=(range.start/rate*1000).toFixed(3)+" – "+
     (range.end/rate*1000).toFixed(3)+" ms"+inactive+(requested?"（要求）":"");
-  irWave.refresh(true);
+  irWave.refresh(true);refreshBTimeControls();
 }
 async function applyWaveRange(name,edge,frame,length){
   const current=player.state.axes?.[name];
@@ -289,6 +292,7 @@ function requestWindow(kind="ir-window"){
   if(!session||mode!==kind)return;
   try{
     const settings=kind==="ir-spectral"?readSpectral():readWindow();
+    if(workspaceB&&kind==="ir-spectral"&&settings.speed!==0)lastIRNonzeroSpeed=settings.speed;
     queuedWindow={revision:++windowRevision,settings,mode:kind};
     showIRWaveSelection(true);
     if(kind==="ir-window")$("window-request").textContent=(settings.start*1000).toFixed(3)+" ms（要求）";
@@ -341,6 +345,7 @@ function showAxes(axes){
       $(name+"-position").textContent=seconds(axis.frame).toFixed(3)+" s";
     }
   }
+  refreshBTimeControls();
 }
 function showCalibration(value){
   if(!value)return;
@@ -351,6 +356,22 @@ function message(s){status.textContent=s;}
 const abModes={a:"dry",b:"normal"};
 let lastWetMode="normal";
 const factorIds=["processing-target","processing-strategy","processing-placement"];
+function refreshBTimeControls(){
+  if(!workspaceB)return;
+  const speed=Number(irSpeedField.value);
+  if(Number.isFinite(speed))$("ir-speed-rail").value=String(speed);
+  const isIR=["ir-window","ir-spectral"].includes(appliedMode);
+  const rate=session?.irSampleRate??session?.sampleRate??48000;
+  const irRange=isIR&&session?irWaveRange():null;
+  const irMove=$("ir-range-move");
+  irMove.disabled=!irRange||busy&&!windowApplying;
+  if(irRange){irMove.max=String(Math.max(0,session.irFrames-(irRange.end-irRange.start)));irMove.value=String(irRange.start);}
+  const wetMove=$("wet-range-move"),axis=player?.state.axes?.wet;
+  wetMove.disabled=!isScrubMode(appliedMode)||!axis||busy;
+  if(axis){const n=player.state.wetSignal?.sourceFrames??player.state.wetSignal?.channels?.[0]?.length??0;
+    wetMove.max=String(Math.max(0,n-(axis.rangeEndFrame-axis.rangeStartFrame)));wetMove.value=String(axis.rangeStartFrame);}
+  for(const id of ["ir-speed-rail","ir-speed-wheel"])$(id).disabled=irSpeedField.disabled;
+}
 function showOperationControls(){
   const available=session?.availableModes??[];
   const bypass=appliedMode==="dry";
@@ -369,8 +390,9 @@ function showOperationControls(){
   const speedEnabled=!!session&&available.includes("ir-spectral")&&(!busy||windowApplying&&appliedMode==="ir-spectral");
   for(const [id,speed] of [["ir-speed-reverse",-1],["ir-speed-hold",0],["ir-speed-forward",1]]){
     $(id).disabled=!speedEnabled;
-    $(id).setAttribute("aria-pressed",String(appliedMode==="ir-spectral"&&session?.irSpectral?.speed===speed));
+    $(id).setAttribute("aria-pressed",String(appliedMode==="ir-spectral"&&(workspaceB?Math.sign(session?.irSpectral?.speed)===speed:session?.irSpectral?.speed===speed)));
   }
+  if(workspaceB){$("ir-speed-hold").textContent=appliedMode==="ir-spectral"&&session?.irSpectral?.speed===0?"固定解除":"Freeze";}
   $("operation-current").textContent=!session?"未準備":bypass?"バイパス中":
     appliedMode==="ir-spectral"?"現在入力へのIR再合成":
     appliedMode==="wet-buffer"||appliedMode==="wet-spectral"?"合成済みWetの参照":
@@ -429,6 +451,7 @@ function controls(){
   $("wet-calibration").disabled=busy||!session||!isScrubMode(appliedMode)||session.progressive;
   for(const name of ["source","wet"])for(const suffix of ["seek","speed","repeat","range-start","range-end","loop-style"])
     $(name+"-"+suffix).disabled=busy||!session||!isScrubMode(appliedMode);
+  refreshBTimeControls();
 }
 function outputTimeline(target,nextMode){
   if(target.progressive&&nextMode==="reverse")return target.outputFor("reverse").timeline;
@@ -862,11 +885,12 @@ $("ir-window-scrub").oninput=()=>{$("ir-window-start").value=$("ir-window-scrub"
 for(const id of ["ir-window-start","ir-window-length","ir-calibration"])$(id).onchange=()=>requestWindow();
 for(const [id,speed] of [["ir-speed-reverse",-1],["ir-speed-hold",0],["ir-speed-forward",1]]){
   $(id).onclick=()=>{
-    if(appliedMode==="ir-spectral"){$("ir-spectral-speed").value=String(speed);requestWindow("ir-spectral");showOperationControls();return;}
+    const requested=workspaceB?(speed===0?(appliedMode==="ir-spectral"&&Number(irSpeedField.value)===0?lastIRNonzeroSpeed:0):speed*Math.abs(lastIRNonzeroSpeed)):speed;
+    if(appliedMode==="ir-spectral"){$("ir-spectral-speed").value=String(requested);requestWindow("ir-spectral");showOperationControls();return;}
     void run(async()=>{
       await choose("ir-spectral");
       if(appliedMode!=="ir-spectral")return;
-      $("ir-spectral-speed").value=String(speed);requestWindow("ir-spectral");
+      $("ir-spectral-speed").value=String(requested);requestWindow("ir-spectral");
     });
   };
 }
@@ -875,5 +899,37 @@ for(const id of spectralFields.filter(id=>id!=="ir-spectral-scrub"))$(id).onchan
   if(id==="ir-spectral-start")$("ir-spectral-scrub").value=$(id).value;
   requestWindow("ir-spectral");
 };
+if(workspaceB){
+  // Same IR coordinate/selection contract as the existing wave adapter.
+  const applySpeed=value=>{
+    if(!Number.isFinite(value)||value<Number(irSpeedField.min)||value>Number(irSpeedField.max)||appliedMode!=="ir-spectral")return false;
+    irSpeedField.value=String(value);requestWindow("ir-spectral");return true;
+  };
+  $("ir-speed-rail").oninput=()=>applySpeed(Number($("ir-speed-rail").value));
+  const wheel=createDigitWheelPicker({onValue:(_key,value)=>applySpeed(value)});
+  $("ir-speed-wheel").onclick=()=>wheel.open({key:"ir-speed",label:"IR参照速度 (×)",value:readNumber("ir-spectral-speed"),places:[0,-1,-2,-3],signed:true,trigger:$("ir-speed-wheel")});
+  $("ir-range-move").oninput=()=>{
+    if(!session||!["ir-window","ir-spectral"].includes(appliedMode))return;
+    const rate=session.irSampleRate??session.sampleRate,range=irWaveRange();
+    const selection=spectralSelection({frames:session.irFrames,start:range.start,end:range.end,reference:range.start,looping:true});
+    const next=editSpectralSelection(selection,{delta:Number($("ir-range-move").value)-range.start});
+    if(appliedMode==="ir-spectral")editSpectralWave({deltaSeconds:(next.start-range.start)/rate});
+    else{$("ir-window-start").value=String(next.start*1000/rate);$("ir-window-length").value=String((next.end-next.start)*1000/rate);requestWindow();}
+  };
+  $("wet-range-move").onchange=()=>{
+    const axis=player?.state.axes?.wet,signal=player?.state.wetSignal;
+    const frames=signal?.sourceFrames??signal?.channels?.[0]?.length??0;
+    if(!axis||!isScrubMode(appliedMode)||!frames)return;
+    const selection=spectralSelection({frames,start:axis.rangeStartFrame,end:axis.rangeEndFrame,reference:axis.frame,looping:axis.repeat});
+    const next=editSpectralSelection(selection,{delta:Number($("wet-range-move").value)-selection.start});
+    void run(async()=>{
+      await player.configureAxis("wet",{rangeStartFrame:next.start,rangeEndFrame:next.end,frame:next.reference});
+      const current=player.state.axes.wet;
+      const seconds=frame=>((activeTimeline?.start??session.interval.start)+frame)/session.sampleRate;
+      $("wet-range-start").value=String(seconds(current.rangeStartFrame));$("wet-range-end").value=String(seconds(current.rangeEndFrame));
+      showAxes(player.state.axes);wetWave.refresh(true);
+    });
+  };
+}
 window.addEventListener("pagehide",()=>{cancelWindowRequests();spectralWorker.dispose();wave.dispose();irWave.dispose();wetWave.dispose();outputSpectrum.dispose();player?.dispose();void ctx?.close();},{once:true});
 controls();

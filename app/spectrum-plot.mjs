@@ -1,4 +1,6 @@
 const clamp=(value,lo,hi)=>Math.min(hi,Math.max(lo,value));
+export const spectrumFrequencyAt=(fraction,maxHz)=>10**(Math.log10(20)+clamp(fraction,0,1)*(Math.log10(maxHz)-Math.log10(20)));
+export const spectrumFrequencyFraction=(hz,maxHz)=>(Math.log10(clamp(hz,20,maxHz))-Math.log10(20))/(Math.log10(maxHz)-Math.log10(20));
 
 // Shared by the actual output analyser and finite material comparison.
 // Frequency bins retain their physical spacing, including a Nyquist bin
@@ -81,7 +83,7 @@ export function createSpectrumPlot(canvas,{topDb=-20}={}){
   }
   function frequencyAt(clientX,maxHz){
     const rect=canvas.getBoundingClientRect(),{left,right,logMin,logMax}=geometry(rect.width,rect.height,maxHz);
-    return 10**(logMin+clamp((clientX-rect.left-left)/Math.max(1,right-left),0,1)*(logMax-logMin));
+    return spectrumFrequencyAt((clientX-rect.left-left)/Math.max(1,right-left),maxHz);
   }
   return {paint,frequencyAt};
 }

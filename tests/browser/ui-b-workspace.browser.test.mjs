@@ -36,6 +36,30 @@ test("B independent entry starts real playback, preserves state on detail toggle
     await page.click("#ir-speed-hold");
     await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0× / ")&&!document.querySelector("#ir-wave-panel").hidden,{timeout:30000});
     assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0");
+    await page.waitForFunction(()=>!document.querySelector("#ir-speed-rail").disabled);
+    await page.$eval("#ir-speed-rail",e=>{e.value="0.5";e.dispatchEvent(new Event("input"));});
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.5× / "));
+    await page.click("#ir-speed-hold");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0× / "));
+    await page.waitForFunction(()=>!document.querySelector("#ir-speed-hold").disabled);
+    await page.click("#ir-speed-hold");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes(" / 0.5× / "));
+    await page.waitForFunction(()=>!document.querySelector("#ir-speed-wheel").disabled);
+    await page.click("#ir-speed-wheel");
+    assert.equal(await page.$eval("#vr-wheel-overlay",e=>e.hidden),false);
+    await page.click("[data-wheel-done]");
+    assert.equal(await page.$eval("#ir-spectral-speed",e=>e.value),"0.5");
+    // Select a short repeat window, then move the entire frame interval.
+    await page.$eval("#ir-spectral-range-start",e=>{e.value="100";e.dispatchEvent(new Event("change"));});
+    await page.$eval("#ir-spectral-range-end",e=>{e.value="200";e.dispatchEvent(new Event("change"));});
+    await page.select("#ir-spectral-boundary","repeat");
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes("100.000 – 200.000 ms"),{timeout:30000});
+    await page.waitForFunction(()=>!document.querySelector("#ir-range-move").disabled);
+    assert.equal(await page.$eval("#ir-spectral-start",e=>Number(e.value)),100);
+    await page.$eval("#ir-range-move",e=>{e.value=String(Number(e.value)*3);e.dispatchEvent(new Event("input"));});
+    await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes("300.000 – 400.000 ms"),{timeout:30000});
+    assert.equal(await page.$eval("#ir-spectral-range-end",e=>Number(e.value)),400);
+    assert.equal(await page.$eval("#ir-spectral-start",e=>Number(e.value)),300);
     for(const [width,height] of [[1280,800],[390,844],[844,390]]){
       await page.setViewport({width,height});
       const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,visible:document.querySelector("#ir-wave-detail").getBoundingClientRect().width}));

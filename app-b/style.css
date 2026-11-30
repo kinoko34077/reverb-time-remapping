@@ -47,3 +47,5 @@ body{background:Canvas;color:CanvasText}
   .b-workspace .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
   .b-analysis{grid-template-columns:minmax(0,1fr)}
 }
+
+.b-rate{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:end}.b-rate input[type=range]{grid-column:1/-1}.range-translate{font-size:.85rem}.b-workspace .vr-wheel-overlay[hidden]{display:none!important}

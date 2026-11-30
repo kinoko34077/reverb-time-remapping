@@ -60,6 +60,22 @@ test("B independent entry starts real playback, preserves state on detail toggle
     await page.waitForFunction(()=>document.querySelector("#ir-spectral-applied").textContent.includes("300.000 – 400.000 ms"),{timeout:30000});
     assert.equal(await page.$eval("#ir-spectral-range-end",e=>Number(e.value)),400);
     assert.equal(await page.$eval("#ir-spectral-start",e=>Number(e.value)),300);
+    // Strategy transitions use the same selection, not a cached unrelated IR.
+    await page.waitForFunction(()=>!document.querySelector("#processing-strategy").disabled);
+    await page.click("#detail-toggle");
+    await page.select("#processing-strategy","raw");
+    await page.waitForFunction(()=>document.querySelector("#operation-current").textContent==="IR抽出"&&document.querySelector("#window-range").textContent.includes("300.000 – 400.000 ms"));
+    assert.equal(await page.$eval("#ir-window-start",e=>Number(e.value)),300);
+    assert.equal(await page.$eval("#ir-window-length",e=>Number(e.value)),100);
+    await page.waitForFunction(()=>!document.querySelector("#ir-range-move").disabled);
+    await page.$eval("#ir-range-move",e=>{e.value=String(Number(e.value)*4/3);e.dispatchEvent(new Event("input"));});
+    await page.waitForFunction(()=>document.querySelector("#window-range").textContent.includes("400.000 – 500.000 ms"));
+    await page.waitForFunction(()=>!document.querySelector("#processing-strategy").disabled);
+    await page.select("#processing-strategy","spectral");
+    await page.waitForFunction(()=>document.querySelector("#operation-current").textContent==="現在入力へのIR再合成"&&document.querySelector("#ir-spectral-applied").textContent.includes("400.000 – 500.000 ms"));
+    assert.equal(await page.$eval("#ir-spectral-start",e=>Number(e.value)),400);
+    assert.equal(await page.$eval("#ir-spectral-speed",e=>Number(e.value)),0.5);
+    await page.click("#detail-toggle");
     for(const [width,height] of [[1280,800],[390,844],[844,390]]){
       await page.setViewport({width,height});
       const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,visible:document.querySelector("#ir-wave-detail").getBoundingClientRect().width}));

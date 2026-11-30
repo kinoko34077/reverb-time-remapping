@@ -7,7 +7,7 @@ import {secondsToFrames} from "../src/convolution.mjs";
 import {createWetMixBinding,mountWetMixField} from "../src/wet-mix.mjs";
 import {createSourceWaveView} from "./source-wave-view.mjs";
 import {createIRWaveView} from "./ir-wave-view.mjs";
-import {spectralSelection,editSpectralSelection} from "./ir-selection.mjs";
+import {spectralSelection,editSpectralSelection,editSharedIRSelection} from "./ir-selection.mjs";
 import {routeFactors,routeFromFactors,restoreWetRoute} from "./operation-route.mjs";
 import {createWetWaveView} from "./wet-wave-view.mjs";
 import {editAxisRange} from "./axis-range.mjs";
@@ -19,6 +19,7 @@ const $=id=>document.getElementById(id);
 const workspaceB=document.body.dataset.uiVersion==="b";
 let initialPlayRequested=false;
 let lastIRNonzeroSpeed=1,wetMoveEditing=false;
+let bIRSelection=null;
 const irSpeedField=$("ir-spectral-speed");
 let ctx,player,session,mode="normal",appliedMode="normal",busy=false,seeking=false,sourceFile=null,irFile=null;
 let previousGeneratedSource="impulse";
@@ -85,6 +86,7 @@ const irWave=createIRWaveView({
   getWindow:irWaveRange,
   canEdit:()=>!!session&&(!busy||windowApplying)&&["ir-window","ir-spectral"].includes(appliedMode),
   onStart:deltaSeconds=>{
+    if(workspaceB&&bIRSelection)return editBIRRange({deltaSeconds});
     if(appliedMode==="ir-spectral")return editSpectralWave({deltaSeconds});
     const rate=session?.irSampleRate??session?.ir?.sampleRate??48000;
     const frames=session?.irFrames??session?.ir?.channels?.[0]?.length??0;
@@ -94,6 +96,7 @@ const irWave=createIRWaveView({
     requestWindow();
   },
   onEdge:(edge,frame)=>{
+    if(workspaceB&&bIRSelection)return editBIRRange({edge,frame});
     if(appliedMode==="ir-spectral")return editSpectralWave({edge,frame});
     const rate=session?.irSampleRate??session?.ir?.sampleRate??48000;
     const frames=session?.irFrames??session?.ir?.channels?.[0]?.length??0;
@@ -110,6 +113,7 @@ const irWave=createIRWaveView({
   }
 });
 function irWaveRange(){
+  if(workspaceB&&bIRSelection)return {start:bIRSelection.start,end:bIRSelection.end};
   const rate=session?.irSampleRate??session?.ir?.sampleRate??48000;
   const frames=session?.irFrames??session?.ir?.channels?.[0]?.length??0;
   if(appliedMode==="ir-spectral"){
@@ -127,10 +131,45 @@ function spectralWaveSelection(rate,frames){
 }
 function writeSpectralSelection(next,rate){
   const ms=value=>String(value*1000/rate);
+  if(workspaceB){
+    bIRSelection=Object.freeze({...next});
+    $("ir-window-start").value=ms(next.start);
+    $("ir-window-scrub").value=ms(next.start);
+    $("ir-window-length").value=ms(next.end-next.start);
+  }
   $("ir-spectral-range-start").value=ms(next.start);
   $("ir-spectral-range-end").value=ms(next.end);
   $("ir-spectral-start").value=ms(next.reference);
   $("ir-spectral-scrub").value=ms(next.reference);
+}
+function editBIRRange({deltaSeconds,delta,edge,frame}){
+  if(!bIRSelection||!session)return;
+  const rate=session.irSampleRate??session.sampleRate;
+  const next=editSharedIRSelection(bIRSelection,{edge,frame,delta:delta??Math.round((deltaSeconds??0)*rate)});
+  writeSpectralSelection(next,rate);
+  requestWindow(appliedMode);
+}
+function reconcileBWindowSelection(id){
+  if(!workspaceB||!session||!bIRSelection)return;
+  const rate=session.irSampleRate??session.sampleRate;
+  const start=secondsToFrames(readNumber("ir-window-start")/1000,rate);
+  const duration=secondsToFrames(readNumber("ir-window-length")/1000,rate);
+  const current=bIRSelection;
+  const next=id==="ir-window-length"?
+    editSharedIRSelection(current,{edge:"b",frame:current.start+Math.max(1,duration)}):
+    editSharedIRSelection(current,{delta:start-current.start});
+  writeSpectralSelection(next,rate);
+}
+function initializeBIRSelection(next){
+  if(!workspaceB)return;
+  const s=next.irSpectral,w=next.irWindow;
+  const spectral=appliedMode==="ir-spectral"&&s;
+  const rate=next.irSampleRate??next.sampleRate;
+  const selection=spectralSelection({frames:next.irFrames,
+    start:spectral?s.loopStartFrame:w.startFrame,end:spectral?s.loopEndFrame:w.endFrame,
+    reference:s?.startFrame??w.startFrame,looping:$("ir-spectral-boundary").value!=="zero"});
+  writeSpectralSelection(selection,rate);
+  showIRWaveSelection(false);
 }
 function reconcileBIRSelection(id){
   if(!workspaceB||!session||appliedMode!=="ir-spectral")return;
@@ -235,8 +274,10 @@ function readNumber(id){
   if(!raw.trim()||!Number.isFinite(Number(raw)))throw Error("数値を入力してください: "+id);
   return Number(raw);
 }
-function readWindow(){
-  return {start:readNumber("ir-window-start")/1000,duration:readNumber("ir-window-length")/1000,calibration:$("ir-calibration").value};
+function readWindow(selection=null,rate=session?.irSampleRate??session?.sampleRate){
+  return {start:selection?selection.start/rate:readNumber("ir-window-start")/1000,
+    duration:selection?(selection.end-selection.start)/rate:readNumber("ir-window-length")/1000,
+    calibration:$("ir-calibration").value};
 }
 function showWindow(next,{latest=true}={}){
   $("gain").textContent="自然レベル ×"+next.gain.applied.toFixed(4)+" / 最終出力保護 ±"+next.gain.ceiling.toFixed(1);
@@ -248,13 +289,16 @@ function showWindow(next,{latest=true}={}){
   if(latest)$("window-request").textContent=$("ir-window-start").value+" ms";
   if(appliedMode==="ir-window")showIRWaveSelection(!latest);
 }
-function readSpectral(sampleRate=session.irSampleRate??session.sampleRate){
+function readSpectral(sampleRate=session.irSampleRate??session.sampleRate,selection=null){
   const frames=id=>secondsToFrames(readNumber(id)/1000,sampleRate);
   const fftFrames=readNumber("ir-spectral-fft");
-  const startFrame=frames("ir-spectral-start");
-  const loopStartFrame=frames("ir-spectral-range-start");
-  const loopEndFrame=frames("ir-spectral-range-end");
-  return {startFrame,speed:readNumber("ir-spectral-speed"),
+  const startFrame=selection?.reference??frames("ir-spectral-start");
+  const loopStartFrame=selection?.start??frames("ir-spectral-range-start");
+  const loopEndFrame=selection?.end??frames("ir-spectral-range-end");
+  const speed=readNumber("ir-spectral-speed");
+  if(workspaceB&&(speed<Number(irSpeedField.min)||speed>Number(irSpeedField.max)))
+    throw RangeError("IR参照速度が対応範囲外です");
+  return {startFrame,speed,
     outputFrames:frames("ir-spectral-length"),boundary:$("ir-spectral-boundary").value,
     loopStartFrame,loopEndFrame,
     fftFrames,hopFrames:fftFrames/8,calibration:$("ir-spectral-calibration").value};
@@ -307,7 +351,8 @@ function initializeProgressiveSpectralControls(next){
 function requestWindow(kind="ir-window"){
   if(!session||mode!==kind)return;
   try{
-    const settings=kind==="ir-spectral"?readSpectral():readWindow();
+    const selection=workspaceB?bIRSelection:null;
+    const settings=kind==="ir-spectral"?readSpectral(undefined,selection):readWindow(selection);
     if(workspaceB&&kind==="ir-spectral"&&settings.speed!==0)lastIRNonzeroSpeed=settings.speed;
     queuedWindow={revision:++windowRevision,settings,mode:kind};
     showIRWaveSelection(true);
@@ -606,7 +651,21 @@ async function choose(next){
   if(next!==mode){cancelWindowRequests();if(mode==="ir-spectral")spectralWorker.cancel();}
   await audio();
   let target=session;
-  if(target.progressive&&next==="ir-spectral"&&!target.irSpectral){
+  if(workspaceB&&bIRSelection&&next==="ir-window"){
+    const settings=readWindow(bIRSelection),current=target.irWindow;
+    if(current.startFrame!==bIRSelection.start||current.endFrame!==bIRSelection.end||
+       target.irCalibration!==settings.calibration){
+      message("IR抽出を更新中…（旧音を維持）");
+      target=await target.withIRWindow(settings);
+    }
+  }else if(workspaceB&&bIRSelection&&next==="ir-spectral"){
+    const settings=readSpectral(target.irSampleRate??target.sampleRate,bIRSelection),current=target.irSpectral;
+    if(!current||Object.entries(settings).some(([key,value])=>
+      key==="calibration"?target.irSpectralCalibration!==value:current[key]!==value)){
+      message("IRを再合成中…（旧音を維持）");
+      target=await target.withIRSpectral(settings,spectralWorker.render);
+    }
+  }else if(target.progressive&&next==="ir-spectral"&&!target.irSpectral){
     initializeProgressiveSpectralControls(target);
     message("IRを再合成中…（入力音源は逐次読込のまま維持）");
     target=await target.withIRSpectral(readSpectral(target.irSampleRate),spectralWorker.render);
@@ -616,7 +675,10 @@ async function choose(next){
   const currentTime=oldTimeline.timeAtFrame(player.state.position);
   const frame=nextTimeline.clampFrame(nextTimeline.frameAtTime(currentTime));
   if((next!==mode||!isScrubMode(next)||!player.setMix(binding.value,$("solo").value))&&
-     !await loadMode(target,next,{frame}))return;
+     !await loadMode(target,next,{frame})){
+    if(workspaceB&&target!==session)target.dispose?.();
+    return;
+  }
   if(target!==session){const previous=session;session=target;previous.dispose?.();}
   activeTimeline=nextTimeline;seek.max=String(activeTimeline.length);
   wave.setInterval({interval:activeTimeline});
@@ -624,7 +686,7 @@ async function choose(next){
   mode=appliedMode=next;if(next!=="dry")lastWetMode=next;
   pendingWave=null;pendingWetWave=null;wave.refresh(true);
   wetWave.setSignal(isScrubMode(next)?player.state.wetSignal:null);
-  if(next==="ir-spectral")showSpectral(session,{reset:!!session.progressive});
+  if(next==="ir-spectral")showSpectral(session,{reset:!workspaceB&&!!session.progressive});
   if(next==="ir-window")showWindow(session);
   message("適用: "+mode+" / Wet "+(binding.value*100).toFixed(3)+"%");
   show(player.state.position);
@@ -753,7 +815,7 @@ async function applyPreparation(job,next){
     wetApplyRequested=false;clearTimeout(wetApplyTimer);wetApplyTimer=null;
     const priorSession=session,priorProgressive=session?.progressive?session.source:null;
     const priorReader=activeSourceReader,waveSourceChanged=sourceChanged||activeWaveSource!==job.waveSource;
-    session=next;appliedSourceKey=job.sourceKey;appliedSourceType=job.sourceType;savedAxes=positions??{};pendingWave=null;
+    session=next;if(workspaceB)bIRSelection=null;appliedSourceKey=job.sourceKey;appliedSourceType=job.sourceType;savedAxes=positions??{};pendingWave=null;
     if(priorSession&&priorSession!==next)priorSession.dispose?.();
     activeWaveSource=job.waveSource;
     activeSourceReader=job.sourceType==="file"&&typeof job.source?.read==="function"?job.source:null;
@@ -786,6 +848,7 @@ async function applyPreparation(job,next){
     showWindow(next);
     if(!next.progressive||next.irSpectral)showSpectral(next,{reset:true});
     else initializeProgressiveSpectralControls(next);
+    initializeBIRSelection(next);
     message(fallbackReason?`準備済み: ${fallbackReason}。長尺逐次再生 / Dry・Normal・Reverse・IR Window・Wet Buffer・IR Spectral`:
       next.progressive?"準備済み: 長尺逐次再生 / Dry・Normal・Reverse・IR Window・Wet Buffer・IR Spectral":"準備済み: "+mode);status.dataset.prepared="true";
     if(initialPlayRequested){
@@ -896,11 +959,22 @@ $("wet-calibration").onchange=()=>run(async()=>{
   if(!player.setCalibration($("wet-calibration").value))throw Error("Wet独立参照方式を選択してください");
   showCalibration(player.state.calibration);
 });
-$("ir-window-scrub").oninput=()=>{$("ir-window-start").value=$("ir-window-scrub").value;requestWindow();};
-for(const id of ["ir-window-start","ir-window-length","ir-calibration"])$(id).onchange=()=>requestWindow();
+function requestIRWindowEdit(id){
+  if(workspaceB&&id!=="ir-calibration"){
+    try{reconcileBWindowSelection(id);}
+    catch(error){message("IRを更新できません: "+error.message);return;}
+  }
+  requestWindow();
+}
+$("ir-window-scrub").oninput=()=>{$("ir-window-start").value=$("ir-window-scrub").value;requestIRWindowEdit("ir-window-start");};
+for(const id of ["ir-window-start","ir-window-length","ir-calibration"])$(id).onchange=()=>requestIRWindowEdit(id);
 for(const [id,speed] of [["ir-speed-reverse",-1],["ir-speed-hold",0],["ir-speed-forward",1]]){
   $(id).onclick=()=>{
-    const requested=workspaceB?(speed===0?(appliedMode==="ir-spectral"&&Number(irSpeedField.value)===0?lastIRNonzeroSpeed:0):speed*Math.abs(lastIRNonzeroSpeed)):speed;
+    const draft=Number(irSpeedField.value);
+    const validDraft=irSpeedField.value.trim()!==""&&Number.isFinite(draft)&&
+      draft>=Number(irSpeedField.min)&&draft<=Number(irSpeedField.max);
+    const currentSpeed=validDraft?draft:session?.irSpectral?.speed;
+    const requested=workspaceB?(speed===0?(appliedMode==="ir-spectral"&&currentSpeed===0?lastIRNonzeroSpeed:0):speed*Math.abs(lastIRNonzeroSpeed)):speed;
     if(appliedMode==="ir-spectral"){$("ir-spectral-speed").value=String(requested);requestWindow("ir-spectral");showOperationControls();return;}
     void run(async()=>{
       await choose("ir-spectral");
@@ -932,11 +1006,8 @@ if(workspaceB){
   $("ir-speed-wheel").onclick=()=>wheel.open({key:"ir-speed",label:"IR参照速度 (×)",value:readNumber("ir-spectral-speed"),places:[0,-1,-2,-3],signed:true,trigger:$("ir-speed-wheel")});
   $("ir-range-move").oninput=()=>{
     if(!session||!["ir-window","ir-spectral"].includes(appliedMode))return;
-    const rate=session.irSampleRate??session.sampleRate,range=irWaveRange();
-    const selection=spectralSelection({frames:session.irFrames,start:range.start,end:range.end,reference:range.start,looping:true});
-    const next=editSpectralSelection(selection,{delta:Number($("ir-range-move").value)-range.start});
-    if(appliedMode==="ir-spectral")editSpectralWave({deltaSeconds:(next.start-range.start)/rate});
-    else{$("ir-window-start").value=String(next.start*1000/rate);$("ir-window-length").value=String((next.end-next.start)*1000/rate);requestWindow();}
+    if(!bIRSelection)return;
+    editBIRRange({delta:Number($("ir-range-move").value)-bIRSelection.start});
   };
   $("wet-range-move").oninput=()=>{wetMoveEditing=true;};
   for(const event of ["pointercancel","blur"])$("wet-range-move").addEventListener(event,()=>{wetMoveEditing=false;refreshBTimeControls();});

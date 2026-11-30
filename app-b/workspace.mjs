@@ -23,8 +23,8 @@ export function mountAuditionWorkspace(root,engine){
 <div class="control-row"><button data-action="viewport" aria-pressed="false">表示移動</button><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step=".001" min="0"> s</label><label class="compact">終了 <input data-end type="number" step=".001" min="0"> s</label></div></div>
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
 <section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output><small data-wet-mode></small></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label></section>
-<details class="analysis"><summary>Dry / Wet スペクトラム</summary><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
-<details class="spectrogram"><summary>スペクトログラム</summary><label>分析対象 <select data-spectrogram-series><option value="ir">IR</option><option value="reconstructed-ir">再合成IR</option><option value="source">原音</option><option value="dry">Dry素材</option><option value="wet">Wet素材</option></select></label><small data-spectrogram-status></small><canvas data-spectrogram tabindex="0" aria-label="時刻・周波数・レベルの測定" style="display:block;width:100%;height:180px;touch-action:none"></canvas><output data-spectrogram-measure></output></details>
+<details class="analysis"><summary>Dry / Wet 素材スペクトラム</summary><small data-analysis-basis>出力の実測とは別</small><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
+<details class="spectrogram"><summary>スペクトログラム</summary><label>分析対象 <select data-spectrogram-series><option value="ir">IR</option><option value="reconstructed-ir">再合成IR</option><option value="source">原音</option><option value="dry">Dry素材</option><option value="wet">Wet素材</option></select></label><button type="button" data-spectrogram-here hidden>現在位置周辺</button><small data-spectrogram-status></small><canvas data-spectrogram tabindex="0" aria-label="時刻・周波数・レベルの測定" style="display:block;width:100%;height:180px;touch-action:none"></canvas><output data-spectrogram-measure></output></details>
 <section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div></section>
 <footer><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></footer></main>`;
   const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
@@ -61,12 +61,27 @@ export function mountAuditionWorkspace(root,engine){
       editIR({range,...(reference===undefined?{}:{reference:{axis:"ir",frame:reference,sampleRate:range.sampleRate}})});
     },onRangeCancel:()=>{rangeDraft=null;}});
   const spectrogram=createMaterialSpectrogramView({canvas:$("[data-spectrogram]"),summary:$("[data-spectrogram-status]"),measurement:$("[data-spectrogram-measure]"),details:$(".spectrogram")});
-  function updateSpectrogram(){
+  let spectrogramWindow=null;
+  function updateSpectrogram(recenter=false){
     if(dead)return;
     const select=$("[data-spectrogram-series]"),name=select.value,m=engine.analysis.describe(name);
-    spectrogram.update(m?{series:m,origin:m.origin,start:0,end:m.frames,label:select.selectedOptions[0].textContent,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})}:{reason:"この分析対象は現在の経路では取得不可"});
+    const local=!!m?.bounded&&m.frames>m.sampleRate*4;
+    $("[data-spectrogram-here]").hidden=!local;
+    if(!m){spectrogramWindow=null;spectrogram.update({reason:"この分析対象は現在の経路では取得不可"});return;}
+    const key=name+":"+m.seriesRevision;
+    if(!spectrogramWindow||spectrogramWindow.key!==key||recenter){
+      const length=local?Math.min(m.frames,Math.round(m.sampleRate*4)):m.frames;
+      const center=name==="source"?sourceFrame():Math.round(state.transport.position.frame);
+      const start=local?Math.max(0,Math.min(m.frames-length,center-Math.floor(length/2))):0;
+      spectrogramWindow={key,start,end:start+length};
+    }
+    const {start,end}=spectrogramWindow;
+    const label=select.selectedOptions[0].textContent+(m.basis==="material-reference"?"（参照計算）":"");
+    spectrogram.update({series:m,origin:m.origin,start,end,label,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})});
   }
-  $("[data-spectrogram-series]").onchange=updateSpectrogram;
+  $("[data-spectrogram-series]").onchange=()=>updateSpectrogram(true);
+  $("[data-spectrogram-here]").onclick=()=>updateSpectrogram(true);
+  $(".spectrogram").addEventListener("toggle",()=>{if($(".spectrogram").open)updateSpectrogram(true);});
   const plot=createSpectrumPlot($("[data-spectrum]"),{topDb:0});
   function drawSpectrum(){
     if(!analysisResults)return;
@@ -78,13 +93,16 @@ export function mountAuditionWorkspace(root,engine){
   async function analyze(){
     if(dead||measuring||document.hidden||!$(".analysis").open||!state.applied)return;
     const d=engine.analysis.describe("dry"),w=engine.analysis.describe("wet");
-    if(!d||!w){analysisResults=null;plot.paint();$("[data-measure]").textContent="この経路の実分岐計測は未対応";return;}
+    if(!d||!w){analysisResults=null;plot.paint();$("[data-measure]").textContent="この経路の素材分析は未対応";return;}
+    $("[data-analysis-basis]").textContent=w.basis==="material-reference"?"長尺参照計算 · 実出力ではない":"準備済み素材 · 実出力ではない";
     const frame=Math.min(d.frames-1,Math.max(0,Math.round(state.transport.position.frame)));
-    const key=d.seriesRevision+":"+frame;if(key===lastAnalysis)return;lastAnalysis=key;measuring=true;
+    const key=d.seriesRevision+":"+w.seriesRevision+":"+frame;if(key===lastAnalysis)return;lastAnalysis=key;measuring=true;
     try{
       const [dry,wet]=await Promise.all([engine.analysis.readSpectrum({series:"dry",centerFrame:frame}),engine.analysis.readSpectrum({series:"wet",centerFrame:frame})]);
-      if(!dead&&dry.status==="accepted"&&wet.status==="accepted"&&dry.data&&wet.data&&dry.appliedRevision===wet.appliedRevision&&engine.analysis.describe("dry")?.seriesRevision===d.seriesRevision){
+      if(!dead&&dry.status==="accepted"&&wet.status==="accepted"&&dry.data&&wet.data&&engine.analysis.describe("dry")?.seriesRevision===d.seriesRevision&&engine.analysis.describe("wet")?.seriesRevision===w.seriesRevision){
         analysisResults={dry:dry.data,wet:wet.data,maxHz:Math.min(20000,d.sampleRate/2)};drawSpectrum();
+      }else if(!dead&&engine.analysis.describe("wet")?.seriesRevision===w.seriesRevision){
+        analysisResults=null;plot.paint();$("[data-measure]").textContent="分析窓未取得";lastAnalysis=0;
       }
     }finally{measuring=false;}
   }
@@ -132,7 +150,7 @@ export function mountAuditionWorkspace(root,engine){
     retry:()=>engine.retry(),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
     "recall-a":()=>engine.compare.recall("A"),"recall-b":()=>engine.compare.recall("B")};
   for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn()).then(()=>render(engine.getState()));};
-  action("viewport").onclick=()=>{viewOnly=!viewOnly;action("viewport").setAttribute("aria-pressed",String(viewOnly));};
+  action("viewport").onclick=()=>{viewOnly=!viewOnly;action("viewport").setAttribute("aria-pressed",String(viewOnly));irWave.refresh();};
   action("detail").onclick=()=>{const p=$(".experiment");p.hidden=!p.hidden;action("detail").setAttribute("aria-expanded",String(!p.hidden));};
   $("[data-source]").onchange=e=>call(engine.materials.selectSource({kind:e.target.value}));
   $("[data-ir]").onchange=e=>call(engine.materials.selectIR({kind:e.target.value}));

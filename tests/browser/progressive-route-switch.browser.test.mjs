@@ -17,6 +17,10 @@ test("file-backed audio can switch progressive/native routes without losing its 
       args:["--no-sandbox","--disable-dev-shm-usage","--mute-audio","--autoplay-policy=no-user-gesture-required"]});
     const page=await browser.newPage(),errors=[];
     page.on("pageerror",error=>errors.push(error.message));
+    await page.evaluateOnNewDocument(()=>{
+      const Native=window.AudioWorkletNode;window.__sourceNodes=0;
+      window.AudioWorkletNode=class extends Native{constructor(ctx,name,options){super(ctx,name,options);if(name==="audio-lab-source-pcm")window.__sourceNodes++;}};
+    });
     let ready=false;
     for(let i=0;i<30&&!ready;i++){
       try{ready=(await page.goto(`http://127.0.0.1:${port}/app/`))?.ok();}catch{}
@@ -57,6 +61,23 @@ test("file-backed audio can switch progressive/native routes without losing its 
       document.querySelector("#status").textContent.includes("長尺逐次再生"),{timeout:30000});
     const progressive=await page.$eval("#source-wave-position",element=>element.textContent);
     assert.ok(Math.abs(parseFloat(progressive)-3)<.03,progressive);
+    await page.click("#play");
+    await page.waitForFunction(()=>document.querySelector("#transport-state").dataset.running==="true"&&!document.querySelector("#pause").disabled);
+    const beforeMix=await page.evaluate(()=>({nodes:window.__sourceNodes,frame:Number(document.querySelector("#seek").value)}));
+    await page.focus("#wet");
+    await page.$eval("#wet",el=>{el.value="25";el.dispatchEvent(new Event("input"));});
+    await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("25.000%"));
+    assert.equal(await page.$eval("#wet",el=>document.activeElement===el),true,"apply while editing");
+    await page.select("#solo","dry");
+    await page.select("#solo","wet");
+    await page.select("#solo","mix");
+    await page.waitForFunction(frame=>Number(document.querySelector("#seek").value)>frame+1024,{},beforeMix.frame);
+    const afterMix=await page.evaluate(()=>({nodes:window.__sourceNodes,running:document.querySelector("#transport-state").dataset.running,solo:document.querySelector("#solo").value}));
+    assert.deepEqual(afterMix,{nodes:beforeMix.nodes,running:"true",solo:"mix"},"natural live Mix/Solo must not rebuild the source bridge");
+    await page.click("#pause");
+    await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止");
+    await page.$eval("#seek",el=>{el.value=String(3*44100);el.dispatchEvent(new Event("input"));el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>Math.abs(parseFloat(document.querySelector("#source-wave-position").textContent)-3)<.03&&!document.querySelector("#play").disabled);
 
     await page.$eval("#ir-length",element=>{element.value="0.1";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("準備済み")&&

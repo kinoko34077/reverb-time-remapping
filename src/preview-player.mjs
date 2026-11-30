@@ -203,7 +203,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       Math.max(0,ctx.currentTime-outputTime);
     history.offset=Math.min(history.buffer.duration,history.offset+elapsed);
     history.started=true;history.startedAt=ctx.currentTime;
-    if(history.offset>=history.buffer.duration||history.wetGain<=0)return;
+    if(history.offset>=history.buffer.duration)return;
     const node=ctx.createBufferSource(),gainNode=ctx.createGain();
     node.buffer=history.buffer;gainNode.gain.value=history.wetGain;
     node.connect(gainNode);gainNode.connect(destination);
@@ -435,16 +435,24 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   async function configureAxis(name,config){await cancelWaveGesture(name);ensure();if(!current?.configure)throw Error("この方式は独立軸を使用しません");return current.configure(name,config);}
   function setCalibration(mode){if(!current?.setCalibration)return false;return current.setCalibration(mode);}
+  function setLiveMix(mix,solo){
+    if(!currentGraph)return false;
+    currentGraph.setMix(mix,solo);
+    // The active player's snapshot owns its applied mix. A subsequent
+    // history rebuild must not reuse the old selection's mix or solo.
+    currentSignal={...currentSignal,mix,solo};
+    if(currentHistory){
+      currentHistory.wetGain=wetAmount(mix,solo)*(currentSignal.wetCalibrationScale??1);
+      // Muting a restored tail must not stop its time or discard the
+      // already-excited contribution. Keep the history node running.
+      currentHistory.gainNode?.gain.setTargetAtTime(currentHistory.wetGain,ctx.currentTime,.005);
+    }
+    return true;
+  }
   function setMix(mix,solo){
     if(currentSignal?.mode==="signed-mix"&&currentSignal.source?.setMix)
       return currentSignal.source.setMix(mix,solo);
-    if(currentGraph){currentGraph.setMix(mix,solo);if(currentHistory)
-        currentHistory.wetGain=wetAmount(mix,solo)*(currentSignal?.wetCalibrationScale??1);
-      if(currentHistory?.gainNode&&currentHistory.wetGain>0)
-        currentHistory.gainNode.gain.setTargetAtTime(currentHistory.wetGain,ctx.currentTime,.005);
-      else if(currentHistory?.gainNode)stopHistory(currentHistory);
-      else if(currentHistory?.wetGain>0&&currentHistory.started)startHistory(currentHistory,route,currentHistory.startedAt);
-      return true;}
+    if(setLiveMix(mix,solo))return true;
     if(!current?.setMix)return false;current.setMix(mix,solo);return true;
   }
   function setVolume(value){
@@ -463,7 +471,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     for(const analyser of outputAnalysers)analyser.disconnect();analysisMute.disconnect();
   }
   function isWaveGestureActive(name){return waveGestures.has(name);}
-  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setCalibration,setVolume,
+  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,
     isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,dispose,
     get state(){return {position,running,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

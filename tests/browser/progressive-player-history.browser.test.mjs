@@ -98,9 +98,18 @@ test("progressive replacement and resume restore convolution at the final transp
       const calibratedHistoryGainBefore=historyGains.at(-1)?.value;
       player.setMix(.25,"mix");
       const calibratedHistoryGainAfter=historyGainUpdates.at(-1);
+      const historyStartCount=historyStarts.length,bridgeCount=bridges.length;
+      player.setLiveMix(.25,"dry");
+      const mutedTail=historyGainUpdates.at(-1);
+      player.setLiveMix(.25,"wet");
+      const restoredTail=historyGainUpdates.at(-1);
+      const liveMixKeptHistory=historyStarts.length===historyStartCount&&bridges.length===bridgeCount;
+      await player.pause();await player.play();
+      const resumedTailGain=historyGains.at(-1)?.value;
       const result={restored,seekTargets,playingDuringRestore,historyStarts,replacementFrame,pauseFrame,readsBeforeResume,
         readsAfterResume,bridgesBeforePause:beforePause,bridgesAfterResume:afterResume,resumeHistoryFrame,
-        resumedFrame,stopMutedBeforeReplacement,stoppedFrame,calibratedHistoryGainBefore,calibratedHistoryGainAfter};
+        resumedFrame,stopMutedBeforeReplacement,stoppedFrame,calibratedHistoryGainBefore,calibratedHistoryGainAfter,
+        mutedTail,restoredTail,liveMixKeptHistory,resumedTailGain};
       player.dispose();await ctx.close();return result;
     });
     assert.ok(result.replacementFrame>0,JSON.stringify(result));
@@ -117,5 +126,9 @@ test("progressive replacement and resume restore convolution at the final transp
     assert.equal(result.stoppedFrame,0,JSON.stringify(result));
     assert.ok(Math.abs(result.calibratedHistoryGainBefore-1.5)<1e-6,JSON.stringify(result));
     assert.ok(Math.abs(result.calibratedHistoryGainAfter-.75)<1e-6,JSON.stringify(result));
+    assert.equal(result.mutedTail,0);
+    assert.equal(result.restoredTail,3);
+    assert.equal(result.liveMixKeptHistory,true);
+    assert.equal(result.resumedTailGain,3);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

@@ -489,17 +489,32 @@ for(const slot of ["a","b"]){
   $("ab-listen-"+slot).onclick=()=>run(()=>choose(abModes[slot]));
 }
 let wetApplyRequested=false;
+function applyLiveMix(){
+  // Only an applied live graph with fixed natural/IR calibration can
+  // update directly. Finite/signed readers and optional Normal calibration
+  // retain their existing preparation/measurement path.
+  if(!session?.progressive||busy||mode!==appliedMode||
+     !["normal","ir-window","ir-spectral"].includes(appliedMode)||
+     (appliedMode==="normal"&&$("normal-calibration").value!=="natural"))
+    return false;
+  if(!player?.setLiveMix(binding.value,$("solo").value))return false;
+  wetApplyRequested=false;clearTimeout(wetApplyTimer);wetApplyTimer=null;
+  message("適用: "+appliedMode+" / Wet "+(binding.value*100).toFixed(3)+"%");
+  return true;
+}
 function scheduleWetApply(){
   if(!session)return;
   wetApplyRequested=true;
   clearTimeout(wetApplyTimer);
   wetApplyTimer=null;
+  if(applyLiveMix())return;
   if(document.activeElement===$("wet"))return;
   wetApplyTimer=setTimeout(()=>{wetApplyTimer=null;flushWetApply();},120);
 }
 function flushWetApply(){
-  if(document.activeElement===$("wet"))return;
   if(!wetApplyRequested||busy||!session)return;
+  if(applyLiveMix())return;
+  if(document.activeElement===$("wet"))return;
   wetApplyRequested=false;
   void run(()=>choose(mode));
 }
@@ -763,7 +778,7 @@ $("master-volume").oninput=()=>{
   $("master-volume-value").textContent=value.toFixed(1).replace(/\.0$/,"")+"%";
   player?.setVolume(value/100);
 };
-$("solo").onchange=()=>run(()=>choose(mode));
+$("solo").onchange=()=>{if(!applyLiveMix())void run(()=>choose(mode));};
 $("normal-calibration").onchange=()=>{
   if(mode==="normal")void run(()=>choose(mode));
   else $("normal-calibration-applied").textContent="Normal選択時に同一音源を計測";

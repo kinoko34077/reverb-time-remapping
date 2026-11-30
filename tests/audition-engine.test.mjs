@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import {createAuditionEngine} from "../src/audition/engine.mjs";
 import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 
-function harness(){
+function harness({progressive=false}={}){
   const routes=[],bundles=[],gates=[];
   const makeBundle=settings=>{
     const bundle={timeline:createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000}),
-      source:{sampleRate:48000,frames:48000},ir:{sampleRate:48000,frames:4800},series:{},disposed:false,
+      source:{sampleRate:48000,frames:48000},ir:{sampleRate:48000,frames:4800},series:{ir:{pcm:{sampleRate:48000,channels:[Float32Array.from({length:4800},(_,i)=>.5*Math.sin(2*Math.PI*750*i/48000))]},domain:"ir",origin:0}},progressive,disposed:false,
       async createRoute(mix,notify){
         const player={state:{position:0,running:false},disposed:false,volume:mix.gain,
-          setVolume(v){this.volume=v;},async seek(frame){this.state.position=frame;notify(this.state);},
+          setVolume(v){this.volume=v;},setLiveMix(wet,solo){if(!progressive)return false;this.liveMix={wet,solo};return true;},async seek(frame){this.state.position=frame;notify(this.state);},
           async play(){this.state.running=true;notify(this.state);return true;},
           async pause(){this.state.running=false;notify(this.state);},
           async stop(){this.state={position:0,running:false};notify(this.state);},
@@ -73,5 +73,29 @@ test("cancel drops late material and retains the active route",async()=>{
   try{await e.transport.play();const p=e.materials.selectSource({kind:"saw"});await tick();
     e.cancel();gates.shift()();assert.equal((await p).status,"superseded");
     assert.equal(e.getState().requested.materials.source.kind,"piano-like");assert.equal(routes[0].disposed,false);
+  }finally{await e.dispose();}
+});
+
+test("continuous wet applies only to live route, without replacing candidate",async()=>{
+  for(const progressive of [false,true]){
+    const {engine:e,bundles,routes}=harness({progressive});
+    try{await e.transport.play();assert.equal(e.capabilities().liveWet,progressive);
+      const first=await e.mix.setWetLive(.25);assert.equal(first.status,progressive?"accepted":"unsupported");
+      assert.equal(e.getState().requested.mix.wet,progressive?.25:.5);assert.equal(e.getState().applied.mix.wet,progressive?.25:.5);
+      if(progressive){await e.mix.setWetLive(.8);assert.deepEqual(routes[0].liveMix,{wet:.8,solo:"mix"});}
+      assert.equal(bundles.length,1);assert.equal(routes.length,1);assert.equal(routes[0].disposed,false);
+    }finally{await e.dispose();}
+  }
+});
+test("bounded spectrogram uses applied PCM and matches spectrum measurement",async()=>{
+  const {engine:e}=harness();try{await e.transport.play();
+    const r=await e.analysis.readSpectrogram({series:"ir",start:0,end:4800,columns:8,columnStart:2,columnCount:3});
+    assert.equal(r.status,"accepted");assert.equal(r.data.results.length,3);assert.equal(r.data.columnStart,2);
+    for(const [i,result] of r.data.results.entries()){
+      assert.equal(result.centerFrame,1500+i*600);const s=await e.analysis.readSpectrum({series:"ir",centerFrame:result.centerFrame});
+      assert.deepEqual(result.db,s.data.db);assert.ok(Math.abs(result.db[32]+6.02)<.05);
+    }
+    assert.equal((await e.analysis.readSpectrogram({series:"ir",start:0,end:4800,columns:8,columnCount:5})).status,"failed");
+    assert.equal((await e.analysis.readSpectrogram({series:"ir",start:0,end:4801,columns:8})).status,"failed");
   }finally{await e.dispose();}
 });

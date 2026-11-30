@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
+import {wetPanTarget} from "./wet-pan-target.mjs";
 
 test("three-minute stereo MP3 remains seekable across progressive modes",async()=>{
   const port=18767;
@@ -212,9 +213,10 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
         max:Number(document.querySelector("#wet-seek").max),position:document.querySelector("#wet-position").textContent,
         status:document.querySelector("#status").textContent}))));});
     const wetCanvas=await page.$("#wet-wave-detail");await wetCanvas.evaluate(element=>element.scrollIntoView({block:"center"}));
-    const wetRect=await wetCanvas.boundingBox(),dragFrom=wetRect.x+wetRect.width/2,dragY=wetRect.y+wetRect.height/2;
+    const {x:dragFrom,y:dragY}=await wetPanTarget(page,{preferred:.5,min:.2,max:.85});
     const sourceBeforeWaveDrag=Number(await page.$eval("#source-seek",element=>element.value));
     await page.mouse.move(dragFrom,dragY);await page.mouse.down();
+    assert.equal(await page.$eval("#wet-wave-detail-wrap",el=>el.dataset.interaction),"pan");
     await page.mouse.move(dragFrom-16,dragY,{steps:3});await page.mouse.up();
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)>frame,
       {timeout:30000},tailStart);
@@ -236,8 +238,9 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
       })))}; errors=${JSON.stringify(errors.slice(-5))}`);});
     const mobileWetCanvas=await page.$("#wet-wave-detail");
     await mobileWetCanvas.evaluate(element=>element.scrollIntoView({block:"center"}));
-    const touchRect=await mobileWetCanvas.boundingBox(),wetBeforeTouch=Number(await page.$eval("#wet-seek",element=>element.value));
-    await page.touchscreen.tap(touchRect.x+touchRect.width*.75,touchRect.y+touchRect.height/2);
+    const touch=await wetPanTarget(page,{preferred:.75,min:.58,max:.93});
+    const wetBeforeTouch=Number(await page.$eval("#wet-seek",element=>element.value));
+    await page.touchscreen.tap(touch.x,touch.y);
     await page.waitForFunction(frame=>Number(document.querySelector("#wet-seek").value)>frame,
       {timeout:30000},wetBeforeTouch);
     assert.equal(Number(await page.$eval("#source-seek",element=>element.value)),sourceBeforeWaveDrag);
@@ -259,8 +262,8 @@ test("three-minute stereo MP3 remains seekable across progressive modes",async()
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
     await page.$eval("#wet-range-end",element=>{element.value="150";element.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>document.querySelector("#status").textContent==="wet の反復区間を適用");
-    const beyondLoop=await page.$("#wet-wave-detail"),beyondLoopRect=await beyondLoop.boundingBox();
-    await page.touchscreen.tap(beyondLoopRect.x+beyondLoopRect.width*.95,beyondLoopRect.y+beyondLoopRect.height/2);
+    const beyondLoop=await wetPanTarget(page,{preferred:.95,min:.6,max:.95});
+    await page.touchscreen.tap(beyondLoop.x,beyondLoop.y);
     await page.waitForFunction(boundary=>Number(document.querySelector("#wet-seek").value)>boundary,
       {timeout:30000},Math.round(150*44100));
     await page.$eval("#wet-range-end",(element,value)=>{element.value=String(value);element.dispatchEvent(new Event("change"));},wetTailRange.end);

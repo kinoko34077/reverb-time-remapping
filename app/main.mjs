@@ -10,6 +10,7 @@ import {createIRWaveView} from "./ir-wave-view.mjs";
 import {spectralSelection,editSpectralSelection} from "./ir-selection.mjs";
 import {routeFactors,routeFromFactors,restoreWetRoute} from "./operation-route.mjs";
 import {createWetWaveView} from "./wet-wave-view.mjs";
+import {editAxisRange} from "./axis-range.mjs";
 import {createOutputSpectrumView} from "./output-spectrum-view.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../src/progressive-material.mjs";
 import {createProgressiveSession} from "../src/progressive-session.mjs";
@@ -59,7 +60,12 @@ const wave=createSourceWaveView({
 });
 const wetWave=createWetWaveView({
   getFrame:()=>player?.state.axes?.wet?.frame??0,
+  getRange:()=>isScrubMode(appliedMode)?player?.state.axes?.wet:null,
   onSeek:frame=>{if(!session)return;pendingWetWave={session,mode:appliedMode,frame};pumpWetWave();},
+  onRange:(edge,frame)=>{
+    if(!session||!isScrubMode(appliedMode))return;
+    pendingWetWave={session,mode:appliedMode,edge,frame};pumpWetWave();
+  },
   onGestureState:active=>{if(active)player?.beginWaveGesture("wet");},
   onScrubMotion:(speed,phase,frame)=>{
     if(!session)return;
@@ -136,6 +142,18 @@ function showIRWaveSelection(requested=false){
     (range.end/rate*1000).toFixed(3)+" ms"+inactive+(requested?"（要求）":"");
   irWave.refresh(true);
 }
+async function applyWaveRange(name,edge,frame,length){
+  const current=player.state.axes?.[name];
+  if(!current)return;
+  const next=editAxisRange(current,edge,frame,length);
+  await player.configureAxis(name,next);
+  const axis=player.state.axes?.[name];
+  if(!axis)return;
+  const seconds=value=>((activeTimeline?.start??session.interval.start)+value)/session.sampleRate;
+  $(name+"-range-start").value=String(seconds(axis.rangeStartFrame));
+  $(name+"-range-end").value=String(seconds(axis.rangeEndFrame));
+  showAxes(player.state.axes);
+}
 function pumpWave(){
   if(waveSeekWork||!pendingWave)return;
   const job=pendingWave;pendingWave=null;
@@ -154,16 +172,7 @@ function pumpWave(){
   if(busy){waveSeekWork=false;pendingWave=job;return;}
   void run(async()=>{
     if(job.edge){
-      const current=player.state.axes.source;
-      const axisLength=activeTimeline?.length??session.length;
-      const frame=Math.min(axisLength,Math.max(0,job.frame));
-      const start=job.edge==="a"?Math.min(frame,axisLength-1):Math.max(0,Math.min(current.rangeStartFrame,frame-1));
-      const end=job.edge==="b"?Math.max(1,frame):Math.min(axisLength,Math.max(current.rangeEndFrame,start+1));
-      await player.configureAxis("source",{rangeStartFrame:start,rangeEndFrame:end});
-      const axis=player.state.axes.source;
-      $("source-range-start").value=String(((activeTimeline?.start??session.interval.start)+axis.rangeStartFrame)/session.sampleRate);
-      $("source-range-end").value=String(((activeTimeline?.start??session.interval.start)+axis.rangeEndFrame)/session.sampleRate);
-      showAxes(player.state.axes);
+      await applyWaveRange("source",job.edge,job.frame,Number($("source-seek").max)+1);
     }else if(isScrubMode(job.mode)){await player.configureAxis("source",{frame:job.frame});showAxes(player.state.axes);}
     else await player.seek(job.frame);
     show(player.state.position);
@@ -187,7 +196,11 @@ function pumpWetWave(){
   if(busy){wetWaveSeekWork=false;pendingWetWave=job;return;}
   void run(async()=>{
     if(job.session!==session||job.mode!==appliedMode)return;
-    await player.configureAxis("wet",{frame:job.frame});
+    if(job.edge){
+      const signal=player.state.wetSignal;
+      const length=signal?.sourceFrames??signal?.channels?.[0]?.length??0;
+      await applyWaveRange("wet",job.edge,job.frame,length);
+    }else await player.configureAxis("wet",{frame:job.frame});
     showAxes(player.state.axes);show(player.state.position);
   }).finally(()=>{wetWaveSeekWork=false;wetWave.commit();pumpWetWave();});
 }

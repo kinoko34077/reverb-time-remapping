@@ -173,8 +173,8 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
   function canLiveMix(next=mix){
-    return !!(active&&!pending&&!controller&&active.settings===requested&&active.bundle.progressive&&
-      active.settings.placement.frames>=0&&["normal","ir-window"].includes(active.settings.strategy)&&
+    return !!(active&&!pending&&!controller&&active.settings===requested&&
+      (active.bundle.liveMix??(active.bundle.progressive&&active.settings.placement.frames>=0&&["normal","ir-window"].includes(active.settings.strategy)))&&
       next.calibration==="natural"&&active.mix.calibration==="natural"&&typeof active.player.setLiveMix==="function");
   }
   function updateMix(patch,{liveOnly=false}={}){
@@ -278,7 +278,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     targets:["ir"],strategies:["normal","reverse","ir-window","ir-spectral"],positionDomain:"comparison",
     sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,background:false,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&requested.strategy!=="reverse",
-    series:Object.keys(active?.bundle.series??{}),finiteMix:"candidate",progressiveMix:"live-natural-positive",
+    series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
   function save(slot){

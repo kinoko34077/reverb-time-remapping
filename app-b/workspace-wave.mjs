@@ -7,7 +7,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   const canvas=root.querySelector("[data-overview]"),position=root.querySelector("[data-position]"),
     range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]"),
     overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]"),overviewActions=root.querySelector("[data-overview-actions]");
-  let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null,deferred=false;
+  let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null,deferred=false,seriesName=null;
   const setOverviewStatus=text=>{if(overviewStatus)overviewStatus.textContent=text;};
   const paint=(redraw=false)=>{
     if(!reader||disposed||!canvas.clientWidth)return;
@@ -119,10 +119,20 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   }
   if(overviewAction)overviewAction.onclick=()=>startOverview();
   function setSeries(next,name=series){
-    if(!next||next.seriesRevision===revision)return;
+    if(!next){
+      if(!metadata)return;
+      finishMove(false);reader=null;metadata=null;revision=-1;seriesName=null;work=null;dragRange=null;onRangeCancel();
+      editor?.setSource(null,48000);
+      if(overviewAction)overviewAction.hidden=true;
+      if(overviewActions)overviewActions.hidden=true;
+      canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);canvas.dataset.ready="0";
+      range.hidden=true;position.hidden=true;if(moveHandle)moveHandle.hidden=true;
+      return;
+    }
+    if(next.seriesRevision===revision&&name===seriesName)return;
     finishMove(false);
     if(dragRange){dragRange=null;onRangeCancel();}
-    revision=next.seriesRevision;metadata=next;
+    revision=next.seriesRevision;metadata=next;seriesName=name;position.hidden=false;
     deferred=!!overviewAction&&next.bounded&&name==="wet";
     center=deferred?Math.max(0,Math.min(next.frames-1,Math.round(getFrame()))):Math.floor(next.frames/2);
     const candidate={sourceFrames:next.frames,windowFrames:65536,maxReadFrames:65536,async read(start,count){
@@ -145,5 +155,5 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   canvas.addEventListener("keydown",e=>{if(!metadata||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
     e.preventDefault();seek(e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail?center:getFrame())+(e.key==="ArrowLeft"?-1:1)*Math.max(1,Math.round(metadata.frames/100)));});
   const observer=new ResizeObserver(()=>{paint(true);editor?.refresh(true);});observer.observe(root);
-  return {setSeries,refresh(){paint();editor?.refresh();},dispose(){finishMove(false);disposed=true;reader=null;observer.disconnect();editor?.setSource(null,48000);}};
+  return {setSeries,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));editor.refresh(true);paint();},refresh(){paint();editor?.refresh();},dispose(){finishMove(false);disposed=true;reader=null;observer.disconnect();editor?.setSource(null,48000);}};
 }

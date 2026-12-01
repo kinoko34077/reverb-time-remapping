@@ -3,6 +3,7 @@ import {editAxisRange} from "../src/axis-range.mjs";
 import {spectralSelection,editSharedIRSelection} from "../src/ir-selection.mjs";
 import {createSpectrumPlot} from "../ui/spectrum-plot.mjs";
 import {createMaterialSpectrogramView} from "../ui/material-spectrogram-view.mjs";
+import {createDigitWheelPicker} from "../shared/fw/digit-wheel-picker.mjs";
 
 // The view owns focus, disclosure, drafts and graph viewport only.
 // Every audio action and measurement is requested through the engine API.
@@ -19,11 +20,11 @@ export function mountAuditionWorkspace(root,engine){
 <div class="control-row"><button data-zoom-out aria-label="原音縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="原音拡大">＋</button><button data-action="source-here">再生位置へ</button><button data-action="source-view" aria-pressed="false">表示移動</button></div></details></div></section>
 <section class="reverb"><div class="control-row"><strong>残響時間</strong><label>対象 <select data-reverb-target aria-label="残響操作対象"><option value="ir">IR</option><option value="wet">合成済みWet</option><option value="contribution" disabled>発生済み寄与</option></select></label><span class="grow"></span><output data-target>現在入力へのIR</output></div>
 <div class="control-row"><button data-action="full-range">全範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
-<div class="control-row" data-time-controls><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step=".01"> ×</label><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>位置 <input data-reference type="number" min="0" step=".001"> s</label></div>
+<div class="control-row" data-time-controls><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step="any"> ×</label><button data-digit-for="rate" type="button" aria-label="速度の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>位置 <input data-reference type="number" min="0" step="any"> s</label><button data-digit-for="reference" type="button" aria-label="位置の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button></div>
 <div data-ir-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="IR全体波形"></canvas><span data-range hidden></span><i data-position></i><button type="button" data-range-move role="slider" aria-label="IR範囲を幅を保って移動" hidden>↔</button></div>
 <div class="control-row" data-overview-actions hidden><button type="button" data-build-overview hidden>全体波形を計算</button><small data-overview-status></small></div>
 <div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="IR拡大波形"></canvas><span data-edge-a class="edge">開始</span><span data-edge-b class="edge">終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
-<div class="control-row"><button data-action="viewport" aria-pressed="false">表示移動</button><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step=".001" min="0"> s</label><label class="compact">終了 <input data-end type="number" step=".001" min="0"> s</label></div></div>
+<div class="control-row"><button data-action="viewport" aria-pressed="false">表示移動</button><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step="any" min="0"> s</label><button data-digit-for="start" type="button" aria-label="開始の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button><label class="compact">終了 <input data-end type="number" step="any" min="0"> s</label><button data-digit-for="end" type="button" aria-label="終了の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button></div></div>
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
 <section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output><small data-wet-mode></small></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label><div class="control-row" aria-label="保護後出力ピーク"><small>出力ピーク L/R</small><output data-output-level>—</output></div></section>
 <details class="analysis"><summary>スペクトラム</summary><label>計測対象 <select data-analysis-target><option value="material">Dry / Wet 素材</option><option value="output">保護後出力</option></select></label><small data-analysis-basis>出力の実測とは別</small><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
@@ -148,6 +149,39 @@ export function mountAuditionWorkspace(root,engine){
     }finally{measuring=false;}
   }
   const setField=(el,value)=>{if(document.activeElement!==el)el.value=String(value);};
+  const timePrecision=sr=>Math.max(3,Math.ceil(Math.log10(sr)));
+  const frameSeconds=(frame,sr)=>(frame/sr).toFixed(timePrecision(sr));
+  // The shared wheel reports digit changes. Keep them as a local draft
+  // until Done, rather than generating a convolution for every wheel tick.
+  let digitDraft=null;
+  const digitFields={rate:"速度 (×)",reference:"位置 (s)",start:"開始 (s)",end:"終了 (s)"};
+  const wheel=createDigitWheelPicker({document:root.ownerDocument,root,onValue:(key,value)=>{
+    if(!digitDraft||digitDraft.key!==key||!Number.isFinite(value))return false;
+    if(value<digitDraft.min||value>digitDraft.max)return false;
+    digitDraft.value=value;return true;
+  }});
+  for(const button of root.querySelectorAll("[data-digit-for]"))button.onclick=()=>{
+    const key=button.dataset.digitFor,m=targetMaterial(),r=currentRange();
+    if(!m||!editable()||((key==="start"||key==="end")&&!r))return;
+    const sr=m.sampleRate,limit=engine.capabilities().rateLimit;
+    const signed=key==="rate",max=signed?limit:(key==="reference"?m.frames-1:m.frames)/sr;
+    const min=signed?-limit:0,precision=signed?3:timePrecision(sr);
+    const value=signed?rate():key==="start"?r.start/sr:key==="end"?r.end/sr:
+      wetMode()?(state.transport.wet?.frame??0)/sr:(state.requested.materials.spectral.reference??state.applied?.spectral?.startFrame??r?.start??0)/sr;
+    const highest=Math.max(0,Math.floor(Math.log10(Math.max(1,max))));
+    const places=Array.from({length:highest+precision+1},(_,i)=>highest-i);
+    const rounded=Number(value.toFixed(precision));
+    digitDraft={key,value:rounded,min,max,axis:targetAxis(),revision:engine.analysis.describe(targetAxis())?.seriesRevision,settings:state.requested.materials.strategy,changed:false};
+    wheel.open({key,label:digitFields[key],value:rounded,places,signed,trigger:button});
+  };
+  const overlay=root.querySelector("#vr-wheel-overlay");
+  overlay.querySelector("[data-wheel-done]").addEventListener("click",()=>{
+    if(wheel.isOpen()||!digitDraft)return;
+    const draft=digitDraft;digitDraft=null;
+    if(!editable()||draft.axis!==targetAxis()||draft.revision!==engine.analysis.describe(targetAxis())?.seriesRevision||draft.settings!==state.requested.materials.strategy)return;
+    const el=$("[data-"+draft.key+"]");
+    el.value=String(draft.value);el.dispatchEvent(new Event("change"));
+  });
   function renderGeneratedParameters(){
     for(const [which,key,name] of [["source","seconds","source-duration"],["source","frequency","source-frequency"],["ir","seconds","ir-duration"]]){
       const spec=engine.materials.describeParameters(which)?.[key],el=$("[data-"+name+"]");
@@ -169,6 +203,7 @@ export function mountAuditionWorkspace(root,engine){
     const caps=engine.capabilities(),limit=caps.rateLimit;
     for(const name of ["full-range","reverse","freeze","forward","unit-rate"])action(name).disabled=!editable();
     for(const name of ["rate","boundary","reference"])$("[data-"+name+"]").disabled=!editable();
+    for(const el of root.querySelectorAll("[data-digit-for]"))el.disabled=!editable()||(["start","end"].includes(el.dataset.digitFor)&&!currentRange());
     const target=$("[data-reverb-target]"),wetRequested=["wet-buffer","wet-spectral"].includes(s.strategy);
     target.querySelector('[value="wet"]').disabled=!caps.targets.includes("wet")||m.calibration!=="natural";
     target.value=s.strategy==="integrated-reference"?"contribution":wetRequested?"wet":"ir";
@@ -177,7 +212,7 @@ export function mountAuditionWorkspace(root,engine){
     const w=state.transport.wet;
     setField($("[data-rate]"),rate());setField($("[data-boundary]"),wetMode()?(w?.repeat?w.loopStyle:"zero"):spectral?s.spectral.boundary:"zero");
     action("freeze").setAttribute("aria-pressed",String(rate()===0));
-    if(a)setField($("[data-reference]"),(wetMode()?(w?.frame??0)/a.timeline.sampleRate:(spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0))/a.ir.sampleRate).toFixed(3));
+    if(a)setField($("[data-reference]"),wetMode()?frameSeconds(w?.frame??0,a.timeline.sampleRate):frameSeconds(spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0),a.ir.sampleRate));
     $("[data-capability]").textContent=wetMode()?(targetMaterial()?.bounded?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない"):s.strategy==="integrated-reference"?"有限スケジュールの事前計算 · 実時間T3は未接続":s.strategy==="reverse"?"逆配置中 · 通常のIR操作は詳細で切替":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
@@ -189,7 +224,7 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-t3-status]").textContent=tr?"適用済み: "+tr.history.excitations+" 寄与 · "+tr.algorithm:!caps.integratedReference?"有限素材が必要":m.calibration!=="natural"?"自然音量を選択":"未適用";
     const range=currentRange();
     for(const el of [$("[data-start]"),$("[data-end]")])el.disabled=!range;
-    if(range){setField($("[data-start]"),(range.start/range.sampleRate).toFixed(3));setField($("[data-end]"),(range.end/range.sampleRate).toFixed(3));}
+    if(range){setField($("[data-start]"),frameSeconds(range.start,range.sampleRate));setField($("[data-end]"),frameSeconds(range.end,range.sampleRate));}
     $("[data-range-label]").textContent=range?((range.end-range.start)/range.sampleRate).toFixed(3)+" s":wetMode()?"全Wet":"全IR";
     const pending=state.pending.includes("preparation");
     $("[data-status]").textContent=state.error?.reason??(pending?"準備中 · 現在の音を維持":a?(state.transport.running?"再生中":"準備済み"):"未準備");
@@ -276,5 +311,5 @@ export function mountAuditionWorkspace(root,engine){
   let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;observeOutput();void analyze();}raf=requestAnimationFrame(frame);}
   raf=requestAnimationFrame(frame);
   const unsubscribe=engine.subscribe(render);
-  return {dispose(){dead=true;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};
+  return {dispose(){dead=true;wheel.close();digitDraft=null;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};
 }

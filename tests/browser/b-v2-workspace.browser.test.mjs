@@ -33,7 +33,8 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
     // Use a short real kernel to verify finite IR time rendering, not a
     // simulated rate flag or the unrelated contribution-age Freeze.
-    await page.evaluate(async()=>{const r=await fixtureEngine.materials.setIRParams({seconds:.08});if(r.status!=="accepted")throw Error(JSON.stringify(r));});
+    await page.$eval("[data-ir-duration]",e=>{e.value=".08";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.ir.frames===3840,{timeout:30000});
     await page.$eval("[data-rate]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
     const spectral=await page.evaluate(()=>({applied:fixtureEngine.getState().applied.spectral,ir:fixtureEngine.analysis.describe("reconstructed-ir")}));
@@ -69,6 +70,12 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     // of the source transport. No finite IR rerender or T3 claim.
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="sine",{timeout:30000});
+    await page.$eval("[data-source-duration]",e=>{e.value="3";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.source.frames===144000,{timeout:30000});
+    await page.$eval("[data-source-frequency]",e=>{e.value="440";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.materials.source.params.frequency===440,{timeout:30000});
+    const material=await page.evaluate(()=>fixtureEngine.materials.describeParameters("source"));
+    assert.equal(material.seconds.value,3);assert.equal(material.frequency.value,440);
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
     await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-overview]").getAttribute("aria-label")==="合成済みWet全体波形");
@@ -163,6 +170,21 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
       await page.setViewport({width,height});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     }
     await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    const loaded=await page.evaluate(async()=>{
+      const response=await fetch("/tests/fixtures/three-minute-stereo-44k.mp3");
+      const result=await fixtureEngine.materials.selectSource({file:new File([await response.blob()],"long.mp3",{type:"audio/mpeg"})});
+      return result.status;
+    });
+    assert.equal(loaded,"accepted");
+    await page.waitForFunction(()=>document.querySelector("[data-source-duration-row]").hidden);
+    await page.select("[data-reverb-target]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
+    await page.waitForFunction(()=>!document.querySelector("[data-overview-actions]").hidden);
+    const deferred=await page.evaluate(()=>({ready:document.querySelector("[data-ir-wave] [data-overview]").dataset.ready,
+      status:document.querySelector("[data-overview-status]").textContent,frames:fixtureEngine.analysis.describe("wet").frames,
+      basis:fixtureEngine.analysis.describe("wet").basis}));
+    assert.equal(deferred.ready,"0");assert.match(deferred.status,/全体未計算/);
+    assert.equal(deferred.basis,"constructed-wet");assert.ok(deferred.frames>3*60*40000);
     assert.deepEqual(errors,[]);await page.evaluate(async()=>{fixtureView.dispose();await fixtureEngine.dispose();});
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

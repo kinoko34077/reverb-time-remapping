@@ -84,6 +84,23 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.click('[data-action="play"]');
     await page.waitForFunction(p=>fixtureEngine.getState().transport.position.frame>p+3000,{},held.source);
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    await page.waitForFunction(()=>{
+      const r=fixtureEngine.analysis.readOutput({spectrum:true});
+      return r.status==="accepted"&&r.data.levels.some(c=>c.rms>.001);
+    });
+    const actual=await page.evaluate(()=>{
+      const r=fixtureEngine.analysis.readOutput({spectrum:true}),s=r.data.spectrum;
+      const bin=hz=>s.db[Math.round(hz/s.binHz)];
+      return {basis:r.data.basis,levels:r.data.levels,aggregation:s.aggregation,carrier:bin(440),octave:bin(880),frames:r.data.frames};
+    });
+    assert.equal(actual.basis,"post-protection-webaudio");assert.equal(actual.aggregation,"channel-max");
+    assert.equal(actual.levels.length,2);assert.equal(actual.frames,2048);
+    assert.ok(actual.levels.every(c=>c.peak<=.901),JSON.stringify(actual));
+    assert.ok(Number.isFinite(actual.carrier)&&actual.carrier>actual.octave+5,JSON.stringify(actual));
+    await page.$eval(".analysis",e=>e.open=true);
+    await page.select("[data-analysis-target]","output");
+    await page.waitForFunction(()=>document.querySelector("[data-analysis-basis]").textContent.includes("保護後WebAudio出力")&&document.querySelector("[data-output-level]").textContent.includes("dBFS"));
+    await page.$eval(".analysis",e=>e.open=false);
     await page.$eval("[data-wet]",e=>{e.value="61";e.dispatchEvent(new Event("input"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.61);
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {renderIntegratedContinuous} from "../src/integrated-continuous.mjs";
+import {renderIntegratedContinuous,createIntegratedContinuousStream} from "../src/integrated-continuous.mjs";
 import {renderIntegratedRaw} from "../src/integrated-raw.mjs";
 import {validateContributionSchedule,renderContributionSchedule,createContributionReferenceSession} from "../src/integrated-reference-session.mjs";
 
@@ -84,4 +84,56 @@ test("finite T3 schedule preserves signed coordinates, explicit excitation cutof
   assert.throws(()=>validateContributionSchedule({...schedule,outputFrames:512,holdStart:1,holdEnd:2},{sourceFrames:4096,sampleRate,delay}),/cover/);
   assert.throws(()=>validateContributionSchedule({...schedule,sampleRate:44100},{sourceFrames:4096,sampleRate,delay}),/schedule/);
   assert.throws(()=>createContributionReferenceSession(x,h,schedule,{...wet,origin:0},{delay}),/coordinates/);
+});
+
+test("incremental T3 matches finite phase history with fixed causal latency across arbitrary blocks",()=>{
+  const h=pcm([Array.from({length:4096},(_,i)=>.2*Math.sin(2*Math.PI*750*i/sampleRate)),
+    Array.from({length:4096},(_,i)=>.18*Math.sin(2*Math.PI*1125*i/sampleRate+.3))]);
+  const n=8192,clock=Float64Array.from({length:n},(_,i)=>i<1024?i:i<4096?1024:i<5120?6000:i<6144?512:512+(i-6144)*.5);
+  const input=Array.from({length:2},()=>new Float32Array(n));
+  input[0][0]=.5;input[1][0]=-.2;input[0][1100]=1;input[1][1116]=.7;
+  // Excitation is explicitly stopped after frame 2048; nonzero values in
+  // the supplied later block must not create events.
+  const original=input.map(c=>c.slice());original[0][4096]=1;
+  for(const boundary of ["zero","repeat","pingpong"]){
+    const range=boundary==="zero"?{}:{lo:0,hi:2048,boundary};
+    const expected=renderIntegratedContinuous(pcm(input),h,clock,{range});
+    const stream=createIntegratedContinuousStream(h,{inputChannels:2,maxEvents:3,range,maxBlockFrames:127});
+    const output=[new Float32Array(n-512),new Float32Array(n-512)];
+    let received=0,turn=0,admitted=0;
+    while(received<n){
+      const count=Math.min([1,63,127,17,91][turn++%5],n-received,received<2048?2048-received:n-received);
+      const block=stream.process(original.map(c=>c.slice(received,received+count)),clock.slice(received,received+count),{excitation:received<2048});
+      assert.equal(block.outputStart,received-512);admitted+=block.admitted;
+      block.channels.forEach((c,ch)=>{
+        for(let i=0;i<c.length;i++){
+          const k=block.outputStart+i;
+          if(k<0)assert.equal(c[i],0);else output[ch][k]=c[i];
+        }
+      });
+      received+=count;
+    }
+    assert.equal(admitted,3);assert.equal(stream.state.retainedEvents,3);
+    assert.equal(stream.state.outputThrough,n-512);assert.equal(stream.state.failed,null);
+    output.forEach((c,ch)=>close(c,expected.channels[ch].subarray(0,c.length)));
+    if(boundary==="zero"){
+      assert.ok(rms(output[0],2400,3500)>.02);
+      assert.ok(output.every(c=>c.slice(4096,5120).every(v=>v===0)));
+      assert.ok(rms(output[1],6656,7500)>.01);
+    }
+  }
+});
+
+test("incremental T3 rejects event and memory budgets before mutation and supports explicit reset",()=>{
+  const h=tone(),stream=createIntegratedContinuousStream(h,{maxEvents:1,maxBlockFrames:4});
+  stream.process([Float32Array.of(1,0,0,0)],Float64Array.of(0,1,2,3));
+  const before=stream.state;
+  assert.throws(()=>stream.process([Float32Array.of(1,0,0,0)],Float64Array.of(4,5,6,7)),/event budget/);
+  assert.deepEqual(stream.state,before);
+  assert.throws(()=>stream.process([Float32Array.of(0,0,0,0)],Float64Array.of(4,5,Infinity,7)),/invalid/);
+  assert.deepEqual(stream.state,before);
+  assert.equal(stream.process([Float32Array.of(1,0,0,0)],Float64Array.of(4,5,6,7),{excitation:false}).admitted,0);
+  assert.equal(stream.state.receivedFrames,8);assert.equal(stream.state.retainedEvents,1);
+  stream.reset();assert.equal(stream.state.retainedEvents,0);assert.equal(stream.state.receivedFrames,0);
+  assert.throws(()=>createIntegratedContinuousStream(h,{maxEvents:1,maxBytes:1}),/budget/);
 });

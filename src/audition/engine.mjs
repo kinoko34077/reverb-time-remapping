@@ -1,4 +1,4 @@
-import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram} from "./browser-backend.mjs";
+import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram,measureAuditionOutput} from "./browser-backend.mjs";
 import {SOURCE_TYPES,IR_TYPES} from "../materials.mjs";
 import {validateContributionSchedule} from "../integrated-reference-session.mjs";
 import {secondsToFrames} from "../convolution.mjs";
@@ -368,6 +368,13 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       return !closed&&(active===owner||sameSeries)?{status:"accepted",appliedRevision,data}:{status:"superseded"};
     }catch(e){return {status:"failed",reason:String(e?.message??e)};}
   }
+  function readOutput(options={}){
+    if(!active||closed)return {status:"unsupported",reason:"no applied output"};
+    try{
+      const data=measureAuditionOutput(active.player,options);
+      return data?{status:"accepted",appliedRevision:revision,data}:{status:"unsupported",reason:"output taps unavailable"};
+    }catch(e){return {status:"failed",reason:String(e?.message??e)};}
+  }
   async function dispose(){
     if(closed)return;closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
     if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
@@ -396,7 +403,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
       setCalibration:v=>["natural","compensated"].includes(v)?(requested.strategy==="integrated-reference"||isWetStrategy(requested.strategy))&&v!=="natural"?unsupported("selected reference supports natural Mix only"):updateMix({calibration:v}):rejected("invalid calibration"),
       setProtection:()=>unsupported("fixed safety boundary")}),
-    analysis:Object.freeze({describe,readWave:r=>analysis(r.series,r,false),
+    analysis:Object.freeze({describe,readOutput,readWave:r=>analysis(r.series,r,false),
       readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),
     compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix},wet:v.wet?{...v.wet}:null}:null;}})
   });

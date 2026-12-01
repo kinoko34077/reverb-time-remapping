@@ -6,7 +6,7 @@ import {extractIRWindow} from "../ir-window.mjs";
 import {secondsToFrames} from "../convolution.mjs";
 import {SOURCE_WINDOW_FRAMES} from "../../shared/atf/source-pcm-renderer.mjs";
 import {createProgressiveSession} from "../progressive-session.mjs";
-import {createProgressiveShiftedSourceReader} from "../progressive-signed-reader.mjs";
+import {createProgressiveShiftedSourceReader,createProgressivePaddedReader} from "../progressive-signed-reader.mjs";
 import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
@@ -100,7 +100,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       let disposed=false;
       const mode=settings.strategy;
       const independentWet=["wet-buffer","wet-spectral"].includes(mode);
-      if(independentWet&&reader)throw Error("independent Wet time currently requires a finite decoded comparison");
+      if(independentWet&&reader&&predelay>60)throw Error("constructed Wet delay exceeds the shared reader capability");
       // A window's range and original IR are material properties. The
       // actual rendered comparison timeline may have a signed origin.
       const timeline=session.progressive?session.outputFor(mode).timeline:session.timeline;
@@ -120,33 +120,44 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       const positiveIR=predelay>=0&&predelay<=60&&["normal","ir-window","ir-spectral"].includes(mode);
       const liveFinite=!reader&&ctx.sampleRate===timeline.sampleRate&&positiveIR;
       const liveProgressive=!!reader&&positiveIR;
-      const liveKernel=liveFinite||liveProgressive?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
+      const liveKernel=liveFinite||liveProgressive||independentWet&&reader?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
       // Long-source audition uses the same comparison clock through the
       // actual Wet tail. This borrowed, zero-padded reader does not own the
       // original decoder. The separate reference Wet reader is lazy and
       // low-priority, never the playback branch or an output tap.
-      const alignedDry=liveProgressive?createProgressiveShiftedSourceReader(reader,{
+      const alignedDry=liveProgressive||independentWet&&reader?createProgressiveShiftedSourceReader(reader,{
         originFrame:timeline.start,outputFrames:timeline.length}):null;
       let wetPromise=null,wetReference=null;
       if(alignedDry){
         series.dry={pcm:alignedDry,domain:"comparison",origin:timeline.start,basis:"material-reference"};
-        const readWet=async(start,frames,options)=>{
+        // Constructed Wet and its inspection use the same bounded reader.
+        // Negative placement shifts the comparison origin; its Wet starts at
+        // that origin, with zero padding if Dry extends beyond the Wet end.
+        const ensureWet=async()=>{
           if(disposed)throw Error("session disposed");
           if(!wetPromise)wetPromise=createProgressiveWetPCMReader(reader,liveKernel,{
-            predelaySeconds:predelay,processingRate:reader.sampleRate,maxCachedWindows:2
+            predelaySeconds:Math.max(0,predelay),processingRate:reader.sampleRate,maxCachedWindows:2
           }).then(value=>{
-            if(disposed||value.sourceFrames!==timeline.length){
-              value.dispose();throw Error(disposed?"session disposed":"Wet reference coordinate mismatch");
+            if(disposed){value.dispose();throw Error("session disposed");}
+            if(value.sourceFrames!==timeline.length){
+              if(!independentWet||timeline.start>=0||value.sourceFrames>timeline.length){
+                value.dispose();throw Error("Wet reference coordinate mismatch");
+              }
+              value=createProgressivePaddedReader(value,{outputFrames:timeline.length});
             }
             wetReference=value;return value;
           }).catch(error=>{wetPromise=null;throw error;});
-          const wet=await wetPromise;
+          return wetPromise;
+        };
+        const readWet=async(start,frames,options)=>{
+          const wet=await ensureWet();
           if(disposed)throw Error("session disposed");
           return wet.read(start,frames,options);
         };
         series.wet={pcm:Object.freeze({sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
-          channelCount:Math.max(reader.channelCount,liveKernel.channels.length),read:readWet}),
-          domain:"comparison",origin:timeline.start,basis:"material-reference"};
+          channelCount:Math.max(reader.channelCount,liveKernel.channels.length),windowFrames:SOURCE_WINDOW_FRAMES,
+          maxReadFrames:reader.maxReadFrames??SOURCE_WINDOW_FRAMES,read:readWet}),
+          domain:"comparison",origin:timeline.start,basis:independentWet?"constructed-wet":"material-reference"};
       }
       const dryReader=liveFinite?Object.freeze({
         sourceFrames:timeline.length,channelCount:series.dry.pcm.channels.length,sampleRate:timeline.sampleRate,
@@ -164,16 +175,17 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
           if(independentWet&&mix.calibration!=="natural")throw Error("independent Wet time currently uses natural Mix");
-          let selected=independentWet?session.signals.dry:liveFinite&&mix.calibration==="natural"?
+          let selected=independentWet?(reader?{source:alignedDry,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.dry):liveFinite&&mix.calibration==="natural"?
             {source:dryReader,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
               mode:"normal",ir:liveKernel,mix:mix.wet,solo,
               predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
             await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
-          if(alignedDry)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
+          if(alignedDry&&!independentWet)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
+          const wetSignal=independentWet?(reader?{source:series.wet.pcm,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.normal):null;
           const player=createPreviewPlayer(ctx,{onState});
           try{
             player.setVolume(mix.gain);
-            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:session.signals.normal,mode,mix:mix.wet,solo,calibration:"natural"}}:{})}))
+            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:wetSignal,mode,mix:mix.wet,solo,calibration:"natural"}}:{})}))
               throw Error("audio route was not accepted");
             return player;
           }catch(e){player.dispose();throw e;}

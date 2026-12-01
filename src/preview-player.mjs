@@ -25,7 +25,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     const {speed,repeat,rangeStartFrame,rangeEndFrame,loopStyle}=liveSourceConfig;
     const virtual=current?.latest?.sourceFrame;
     return {frame:position,speed,repeat,rangeStartFrame,rangeEndFrame,loopStyle,
-      returning:virtual!==undefined&&!!liveSourceMapping?.reader?.isReturning?.(virtual),gestureSpeed:null};
+      returning:liveSourceMapping?.reader?.isReturning?(virtual===undefined?!!liveSourceConfig.returning:liveSourceMapping.reader.isReturning(virtual)):false,gestureSpeed:null};
   }
   function liveSourceResumeConfig(){
     return liveSourceConfig?{...liveSourceConfig,returning:liveSourceState().returning}:null;
@@ -498,13 +498,39 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     const frame=Math.round(config.frame??position);
     const {mapping,mode,settings}=liveSourcePlan(signal,frame,{...previous,...config});
     const token=invalidateCandidates(),input=ctx.createGain();input.gain.value=0;
-    let candidate=null,oldPaused=false;
+    let candidate=null,oldPaused=false,readyEvent=null,candidateError=null,renderWait=null;
     const stale=()=>disposed||token!==revision||current!==old;
+    function awaitRender(requestId){
+      if(stale())return Promise.resolve(null);
+      if(candidateError)return Promise.reject(candidateError);
+      if(readyEvent?.requestId===requestId)return Promise.resolve(readyEvent);
+      return new Promise((resolve,reject)=>{
+        let timer;
+        const finish=(event,error)=>{
+          clearTimeout(timer);candidateWaits.delete(cancel);renderWait=null;
+          if(error)reject(error);else resolve(event);
+        };
+        const cancel=()=>finish(null);
+        renderWait={requestId,resolve:e=>finish(e),reject:e=>finish(null,e)};
+        candidateWaits.add(cancel);
+        timer=setTimeout(()=>finish(null,Error("原音候補の実出力を確認できません")),2500);
+      });
+    }
     try{
       candidate=await createBridge({ctx,source:mapping.reader,sourceSampleRate:signal.sampleRate,
         startFrame:mapping.frame,speed:mapping.plan.speed,loopStartFrame:mapping.a,loopEndFrame:mapping.b,
         loopEnabled:mapping.loop,processingMode:mode,onEvent:event=>{
-          if(disposed||current!==candidate)return;
+          if(disposed)return;
+          if(!stale()&&event.type==="render-applied"&&event.running&&event.missingFramesInBlock===0){
+            readyEvent=event;
+            if(renderWait?.requestId===event.requestId)renderWait.resolve(event);
+          }
+          if(!stale()&&event.type==="fatal-error"){
+            candidateError=Error(event.message);renderWait?.reject(candidateError);
+          }
+          if(!stale()&&event.type==="render-superseded"&&renderWait?.requestId===event.requestId)
+            renderWait.reject(Error("原音候補の再生要求が置換されました"));
+          if(current!==candidate)return;
           if(event.type==="progress"||event.type==="render-applied"){
             position=mappedFrame(mapping,event.sourceFrame);running=event.running&&!event.ended;
             report({event});
@@ -515,15 +541,18 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       // Stage the new source silently; keep the installed convolution
       // graph and its already excited tail.
       if(wasRunning){
-        await candidate.play();
+        const receipt=await candidate.play();
         if(stale())return {stale:true};
+        await awaitRender(receipt?.requestId);
+        if(stale())return {stale:true};
+        if(candidateError)throw candidateError;
         await old.pause();oldPaused=true;
       }
       if(stale())return {stale:true};
       releaseBranchObservation();
       old.dispose();disconnectLiveInput();liveSourceInput=input;
       current=candidate;liveSourceConfig=settings;liveSourceMapping=mapping;
-      position=mappedFrame(mapping,candidate.latest?.sourceFrame??mapping.frame);
+      position=mappedFrame(mapping,candidate.latest?.sourceFrame??readyEvent?.sourceFrame??mapping.frame);
       running=wasRunning;historyDiverged=true;
       input.gain.value=1;
       report({phase:"source-time-applied"});

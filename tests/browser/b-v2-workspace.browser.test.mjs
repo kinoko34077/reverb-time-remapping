@@ -54,8 +54,14 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.$eval("[data-source-wave] [data-overview]",e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true})));
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.position.frame),sourceBefore);
     await page.click('[data-action="source-view"]');
+    assert.equal(await page.$eval('[data-action="source-view"]',e=>e.getAttribute("aria-pressed")),"false");
+    // The comparison interval includes the negative-time reverse branch.
+    // Source time 0 is NOT necessarily comparison frame 0.
+    const sourceZero=await page.evaluate(()=>-fixtureEngine.getState().applied.timeline.start);
+    assert.ok(sourceZero>0,"fixture must exercise distinct signed coordinates");
     await page.$eval("[data-source-wave] [data-overview]",e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true})));
-    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    await page.waitForFunction(expected=>fixtureEngine.getState().transport.position.frame===expected,{timeout:5000},sourceZero);
+    assert.equal(await page.$eval("[data-source-wave] [data-overview]",e=>e.getAttribute("aria-valuenow")),"0");
     await page.$eval("[data-source-detail]",e=>e.open=false);
     // Use a short real kernel to verify finite IR time rendering, not a
     // simulated rate flag or the unrelated contribution-age Freeze.

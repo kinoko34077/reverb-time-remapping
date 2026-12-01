@@ -79,7 +79,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         if(estimate.withinBudget){
           sourcePCM=await resamplePCM(await readLocalAudio(source.file,{signal}),kernel.sampleRate);
           reader.dispose();reader=null;
-        }else if(reader.canReadPCM===false)throw Error("This browser cannot decode this long source progressively");
+        }else if(reader.canReadPCM===false)throw Error("原音: 長尺素材の逐次デコードが利用できません（"+reader.progressiveError+"）。全長の一括準備はPCM予算を超えます。");
       }else sourcePCM=await resamplePCM(makeSource(source.kind,source.params),kernel.sampleRate);
       abort(signal);
       const range=settings.range;

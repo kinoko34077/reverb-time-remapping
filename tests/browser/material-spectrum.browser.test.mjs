@@ -98,8 +98,15 @@ test("B finite Dry/Wet spectrum uses same real PCM window and touch measurement"
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.running);
     await page.select("[data-analysis-target]","branches");
-    await page.waitForFunction(()=>document.querySelector("[data-spectrum]").dataset.basis==="branches"&&e.analysis.readBranches().status==="accepted");
-    const actual=await page.evaluate(()=>e.analysis.readBranches().data);
+    // Capture the accepted observation in the same polling turn: a later
+    // read can legitimately be pending after an analyser window is released.
+    const actualHandle=await page.waitForFunction(()=>{
+      if(document.querySelector("[data-spectrum]").dataset.basis!=="branches")return false;
+      const result=e.analysis.readBranches();
+      return result.status==="accepted"?result.data:false;
+    });
+    const actual=await actualHandle.jsonValue();
+    await actualHandle.dispose();
     assert.equal(actual.sampleRate,44100);
     assert.ok(actual.dry.levels.some(c=>c.rms>.01)&&actual.wet.levels.every(c=>c.rms<.002),JSON.stringify(actual));
     assert.deepEqual(errors,[]);

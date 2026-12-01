@@ -86,6 +86,10 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   function beginWaveGesture(name){
     ensure();if(!["source","wet"].includes(name))throw new RangeError("波形スクラブ軸が不正です");
+    // This legacy raw gesture path cannot operate a mapped live source.
+    // B uses the explicit transport seek until pitch-preserving gestures
+    // can preserve the selected mapping and restore its settings.
+    if(name==="source"&&liveSourceConfig)throw Error("この原音経路の連続スクラブは未対応です");
     const gesture=gestureFor(name);gesture.wasRunning=running;
     ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);gesture.raf=0;
     armedWaveGestures.add(name);
@@ -497,11 +501,17 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     const previous=liveSourceResumeConfig();
     const frame=Math.round(config.frame??position);
     const {mapping,mode,settings}=liveSourcePlan(signal,frame,{...previous,...config});
+    // A range edit with repeat disabled changes only the next loop selection.
+    // It must not rebuild the reader or mark the ordinary history as altered.
+    if(!previous.repeat&&!settings.repeat&&previous.speed===settings.speed&&config.frame===undefined){
+      liveSourceConfig=settings;report({phase:"source-range-applied"});return {sourceFrame:position};
+    }
     const token=invalidateCandidates(),input=ctx.createGain();input.gain.value=0;
     let candidate=null,oldPaused=false,readyEvent=null,candidateError=null,renderWait=null;
     const stale=()=>disposed||token!==revision||current!==old;
     function awaitRender(requestId){
       if(stale())return Promise.resolve(null);
+      if(!Number.isSafeInteger(requestId))return Promise.reject(Error("原音候補の再生要求IDが不正です"));
       if(candidateError)return Promise.reject(candidateError);
       if(readyEvent?.requestId===requestId)return Promise.resolve(readyEvent);
       return new Promise((resolve,reject)=>{
@@ -553,7 +563,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       old.dispose();disconnectLiveInput();liveSourceInput=input;
       current=candidate;liveSourceConfig=settings;liveSourceMapping=mapping;
       position=mappedFrame(mapping,candidate.latest?.sourceFrame??readyEvent?.sourceFrame??mapping.frame);
-      running=wasRunning;historyDiverged=true;
+      running=wasRunning;historyDiverged=historyDiverged||wasRunning||settings.speed!==1||settings.repeat||position!==frame;
       input.gain.value=1;
       report({phase:"source-time-applied"});
       return {sourceFrame:position};

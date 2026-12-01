@@ -25,7 +25,11 @@ export function mountAuditionWorkspace(root,engine){
 <section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output><small data-wet-mode></small></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label></section>
 <details class="analysis"><summary>Dry / Wet 素材スペクトラム</summary><small data-analysis-basis>出力の実測とは別</small><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
 <details class="spectrogram"><summary>スペクトログラム</summary><label>分析対象 <select data-spectrogram-series><option value="ir">IR</option><option value="reconstructed-ir">再合成IR</option><option value="source">原音</option><option value="dry">Dry素材</option><option value="wet">Wet素材</option></select></label><button type="button" data-spectrogram-here hidden>現在位置周辺</button><small data-spectrogram-status></small><canvas data-spectrogram tabindex="0" aria-label="時刻・周波数・レベルの測定" style="display:block;width:100%;height:180px;touch-action:none"></canvas><output data-spectrogram-measure></output></details>
-<section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div></section>
+<section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option><option value="integrated-reference" disabled>有限寄与別参照</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div>
+<details class="contribution-experiment"><summary>T3 有限寄与別試聴（事前計算）</summary>
+<small>インパルス等の疎な入力向け。励振終了後も保持済み寄与を再進行。実時間操作ではありません。</small>
+<div class="control-row"><label>固定開始 <input data-t3-hold-start type="number" min="0" step=".01" value=".1"> s</label><label>固定終了 <input data-t3-hold-end type="number" min="0" step=".01" value=".5"> s</label><label>再進行速度 <input data-t3-resume type="number" step=".1" value="1"> ×</label></div>
+<div class="control-row"><label>励振終了 <input data-t3-excitation type="number" min="0" step=".01" value=".1"> s</label><label>出力長 <input data-t3-output type="number" min="0" step=".01" value="1"> s</label><button data-action="t3-reference">有限試聴を準備</button><output data-t3-status></output></div></details></section>
 <footer><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></footer></main>`;
   const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
   let state=engine.getState(),rangeDraft=null,dead=false,lastAnalysis=0,measuring=false,analysisResults=null,selectedHz=null,raf=0;
@@ -118,16 +122,20 @@ export function mountAuditionWorkspace(root,engine){
     const caps=engine.capabilities(),limit=caps.rateLimit;
     for(const name of ["full-range","reverse","freeze","forward","unit-rate"])action(name).disabled=!caps.ordinaryIR;
     for(const name of ["rate","boundary","reference"])$("[data-"+name+"]").disabled=!caps.ordinaryIR;
-    $("[data-target]").textContent=({normal:"通常のIR",reverse:"逆配置（詳細）","ir-window":"IR範囲","ir-spectral":"有限IR再合成"})[a?.materials.strategy]??"現在入力へのIR";
+    $("[data-target]").textContent=({normal:"通常のIR",reverse:"逆配置（詳細）","ir-window":"IR範囲","ir-spectral":"有限IR再合成","integrated-reference":"発生済み寄与（有限参照）"})[a?.materials.strategy]??"現在入力へのIR";
     $("[data-wet-mode]").textContent=caps.liveWet?"連続適用":"確定時に適用";$("[data-rate]").min=-limit;$("[data-rate]").max=limit;
     setField($("[data-rate]"),spectral?s.spectral.rate:1);setField($("[data-boundary]"),spectral?s.spectral.boundary:"zero");
     action("freeze").setAttribute("aria-pressed",String(spectral&&s.spectral.rate===0));
     if(a)setField($("[data-reference]"),((spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0))/a.ir.sampleRate).toFixed(3));
-    $("[data-capability]").textContent=s.strategy==="reverse"?"逆配置中 · 通常のIR操作は詳細で切替":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
+    $("[data-capability]").textContent=s.strategy==="integrated-reference"?"有限スケジュールの事前計算 · 実時間T3は未接続":s.strategy==="reverse"?"逆配置中 · 通常のIR操作は詳細で切替":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
     setField($("[data-source]"),s.source.kind);setField($("[data-ir]"),s.ir.kind);setField($("[data-strategy]"),s.strategy);
     setField($("[data-placement]"),1000*s.placement.frames/s.placement.sampleRate);setField($("[data-solo]"),m.solo);setField($("[data-calibration]"),m.calibration);
+    action("t3-reference").disabled=!caps.integratedReference||m.calibration!=="natural";
+    $("[data-calibration]").disabled=s.strategy==="integrated-reference";
+    const tr=a?.contribution;
+    $("[data-t3-status]").textContent=tr?"適用済み: "+tr.history.excitations+" 寄与 · "+tr.algorithm:!caps.integratedReference?"有限素材が必要":m.calibration!=="natural"?"自然音量を選択":"未適用";
     const range=currentRange();
     for(const el of [$("[data-start]"),$("[data-end]")])el.disabled=!range;
     if(range){setField($("[data-start]"),(range.start/range.sampleRate).toFixed(3));setField($("[data-end]"),(range.end/range.sampleRate).toFixed(3));}
@@ -150,6 +158,13 @@ export function mountAuditionWorkspace(root,engine){
     retry:()=>engine.retry(),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
     "recall-a":()=>engine.compare.recall("A"),"recall-b":()=>engine.compare.recall("B")};
   for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn()).then(()=>render(engine.getState()));};
+  action("t3-reference").onclick=()=>{
+    const sr=state.applied?.source.sampleRate;if(!sr)return;
+    const frames=name=>Math.round(Number($("[data-t3-"+name+"]").value)*sr);
+    void call(engine.reverb.setContributionReference({sampleRate:sr,outputFrames:frames("output"),
+      holdStart:frames("hold-start"),holdEnd:frames("hold-end"),excitationFrames:frames("excitation"),
+      resumeRate:Number($("[data-t3-resume]").value)}));
+  };
   action("viewport").onclick=()=>{viewOnly=!viewOnly;action("viewport").setAttribute("aria-pressed",String(viewOnly));irWave.refresh();};
   action("detail").onclick=()=>{const p=$(".experiment");p.hidden=!p.hidden;action("detail").setAttribute("aria-expanded",String(!p.hidden));};
   $("[data-source]").onchange=e=>call(engine.materials.selectSource({kind:e.target.value}));

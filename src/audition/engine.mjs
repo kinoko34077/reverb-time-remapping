@@ -65,12 +65,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function stale(job){return closed||job.generation!==generation||job.signal.aborted;}
   const safeDispose=x=>{try{x?.dispose();}catch{}};
   function retire(route,bundle){safeDispose(route);safeDispose(bundle);}
-  function enqueue(wetRestore=null){
+  function enqueue(wetRestore=null,sourceRestore=null){
     invalidateWetScrub();
     const id=nextId();if(closed)return Promise.resolve(receipt(id,"rejected","engine disposed"));
     ++generation;controller?.abort();
     if(pending)pending.resolve(receipt(pending.id,"superseded"));
-    const job={id,generation,settings:requested,mix:{...mix},wetRestore};
+    const job={id,generation,settings:requested,mix:{...mix},wetRestore,sourceRestore};
     const promise=new Promise(resolve=>{job.resolve=resolve;});
     pending=job;publish();pump();return promise;
   }
@@ -108,7 +108,13 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const restore=bundle.independentWet?(job.wetRestore??(sameWet&&previousWet?{...wetConfig(previousWet),frame:Math.round(previousWet.frame),lastNonzero:previous.wetLastRate}:null)):null;
         if(restore){const {lastNonzero,...config}=restore;await player.configureAxis("wet",config);}
         const sourceBefore=previous?.player.state.axes?.source;
-        if(sameWet&&sourceBefore){
+        // A/B stores time-axis settings in the saved route's comparison
+        // coordinates. A recall can select a different compatible strategy;
+        // do not substitute the axis config of the currently playing slot.
+        if(bundle.independentWet&&job.sourceRestore){
+          const config=job.sourceRestore;
+          await player.configureAxis("source",{...config,frame:intent==="stopped"?frame:config.frame??frame});
+        }else if(sameWet&&sourceBefore){
           await player.configureAxis("source",{...wetConfig(sourceBefore),frame:intent==="stopped"?frame:Math.round(sourceBefore.frame),returning:!!sourceBefore.returning});
         }
         if(stale(job))return receipt(job.id,"superseded");
@@ -509,13 +515,17 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   });}
   function save(slot){
     if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
-    slots.set(slot,{settings:active.settings,mix:{...active.mix},wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null});return Promise.resolve(receipt(nextId(),"accepted"));
+    const source=active.bundle.independentWet?active.player.state.axes?.source:null;
+    slots.set(slot,{settings:active.settings,mix:{...active.mix},
+      wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null,
+      source:source?{...wetConfig(source),returning:!!source.returning}:null});
+    return Promise.resolve(receipt(nextId(),"accepted"));
   }
   function recall(slot){
     const saved=slots.get(slot);
     if(!saved||!active||saved.settings.source!==active.settings.source||saved.settings.ir!==active.settings.ir)
       return rejected("comparison materials differ or slot unavailable");
-    requested=saved.settings;mix={...saved.mix};return enqueue(saved.wet);
+    requested=saved.settings;mix={...saved.mix};return enqueue(saved.wet,saved.source);
   }
   async function analysis(name,request,measure){
     const owner=active,appliedRevision=revision;if(!owner)return {status:"unsupported",reason:"no applied material"};
@@ -580,6 +590,6 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setProtection:()=>unsupported("fixed safety boundary")}),
     analysis:Object.freeze({describe,readOutput,readBranches,releaseBranches,readWave:r=>analysis(r.series,r,false),
       readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),
-    compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix},wet:v.wet?{...v.wet}:null}:null;}})
+    compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix},wet:v.wet?{...v.wet}:null,source:v.source?{...v.source}:null}:null;}})
   });
 }

@@ -282,7 +282,8 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.select("[data-strategy]","normal");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="normal",{timeout:30000});
     for(const [width,height] of [[390,844],[1280,800],[844,390]]){
-      await page.setViewport({width,height});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      // Preserve the mobile emulation flags: changing them can reload the page.
+      await page.setViewport({width,height,isMobile:true,hasTouch:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     }
     await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
     await page.$eval("[data-source-file]",e=>e.closest("details").open=true);

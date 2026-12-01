@@ -119,12 +119,21 @@ export function mountAuditionWorkspace(root,engine){
   $("[data-spectrogram-series]").onchange=()=>updateSpectrogram(true);
   $("[data-spectrogram-here]").onclick=()=>updateSpectrogram(true);
   $(".spectrogram").addEventListener("toggle",()=>{if($(".spectrogram").open)updateSpectrogram(true);});
-  const plot=createSpectrumPlot($("[data-spectrum]"),{topDb:0});
+  const spectrumCanvas=$("[data-spectrum]"),plot=createSpectrumPlot(spectrumCanvas,{topDb:0});
+  function clearSpectrum(reason="分析窓未取得"){
+    analysisResults=null;plot.paint();spectrumCanvas.dataset.analysis="unavailable";
+    for(const k of ["basis","dryFrame","wetFrame","binHz","measureHz","measureDryDb","measureWetDb","measureDb"])delete spectrumCanvas.dataset[k];
+    $("[data-measure]").textContent=reason;
+  }
   function drawSpectrum(){
     if(!analysisResults)return;
+    const ds=spectrumCanvas.dataset;
+    ds.analysis="ready";ds.basis=analysisResults.basis??"output";
+    for(const k of ["dryFrame","wetFrame","measureHz","measureDryDb","measureWetDb","measureDb"])delete ds[k];
     if(analysisResults.output){
       const {output,maxHz}=analysisResults,bin=Math.min(output.db.length-1,Math.max(1,Math.round((selectedHz??1000)/output.binHz)));
       const hz=bin*output.binHz,db=output.db[bin];
+      ds.binHz=String(output.binHz);if(selectedHz!==null){ds.measureHz=String(hz);ds.measureDb=String(db);}
       plot.paint({maxHz,series:[{data:[output.db],binHz:output.binHz,color:"#8ce4a4"}],markerHz:selectedHz===null?null:hz});
       $("[data-measure]").textContent=selectedHz===null?"周波数を指定して測定":hz.toFixed(1)+" Hz · "+(Number.isFinite(db)?db.toFixed(1):"−∞")+" dBFS";
       return;
@@ -132,7 +141,12 @@ export function mountAuditionWorkspace(root,engine){
     const {dry,wet,maxHz}=analysisResults,bin=Math.min(dry.db.length-1,Math.max(1,Math.round((selectedHz??1000)/dry.binHz)));
     const hz=bin*dry.binHz,fmt=v=>Number.isFinite(v)?v.toFixed(1):"−∞";
     plot.paint({maxHz,series:[{data:[dry.db],binHz:dry.binHz,color:"#70baff"},{data:[wet.db],binHz:wet.binHz,color:"#ffbd70"}],markerHz:selectedHz===null?null:hz});
-    if(selectedHz!==null)$("[data-measure]").textContent=hz.toFixed(1)+" Hz · Dry "+fmt(dry.db[bin])+" / Wet "+fmt(wet.db[bin])+" dBFS";
+    ds.binHz=String(dry.binHz);
+    if(analysisResults.basis==="material"){ds.dryFrame=String(dry.centerFrame);ds.wetFrame=String(wet.centerFrame);}
+    if(selectedHz!==null){
+      ds.measureHz=String(hz);ds.measureDryDb=String(dry.db[bin]);ds.measureWetDb=String(wet.db[bin]);
+      $("[data-measure]").textContent=hz.toFixed(1)+" Hz · Dry "+fmt(dry.db[bin])+" / Wet "+fmt(wet.db[bin])+" dBFS";
+    }else $("[data-measure]").textContent="周波数を指定して測定";
   }
   async function analyze(){
     if(dead||measuring||document.hidden||!$(".analysis").open||!state.applied)return;
@@ -143,15 +157,14 @@ export function mountAuditionWorkspace(root,engine){
       $("[data-analysis-basis]").textContent="実Dry/Wet分岐 · Mix/Solo後・出力Gain/保護前 · 左右最大スペクトル";
       if(r.status==="accepted"){
         const {dry,wet,sampleRate}=r.data;
-        analysisResults={dry:dry.spectrum,wet:wet.spectrum,maxHz:Math.min(20000,sampleRate/2)};drawSpectrum();
+        analysisResults={basis:"branches",dry:dry.spectrum,wet:wet.spectrum,maxHz:Math.min(20000,sampleRate/2)};drawSpectrum();
       }else{
-        analysisResults=null;plot.paint();
-        $("[data-measure]").textContent=r.status==="pending"?"実PCM窓を取得中":!engine.capabilities().liveBranches?"分離された実分岐がない経路":"再生中のみ計測";
+        clearSpectrum(r.status==="pending"?"実PCM窓を取得中":!engine.capabilities().liveBranches?"分離された実分岐がない経路":"再生中のみ計測");
       }
       return;
     }
     const d=engine.analysis.describe("dry"),w=engine.analysis.describe("wet");
-    if(!d||!w){analysisResults=null;plot.paint();$("[data-measure]").textContent="この経路の素材分析は未対応";return;}
+    if(!d||!w){clearSpectrum("この経路の素材分析は未対応");return;}
     $("[data-analysis-basis]").textContent=state.transport.wet?"原音・Wet各参照位置の素材 · 実出力ではない":w.basis==="material-reference"?"長尺参照計算 · 実出力ではない":"準備済み素材 · 実出力ではない";
     const frame=Math.min(d.frames-1,Math.max(0,Math.round(state.transport.position.frame)));
     const wetFrame=Math.min(w.frames-1,Math.max(0,Math.round(state.transport.wet?.frame??frame)));
@@ -159,9 +172,9 @@ export function mountAuditionWorkspace(root,engine){
     try{
       const [dry,wet]=await Promise.all([engine.analysis.readSpectrum({series:"dry",centerFrame:frame}),engine.analysis.readSpectrum({series:"wet",centerFrame:wetFrame})]);
       if(!dead&&$("[data-analysis-target]").value==="material"&&dry.status==="accepted"&&wet.status==="accepted"&&dry.data&&wet.data&&engine.analysis.describe("dry")?.seriesRevision===d.seriesRevision&&engine.analysis.describe("wet")?.seriesRevision===w.seriesRevision){
-        analysisResults={dry:dry.data,wet:wet.data,maxHz:Math.min(20000,d.sampleRate/2)};drawSpectrum();
+        analysisResults={basis:"material",dryRevision:d.seriesRevision,wetRevision:w.seriesRevision,dry:dry.data,wet:wet.data,maxHz:Math.min(20000,d.sampleRate/2)};drawSpectrum();
       }else if(!dead&&$("[data-analysis-target]").value==="material"&&engine.analysis.describe("wet")?.seriesRevision===w.seriesRevision){
-        analysisResults=null;plot.paint();$("[data-measure]").textContent="分析窓未取得";lastAnalysis=0;
+        clearSpectrum();lastAnalysis=0;
       }
     }finally{measuring=false;}
   }
@@ -265,6 +278,8 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-status]").textContent=state.error?.reason??(pending?"準備中 · 現在の音を維持":a?(state.transport.running?"再生中":"準備済み"):"未準備");
     action("retry").hidden=!state.error;
     for(const slot of ["a","b"])action("recall-"+slot).disabled=!engine.compare.describe(slot.toUpperCase());
+    if(analysisResults?.basis==="material"&&(engine.analysis.describe("dry")?.seriesRevision!==analysisResults.dryRevision||
+      engine.analysis.describe("wet")?.seriesRevision!==analysisResults.wetRevision)){clearSpectrum("素材変更 · 分析窓未取得");lastAnalysis=0;}
     const sd=engine.analysis.describe("source"),name=targetAxis(),id=engine.analysis.describe(name);
     if(sd)sourceWave.setSeries(sd);if(id)irWave.setSeries(id,name);
     $("[data-ir-wave] [data-overview]").setAttribute("aria-label",name==="wet"?"合成済みWet全体波形":"IR全体波形");
@@ -330,7 +345,15 @@ export function mountAuditionWorkspace(root,engine){
     const result=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge==="start"?"a":"b",frame,targetMaterial().frames);
     applyEdit({range:{...r,start:result.rangeStartFrame,end:result.rangeEndFrame}});
   };
-  $("[data-spectrum]").onpointerdown=e=>{if(analysisResults){selectedHz=plot.frequencyAt(e.clientX,analysisResults.maxHz);drawSpectrum();}};
+  spectrumCanvas.onpointerdown=e=>{if(analysisResults){selectedHz=plot.frequencyAt(e.clientX,analysisResults.maxHz);drawSpectrum();}};
+  spectrumCanvas.onkeydown=e=>{
+    if(!analysisResults||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    e.preventDefault();
+    const spec=analysisResults.output??analysisResults.dry,step=spec.binHz;
+    selectedHz=e.key==="Home"?step:e.key==="End"?analysisResults.maxHz:
+      Math.max(step,Math.min(analysisResults.maxHz,(selectedHz??1000)+(e.key==="ArrowLeft"?-step:step)));
+    drawSpectrum();
+  };
   $(".analysis").ontoggle=()=>{if($(".analysis").open){lastAnalysis=0;void analyze();}else engine.analysis.releaseBranches();};
   const onVisibility=()=>{if(document.hidden)engine.analysis.releaseBranches();};
   document.addEventListener("visibilitychange",onVisibility);
@@ -344,12 +367,12 @@ export function mountAuditionWorkspace(root,engine){
       $(".legend").hidden=true;
       $("[data-analysis-basis]").textContent="保護後WebAudio出力 · 左右各チャンネルの最大スペクトル";
       if(result.status==="accepted"&&result.data.spectrum){
-        analysisResults={output:result.data.spectrum,maxHz:Math.min(20000,result.data.sampleRate/2)};drawSpectrum();
-      }else{analysisResults=null;plot.paint();$("[data-measure]").textContent="出力計測未取得";}
+        analysisResults={basis:"output",output:result.data.spectrum,maxHz:Math.min(20000,result.data.sampleRate/2)};drawSpectrum();
+      }else clearSpectrum("出力計測未取得");
     }
   }
   $("[data-analysis-target]").onchange=()=>{
-    analysisResults=null;plot.paint();lastAnalysis=0;
+    clearSpectrum();lastAnalysis=0;
     if($("[data-analysis-target]").value!=="branches")engine.analysis.releaseBranches();
     $(".legend").hidden=$("[data-analysis-target]").value==="output";
     if($("[data-analysis-target]").value==="output")observeOutput();else void analyze();

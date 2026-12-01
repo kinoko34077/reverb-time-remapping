@@ -1,17 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
+import {resolve} from "node:path";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
-test("v2 independent workspace fixture uses engine state, actual source and IR waves, compact viewport",async()=>{
+test("v2 real B entry uses engine state, actual source and IR waves, compact viewport",async()=>{
   const port=18790,server=spawn(process.env.PYTHON_BIN||"python3",["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
   let browser;
   try{
     browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--mute-audio","--autoplay-policy=no-user-gesture-required"]});
     const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
     await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
-    let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/tests/fixtures/b-workspace.html"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
-    assert.ok(ready);await page.waitForFunction(()=>!!window.fixtureEngine);
+    const requests=[];page.on("request",r=>requests.push(new URL(r.url()).pathname));
+    let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
+    assert.ok(ready);
+    await page.evaluate(async()=>{
+      const {engine,view}=await import("/app-b/main.mjs");window.fixtureEngine=engine;window.fixtureView=view;
+    });
+    assert.ok(await page.$(".rtr-workspace"));
+    assert.equal(await page.$("#audition"),null,"old controller DOM is not required");
     await page.click('[data-action="play"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.running,{timeout:30000});
     await page.click('[data-action="pause"]');await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
     await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0&&Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
@@ -278,12 +285,11 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
       await page.setViewport({width,height});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     }
     await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
-    const loaded=await page.evaluate(async()=>{
-      const response=await fetch("/tests/fixtures/three-minute-stereo-44k.mp3");
-      const result=await fixtureEngine.materials.selectSource({file:new File([await response.blob()],"long.mp3",{type:"audio/mpeg"})});
-      return result.status;
-    });
-    assert.equal(loaded,"accepted");
+    await page.$eval("[data-source-file]",e=>e.closest("details").open=true);
+    const sourceFile=await page.$("[data-source-file]");
+    await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
+    await page.$eval("[data-source-file]",e=>e.closest("details").open=false);
     await page.waitForFunction(()=>document.querySelector("[data-source-duration-row]").hidden);
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
@@ -293,6 +299,7 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
       basis:fixtureEngine.analysis.describe("wet").basis}));
     assert.equal(deferred.ready,"0");assert.match(deferred.status,/全体未計算/);
     assert.equal(deferred.basis,"constructed-wet");assert.ok(deferred.frames>3*60*40000);
+    assert.ok(!requests.some(p=>/^\/(app|app-a|prototype)\//.test(p)),JSON.stringify(requests));
     assert.deepEqual(errors,[]);await page.evaluate(async()=>{fixtureView.dispose();await fixtureEngine.dispose();});
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

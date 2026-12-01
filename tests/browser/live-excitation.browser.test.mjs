@@ -48,7 +48,12 @@ test("B actual live input stop leaves the existing Wet tail, then resumes withou
     await page.$eval("[data-ir-duration]",el=>{el.value=".5";el.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>e.getState().applied.ir.frames===24000);
     await page.click('[data-action="play"]');
-    await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.position.frame>32000);
+    await page.waitForFunction(()=>{
+      const s=e.getState(),t=s.applied.timeline;
+      // Comparison frame zero includes reverse pre-roll. Wait until actual
+      // source excitation has run for longer than the delayed reflection.
+      return s.transport.running&&(t.start+s.transport.position.frame)/t.sampleRate>.65;
+    });
     await page.waitForFunction(()=>e.analysis.readBranches().status==="accepted");
     const capture=()=>page.evaluate(()=>{
       const s=e.getState(),r=e.analysis.readBranches();

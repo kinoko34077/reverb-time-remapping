@@ -11,6 +11,10 @@ test("B finite Dry/Wet spectrum uses same real PCM window and touch measurement"
     browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--mute-audio","--autoplay-policy=no-user-gesture-required"]});
     const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
     await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+    await page.evaluateOnNewDocument(()=>{
+      const Native=window.AudioContext;
+      window.AudioContext=class extends Native{constructor(options){super({...options,sampleRate:44100});}};
+    });
     let ready=false;
     for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
@@ -90,11 +94,13 @@ test("B finite Dry/Wet spectrum uses same real PCM window and touch measurement"
     assert.equal(await page.$eval("[data-spectrum]",el=>el.dataset.analysis),"ready");
     assert.match(await page.$eval("[data-analysis-basis]",el=>el.textContent),/実出力ではない/);
     assert.equal(await page.$eval("[data-spectrogram]",el=>el.dataset.analysis),"ready");
+    assert.equal(await page.evaluate(()=>e.capabilities().liveBranches),true,"finite material must support native live branches across processing rates");
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.running);
     await page.select("[data-analysis-target]","branches");
     await page.waitForFunction(()=>document.querySelector("[data-spectrum]").dataset.basis==="branches"&&e.analysis.readBranches().status==="accepted");
     const actual=await page.evaluate(()=>e.analysis.readBranches().data);
+    assert.equal(actual.sampleRate,44100);
     assert.ok(actual.dry.levels.some(c=>c.rms>.01)&&actual.wet.levels.every(c=>c.rms<.002),JSON.stringify(actual));
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}

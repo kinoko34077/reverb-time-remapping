@@ -153,7 +153,9 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       // through the existing single-reader live graph rather than start two
       // independently acknowledged transports. Keep the prepared Wet oracle.
       const positiveIR=predelay>=0&&predelay<=60&&["normal","ir-window","ir-spectral"].includes(mode);
-      const liveFinite=!reader&&ctx.sampleRate===timeline.sampleRate&&positiveIR;
+      // The existing bridge/history and kernel-rate adapter own conversion.
+      // Keep the comparison coordinate at the material rate.
+      const liveFinite=!reader&&positiveIR;
       const liveProgressive=!!reader&&positiveIR;
       const liveKernel=liveFinite||liveProgressive||independentWet&&reader?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
       // Long-source audition uses the same comparison clock through the

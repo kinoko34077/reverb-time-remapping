@@ -1,5 +1,5 @@
 import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram,measureAuditionOutput} from "./browser-backend.mjs";
-import {SOURCE_TYPES,IR_TYPES} from "../materials.mjs";
+import {SOURCE_TYPES,IR_TYPES,describeGeneratedParameters} from "../materials.mjs";
 import {validateContributionSchedule} from "../integrated-reference-session.mjs";
 import {secondsToFrames} from "../convolution.mjs";
 import {validatePlaybackSpeed,SPEED_LIMIT} from "../../shared/atf/source-timeline.mjs";
@@ -382,7 +382,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     await pumping;await operations;retire(active?.player,active?.bundle);active=null;listeners.clear();await backend.dispose();
   }
   return Object.freeze({getState,subscribe,capabilities,retry:()=>enqueue(),cancel,dispose,
-    materials:Object.freeze({selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
+    materials:Object.freeze({describeParameters:which=>describeGeneratedParameters(which,requested[which]),selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
       setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),

@@ -17,6 +17,7 @@ for(const [dir,owner] of [["atf","audio-time-frequency-lab"],["fw","frequency-wa
     for(const [file,meta] of Object.entries(manifest.files)){
       assert.match(file,/^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/);
       assert.equal(meta.source,"web-demo/"+file);
+      assert.match(meta.commit??manifest.commit,/^[a-f0-9]{40}$/);
       assert.match(meta.gitBlob,/^[a-f0-9]{40}$/);
       const bytes=await readFile(new URL(file,root));
       const blob=createHash("sha1").update("blob "+bytes.length+"\0").update(bytes).digest("hex");

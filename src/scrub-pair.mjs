@@ -44,9 +44,10 @@ export function axisSource(signal,config,processingMode){
   return {plan,reader:reflected,frame:reflected.toVirtualFrame(plan.frame,{returning:!!config.returning}),
     a:0,b:reflected.sourceFrames,loop:true};
 }
-export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="natural",onEvent=()=>{},positions={}}){
+export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="natural",onEvent=()=>{},positions={},sourceProcessingMode="raw"}){
   const length=dry.sourceFrames??dry.channels?.[0]?.length,sr=dry.sampleRate;
   let wetLength=wet.sourceFrames??wet.channels?.[0]?.length;
+  if(!["raw","pv"].includes(sourceProcessingMode))throw RangeError("原音再合成方式が不正です");
   if(!isScrubMode(mode)||wetLength<length||wet.sampleRate!==sr||wet.origin!==dry.origin)
     throw RangeError("共通座標のWetキャッシュが必要です");
   const progressiveWet=wet.source&&typeof wet.source.read==="function"&&wet.mode==="normal"?
@@ -163,7 +164,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     if(name==="wet")applyCalibration(true);
   };
   function dispose(){if(closed)return;closed=true;for(const route of [...routes])release(route);for(const node of nodes)node.disconnect();progressiveWet?.dispose();}
-  try{await setup("source",dry,"raw",gains[0]);await setup("wet",wet,mode==="wet-spectral"?"pv":"raw",gains[1]);}
+  try{await setup("source",dry,sourceProcessingMode,gains[0]);await setup("wet",wet,mode==="wet-spectral"?"pv":"raw",gains[1]);}
   catch(error){dispose();throw error;}
   async function configure(name,config,{temporary=false}={}){
     ensure();if(!tracks[name])throw Error("参照軸がありません");
@@ -272,6 +273,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
       return configure(name,{frame,speed},{temporary:true});
     },
     setScrubAxisSpeed,endScrubAxis,
+    getBranchNodes(){return {dry:tracks.source.level??tracks.source.gain,wet:tracks.wet.level??tracks.wet.gain};},
     configure,dispose,get axes(){return state();},get calibration(){return calibrationState();},get wetSignal(){return wetSignal;},
     setCalibration(mode){ensure();wetCalibration=validateCalibration(mode);applyCalibration(true);report({type:"axis-accepted",axis:"wet"});return true;},
     setMix(mix,solo){const values=scrubGains(mix,solo);Object.values(tracks).forEach((t,i)=>t.gain.gain.setTargetAtTime(values[i],ctx.currentTime,.005));}

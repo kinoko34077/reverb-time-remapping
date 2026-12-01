@@ -3,12 +3,26 @@ import {openWavChunkSource} from "../shared/fw/wav-chunk-source.mjs";
 
 // Deterministic, locally generated comparison fixtures; no external recordings.
 export const SAMPLE_RATE=48000;
+export const GENERATED_SOURCE_DEFAULTS=Object.freeze({sampleRate:SAMPLE_RATE,seconds:2,frequency:440});
+export const GENERATED_IR_DEFAULTS=Object.freeze({sampleRate:SAMPLE_RATE,seconds:1.5});
+export const GENERATED_DURATION_LIMIT_SECONDS=12;
+const TONAL_SOURCE_TYPES=new Set(["sine","square","saw","chord","piano-like"]);
+export function describeGeneratedParameters(which,descriptor){
+  if(!descriptor||descriptor.file)return null;
+  const source=which==="source";
+  if(!source&&which!=="ir")return null;
+  const defaults=source?GENERATED_SOURCE_DEFAULTS:GENERATED_IR_DEFAULTS,p={...defaults,...descriptor.params};
+  return Object.freeze({
+    seconds:{value:p.seconds,min:1/p.sampleRate,max:GENERATED_DURATION_LIMIT_SECONDS},
+    ...(source&&TONAL_SOURCE_TYPES.has(descriptor.kind)?{frequency:{value:p.frequency,minExclusive:0,maxExclusive:p.sampleRate/2}}:{})
+  });
+}
 export const SOURCE_TYPES=["impulse","sine","square","saw","noise","chord","piano-like","drums-like"];
 export const IR_TYPES=["delay","sparse","dense","band-decay"];
 const tau=2*Math.PI;
 function random(seed=731){return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296*2-1;};}
-function frames(seconds,sr){const n=Math.round(seconds*sr);if(!Number.isSafeInteger(n)||n<1||n>sr*12)throw RangeError("生成素材は0–12秒の有限区間です");return n;}
-export function makeSource(kind="impulse",{sampleRate=SAMPLE_RATE,seconds=2,frequency=440}={}){
+function frames(seconds,sr){const n=Math.round(seconds*sr);if(!Number.isSafeInteger(n)||n<1||n>sr*GENERATED_DURATION_LIMIT_SECONDS)throw RangeError("生成素材は0–12秒の有限区間です");return n;}
+export function makeSource(kind="impulse",{sampleRate=GENERATED_SOURCE_DEFAULTS.sampleRate,seconds=GENERATED_SOURCE_DEFAULTS.seconds,frequency=GENERATED_SOURCE_DEFAULTS.frequency}={}){
   if(!SOURCE_TYPES.includes(kind)||!Number.isFinite(frequency)||frequency<=0||frequency>=sampleRate/2)throw RangeError("音源の設定が範囲外です");
   const n=frames(seconds,sampleRate),noise=random(),a=new Float32Array(n);
   for(let i=0;i<n;i++){
@@ -34,7 +48,7 @@ export function makeSource(kind="impulse",{sampleRate=SAMPLE_RATE,seconds=2,freq
   }
   return {sampleRate,origin:0,channels:[a]};
 }
-export function makeIR(kind="dense",{sampleRate=SAMPLE_RATE,seconds=1.5}={}){
+export function makeIR(kind="dense",{sampleRate=GENERATED_IR_DEFAULTS.sampleRate,seconds=GENERATED_IR_DEFAULTS.seconds}={}){
   if(!IR_TYPES.includes(kind))throw RangeError("未知のIR");
   const n=frames(seconds,sampleRate),noise=random(91);
   const a=new Float32Array(n),b=new Float32Array(n);

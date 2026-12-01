@@ -1,9 +1,17 @@
 import {makeSource,makeIR,readLocalAudio,SAMPLE_RATE} from "../materials.mjs";
 import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../progressive-material.mjs";
 import {prepareComparison} from "../comparison-session.mjs";
+import {createContributionReferenceSession,validateContributionSchedule} from "../integrated-reference-session.mjs";
+import {extractIRWindow} from "../ir-window.mjs";
+import {secondsToFrames} from "../convolution.mjs";
+import {SOURCE_WINDOW_FRAMES} from "../../shared/atf/source-pcm-renderer.mjs";
 import {createProgressiveSession} from "../progressive-session.mjs";
+import {createProgressiveShiftedSourceReader,createProgressivePaddedReader} from "../progressive-signed-reader.mjs";
+import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
+import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
+import {createAudioOutputRouter,bindAudioMediaSession} from "../../shared/atf/audio-route.mjs";
 
 const framesOf=pcm=>pcm?.sourceFrames??pcm?.channels?.[0]?.length??0;
 const meta=(pcm,domain,origin=0)=>({domain,origin,frames:framesOf(pcm),sampleRate:pcm.sampleRate,channels:pcm.channelCount??pcm.channels.length});
@@ -11,20 +19,58 @@ const abort=signal=>{if(signal.aborted)throw Error("preparation cancelled");};
 
 // Browser/audio dependencies live here, not in the presentation. Use the
 // accepted finite comparison and progressive reader/session contracts.
-export function createBrowserAuditionBackend({createContext=()=>new AudioContext()}={}){
-  let ctx=null,closed=false;
+export function createBrowserAuditionBackend({createContext=()=>new AudioContext(),
+  createMediaElement=typeof document==="undefined"?null:()=>{
+    const element=document.createElement("audio");element.hidden=true;element.playsInline=true;
+    document.body.append(element);return element;
+  },mediaSession=globalThis.navigator?.mediaSession??null,
+  isExternalPause=()=>!!globalThis.document?.hidden||mediaSession?.playbackState==="paused"}={}){
+  let ctx=null,closed=false,bus=null,router=null,mediaBinding=null,transport=null,lastMediaKey="",notificationQueued=false;
+  const spectralWorker=createIRSpectralWorker();
+  const notify=()=>{
+    if(notificationQueued||closed)return;notificationQueued=true;
+    queueMicrotask(()=>{notificationQueued=false;if(!closed)transport?.changed?.();});
+  };
+  function bindTransport(commands){transport=commands;}
+  function ensureOutput(){
+    if(router)return;
+    bus=ctx.createGain();bus.gain.value=1;
+    router=createAudioOutputRouter({context:ctx,input:bus,createMediaElement,isExternalPause,
+      onExternalPause:()=>transport?.pause?.(),onState:notify});
+    mediaBinding=bindAudioMediaSession({session:mediaSession,commands:{
+      play:()=>transport?.play?.(),pause:()=>transport?.pause?.(),stop:()=>transport?.stop?.(),
+      seekto:seconds=>transport?.seekto?.(seconds)
+    },createMetadata:typeof globalThis.MediaMetadata==="function"?title=>new MediaMetadata({title}):undefined});
+  }
+  function updateOutput({intent,running,pending,title}){
+    if(closed||!router)return;
+    const playing=intent==="playing"&&(running||(pending&&router.state.playing));
+    const key=JSON.stringify([playing,title]);
+    if(key!==lastMediaKey){lastMediaKey=key;mediaBinding?.update({playing,title});}
+    if(playing&&!router.state.playing)void router.start().catch(notify);
+    else if(!playing&&router.state.playing)router.pause();
+  }
+  const outputState=()=>router?.state??{playing:false,route:"stopped",reason:null,mediaAvailable:false};
   async function activate(){
     if(closed)throw Error("audio backend disposed");
-    ctx??=createContext();await ctx.resume();return ctx;
+    if(!ctx){
+      ctx=createContext();
+      try{if(globalThis.navigator?.audioSession)navigator.audioSession.type="playback";}catch{}
+      ensureOutput();
+    }
+    await ctx.resume();return ctx;
   }
-  async function prepare(settings,{signal}){
+  async function prepare(settings,{signal,previous=null}){
     const {source,ir,placement}=settings;
     let reader=null,session=null,sourcePCM=null;
     try{
-      const kernel=ir.file?await readLocalAudio(ir.file,{signal}):makeIR(ir.kind,ir.params);
+      const sameIR=previous?.settings.ir===ir;
+      const kernel=sameIR?previous.kernel:ir.file?await readLocalAudio(ir.file,{signal}):makeIR(ir.kind,ir.params);
       abort(signal);
       const predelay=placement.frames/placement.sampleRate;
-      if(source.file){
+      const cached=previous?.settings.source===source&&previous.sourcePCM?.sampleRate===kernel.sampleRate?previous.sourcePCM:null;
+      if(cached)sourcePCM=cached;
+      else if(source.file){
         reader=await openProgressiveMaterial(source.file);
         abort(signal);
         const estimate=estimatePreparedComparisonBytes({sourceFrames:reader.sourceFrames,sourceSampleRate:reader.sampleRate,
@@ -39,11 +85,57 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       const range=settings.range;
       if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
       const irWindow=range?{start:range.start/kernel.sampleRate,duration:(range.end-range.start)/kernel.sampleRate,calibration:"natural"}:undefined;
-      session=reader?createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
-        await prepareComparison(sourcePCM,kernel,{predelay,irWindow});
+      const reuseFinite=previous?.baseSession&&!previous.progressive&&cached&&sameIR&&
+        previous.settings.placement.frames===placement.frames&&previous.settings.placement.sampleRate===placement.sampleRate;
+      // Reuse actual accepted finite comparison and its immutable convolution
+      // assets. Do not share mutable progressive output readers.
+      let reusableBase=null;
+      if(settings.strategy==="integrated-reference"){
+        if(!sourcePCM)throw Error("finite contribution reference requires bounded decoded input");
+        const delay=secondsToFrames(predelay,kernel.sampleRate);
+        const schedule=validateContributionSchedule(settings.contribution,{
+          sourceFrames:framesOf(sourcePCM),sampleRate:kernel.sampleRate,delay});
+        const cancel=()=>spectralWorker.cancel();
+        signal.addEventListener("abort",cancel,{once:true});
+        try{
+          abort(signal);
+          const wet=await spectralWorker.renderContribution(kernel,sourcePCM,{schedule,delay});
+          abort(signal);
+          session=createContributionReferenceSession(sourcePCM,kernel,schedule,wet,{delay});
+        }finally{signal.removeEventListener("abort",cancel);}
+      }else{
+        const baseSession=reuseFinite?previous.baseSession:reader?
+          createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
+          await prepareComparison(sourcePCM,kernel,{predelay,irWindow});
+        session=baseSession;
+        if(reuseFinite&&previous.settings.range!==range)
+          session=await baseSession.withIRWindow(irWindow??{start:0,duration:.1,calibration:"natural"});
+        reusableBase=session;
+      }
+      let reconstructed=null;
+      if(settings.strategy==="ir-spectral"){
+        const n=framesOf(kernel),sp=settings.spectral;
+        const start=range?.start??0,end=range?.end??n;
+        const reference=sp.reference??(sp.rate<0?end-1:start);
+        const outputFrames=sp.outputFrames??(sp.rate!==0&&sp.boundary==="zero"?
+          Math.max(1,Math.ceil((sp.rate>0?n-reference:reference+1)/Math.abs(sp.rate))):n);
+        const params={startFrame:reference,speed:sp.rate,outputFrames,boundary:sp.boundary,
+          loopStartFrame:start,loopEndFrame:end,fftFrames:sp.fftFrames,hopFrames:sp.hopFrames,
+          phaseLock:sp.phaseLock,calibration:"natural"};
+        const cancel=()=>spectralWorker.cancel();
+        signal.addEventListener("abort",cancel,{once:true});
+        try{
+          abort(signal);
+          session=await session.withIRSpectral(params,async(ir,settings)=>{
+            reconstructed=await spectralWorker.render(ir,settings);return reconstructed;
+          });
+        }finally{signal.removeEventListener("abort",cancel);}
+      }
       abort(signal);
       let disposed=false;
       const mode=settings.strategy;
+      const independentWet=["wet-buffer","wet-spectral"].includes(mode);
+      if(independentWet&&reader&&predelay>60)throw Error("constructed Wet delay exceeds the shared reader capability");
       // A window's range and original IR are material properties. The
       // actual rendered comparison timeline may have a signed origin.
       const timeline=session.progressive?session.outputFor(mode).timeline:session.timeline;
@@ -53,32 +145,102 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       };
       if(!session.progressive){
         series.dry={pcm:session.signals.dry,domain:"comparison",origin:timeline.start};
-        series.wet={pcm:session.signals[mode],domain:"comparison",origin:timeline.start};
+        series.wet={pcm:session.signals[independentWet?"normal":mode],domain:"comparison",origin:timeline.start};
       }
-      return {timeline,progressive:!!reader,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
-        series,mode,
+      if(reconstructed)series["reconstructed-ir"]={pcm:reconstructed,domain:"reconstructed-ir",origin:0};
+      // The finite comparison already owns an aligned Dry series, including
+      // signed leading silence and the entire Wet tail. Feed that same clock
+      // through the existing single-reader live graph rather than start two
+      // independently acknowledged transports. Keep the prepared Wet oracle.
+      const positiveIR=predelay>=0&&predelay<=60&&["normal","ir-window","ir-spectral"].includes(mode);
+      // The existing bridge/history and kernel-rate adapter own conversion.
+      // Keep the comparison coordinate at the material rate.
+      const liveFinite=!reader&&positiveIR;
+      const liveProgressive=!!reader&&positiveIR;
+      const liveKernel=liveFinite||liveProgressive||independentWet&&reader?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
+      // Long-source audition uses the same comparison clock through the
+      // actual Wet tail. This borrowed, zero-padded reader does not own the
+      // original decoder. The separate reference Wet reader is lazy and
+      // low-priority, never the playback branch or an output tap.
+      const alignedDry=liveProgressive||independentWet&&reader?createProgressiveShiftedSourceReader(reader,{
+        originFrame:timeline.start,outputFrames:timeline.length}):null;
+      let wetPromise=null,wetReference=null;
+      if(alignedDry){
+        series.dry={pcm:alignedDry,domain:"comparison",origin:timeline.start,basis:"material-reference"};
+        // Constructed Wet and its inspection use the same bounded reader.
+        // Negative placement shifts the comparison origin; its Wet starts at
+        // that origin, with zero padding if Dry extends beyond the Wet end.
+        const ensureWet=async()=>{
+          if(disposed)throw Error("session disposed");
+          if(!wetPromise)wetPromise=createProgressiveWetPCMReader(reader,liveKernel,{
+            predelaySeconds:Math.max(0,predelay),processingRate:reader.sampleRate,maxCachedWindows:2
+          }).then(value=>{
+            if(disposed){value.dispose();throw Error("session disposed");}
+            if(value.sourceFrames!==timeline.length){
+              if(!independentWet||timeline.start>=0||value.sourceFrames>timeline.length){
+                value.dispose();throw Error("Wet reference coordinate mismatch");
+              }
+              value=createProgressivePaddedReader(value,{outputFrames:timeline.length});
+            }
+            wetReference=value;return value;
+          }).catch(error=>{wetPromise=null;throw error;});
+          return wetPromise;
+        };
+        const readWet=async(start,frames,options)=>{
+          const wet=await ensureWet();
+          if(disposed)throw Error("session disposed");
+          return wet.read(start,frames,options);
+        };
+        series.wet={pcm:Object.freeze({sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
+          channelCount:Math.max(reader.channelCount,liveKernel.channels.length),windowFrames:SOURCE_WINDOW_FRAMES,
+          maxReadFrames:reader.maxReadFrames??SOURCE_WINDOW_FRAMES,read:readWet}),
+          domain:"comparison",origin:timeline.start,basis:independentWet?"constructed-wet":"material-reference"};
+      }
+      const dryReader=liveFinite?Object.freeze({
+        sourceFrames:timeline.length,channelCount:series.dry.pcm.channels.length,sampleRate:timeline.sampleRate,
+        maxReadFrames:SOURCE_WINDOW_FRAMES,windowFrames:SOURCE_WINDOW_FRAMES,
+        async read(start,frames){return readSeries({series},"dry",{start,frames});}
+      }):null;
+      const liveMix=liveFinite||liveProgressive||independentWet;
+      return {timeline,progressive:!!reader,liveMix,independentWet,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
+        series,mode,settings,kernel,sourcePCM,baseSession:reusableBase,
+        spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
+        contribution:session.contribution??null,
+        irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
+          end:mode==="ir-spectral"?session.irSpectral.loopEndFrame:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
         async createRoute(mix,onState){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
-          const selected=await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
-          const player=createPreviewPlayer(ctx,{onState});
+          if(independentWet&&mix.calibration!=="natural")throw Error("independent Wet time currently uses natural Mix");
+          let selected=independentWet?(reader?{source:alignedDry,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.dry):liveFinite&&mix.calibration==="natural"?
+            {source:dryReader,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
+              mode:"normal",ir:liveKernel,mix:mix.wet,solo,
+              predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
+            await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
+          if(alignedDry&&!independentWet)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
+          const wetSignal=independentWet?(reader?{source:series.wet.pcm,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.normal):null;
+          const player=createPreviewPlayer(ctx,{onState,outputDestination:bus});
           try{
             player.setVolume(mix.gain);
-            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true}))
+            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:wetSignal,mode,mix:mix.wet,solo,calibration:"natural",sourceProcessingMode:"pv"}}:{})}))
               throw Error("audio route was not accepted");
             return player;
           }catch(e){player.dispose();throw e;}
         },
-        dispose(){if(disposed)return;disposed=true;session.dispose?.();reader?.dispose();}
+        dispose(){if(disposed)return;disposed=true;wetReference?.dispose();session.dispose?.();reader?.dispose();}
       };
     }catch(e){session?.dispose?.();reader?.dispose();throw e;}
   }
-  async function dispose(){closed=true;if(ctx&&ctx.state!=="closed")await ctx.close();}
-  return {activate,prepare,dispose,sampleRate:SAMPLE_RATE};
+  async function dispose(){
+    if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();bus?.disconnect();
+    spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();
+  }
+  return {activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
 }
 
 export function describeSeries(bundle,name){
-  const series=bundle?.series?.[name];return series?meta(series.pcm,series.domain,series.origin):null;
+  const series=bundle?.series?.[name];return series?{...meta(series.pcm,series.domain,series.origin),
+    basis:series.basis??"prepared-material",bounded:!series.pcm.channels}:null;
 }
 export async function readSeries(bundle,name,{start,frames}){
   const series=bundle?.series?.[name];
@@ -91,7 +253,7 @@ export async function readSeries(bundle,name,{start,frames}){
   if(result?.startFrame!==start||result.channels?.length!==(pcm.channelCount??pcm.channels.length)||
     !result.channels.every(c=>c instanceof Float32Array&&c.length===frames))
     throw Error("PCM window unavailable");
-  return {...meta(pcm,series.domain,series.origin),startFrame:start,channels:result.channels.map(c=>c.slice())};
+  return {...describeSeries(bundle,name),startFrame:start,channels:result.channels.map(c=>c.slice())};
 }
 export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
   const m=describeSeries(bundle,name);
@@ -100,4 +262,44 @@ export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
   const start=Math.max(0,centerFrame-fftFrames/2),end=Math.min(m.frames,centerFrame+fftFrames/2);
   const window=await readSeries(bundle,name,{start,frames:end-start});
   return analyzer.measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
+}
+
+// Bounded slices of the applied PCM series; no full-file STFT or simulated output.
+export async function measureSpectrogram(bundle,name,{start,end,columns=128,columnStart=0,columnCount=Math.min(4,columns-columnStart),fftFrames=2048}){
+  const m=describeSeries(bundle,name);
+  if(!m||![start,end,columns,columnStart,columnCount].every(Number.isSafeInteger)||start<0||end>m.frames||end<=start||columns<1||columns>Math.min(128,end-start)||columnStart<0||columnCount<1||columnCount>4||columnStart+columnCount>columns)
+    throw RangeError("invalid bounded spectrogram slice");
+  const results=[];
+  for(let col=columnStart;col<columnStart+columnCount;col++){
+    const centerFrame=Math.min(end-1,start+Math.floor((col+.5)*(end-start)/columns));
+    results.push(await measureSeries(bundle,name,{centerFrame,fftFrames}));
+  }
+  return {...m,start,end,columns,columnStart,results};
+}
+
+
+// Observe the existing post-protection L/R taps. This is an output-context
+// snapshot, not a source/IR/Wet material window or physical speaker capture.
+function measureStereoTaps(taps,{spectrum=false}={}){
+  if(!Array.isArray(taps)||taps.length!==2)return null;
+  const sampleRate=taps[0].context.sampleRate,frames=taps[0].fftSize;
+  if(taps.some(t=>t.context!==taps[0].context||t.fftSize!==frames))return null;
+  const channels=taps.map(t=>{const c=new Float32Array(frames);t.getFloatTimeDomainData(c);return c;});
+  if(channels.some(c=>c.some(v=>!Number.isFinite(v))))throw Error("nonfinite output measurement");
+  const levels=channels.map(c=>{let peak=0,sum=0;for(const v of c){peak=Math.max(peak,Math.abs(v));sum+=v*v;}return {peak,rms:Math.sqrt(sum/c.length)};});
+  return {sampleRate,frames,contextTime:taps[0].context.currentTime,levels,
+    spectrum:spectrum?createPCMSpectrum({sampleRate,fftFrames:frames}).measure({channels,centerFrame:frames/2}):null};
+}
+export function measureAuditionOutput(player,options={}){
+  const data=measureStereoTaps(player?.getOutputAnalysers?.(),options);
+  return data?{basis:"post-protection-webaudio",...data}:null;
+}
+// Actual branch gain output, before route/master/protection; not material
+// reconstruction or a separation of an already mixed PCM stream.
+export function measureAuditionBranches(player,options={}){
+  const taps=player?.getBranchAnalysers?.();
+  if(!taps)return null;
+  const dry=measureStereoTaps(taps.dry,options),wet=measureStereoTaps(taps.wet,options);
+  if(!dry||!wet||dry.sampleRate!==wet.sampleRate||dry.frames!==wet.frames)return null;
+  return {basis:"post-branch-mix-pre-master-webaudio",sampleRate:dry.sampleRate,frames:dry.frames,dry,wet};
 }

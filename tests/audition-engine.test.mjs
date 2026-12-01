@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import {createAuditionEngine} from "../src/audition/engine.mjs";
 import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 
-function harness(){
+function harness({progressive=false}={}){
   const routes=[],bundles=[],gates=[];
   const makeBundle=settings=>{
     const bundle={timeline:createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000}),
-      source:{sampleRate:48000,frames:48000},ir:{sampleRate:48000,frames:4800},series:{},disposed:false,
+      source:{sampleRate:48000,frames:48000},ir:{sampleRate:48000,frames:4800},series:{ir:{pcm:{sampleRate:48000,channels:[Float32Array.from({length:4800},(_,i)=>.5*Math.sin(2*Math.PI*750*i/48000))]},domain:"ir",origin:0}},progressive,disposed:false,
       async createRoute(mix,notify){
         const player={state:{position:0,running:false},disposed:false,volume:mix.gain,
-          setVolume(v){this.volume=v;},async seek(frame){this.state.position=frame;notify(this.state);},
+          setVolume(v){this.volume=v;},setLiveMix(wet,solo){if(!progressive)return false;this.liveMix={wet,solo};return true;},async seek(frame){this.state.position=frame;notify(this.state);},
           async play(){this.state.running=true;notify(this.state);return true;},
           async pause(){this.state.running=false;notify(this.state);},
           async stop(){this.state={position:0,running:false};notify(this.state);},
@@ -19,13 +19,14 @@ function harness(){
       },dispose(){this.disposed=true;}};
     bundles.push(bundle);return bundle;
   };
-  const backend={async activate(){},async prepare(settings,{signal}){
+  const outputIntents=[];
+  const backend={updateOutput:value=>outputIntents.push({...value}),async activate(){},async prepare(settings,{signal}){
     if(settings.source.kind==="noise")throw Error("fixture failure");
     if(settings.source.kind==="saw")await new Promise(resolve=>gates.push(resolve));
     if(signal.aborted)throw Error("cancelled");
     return makeBundle(settings);
   },async dispose(){}};
-  return {engine:createAuditionEngine({backend}),routes,bundles,gates};
+  return {engine:createAuditionEngine({backend}),routes,bundles,gates,outputIntents};
 }
 const tick=()=>new Promise(r=>setImmediate(r));
 test("headless actual state ownership, finite mix session reuse and comparison",async()=>{
@@ -40,6 +41,12 @@ test("headless actual state ownership, finite mix session reuse and comparison",
     const view=e.getState();view.requested.materials.source.params.frequency=9;
     assert.equal(e.getState().requested.materials.source.params.frequency,undefined);
     assert.equal((await e.reverb.freeze(true)).status,"unsupported");
+    assert.equal((await e.reverb.setStrategy("ir-spectral")).status,"accepted");
+    assert.equal((await e.reverb.setRate(-.5)).status,"accepted");
+    assert.equal((await e.reverb.freeze(true)).status,"accepted");
+    assert.equal(e.getState().applied.materials.spectral.rate,0);
+    assert.equal((await e.reverb.freeze(false)).status,"accepted");
+    assert.equal(e.getState().applied.materials.spectral.rate,-.5);
     await e.transport.stop();assert.equal(e.getState().transport.running,false);assert.equal(e.getState().transport.position.frame,0);
   }finally{await e.dispose();}
   assert.ok(routes.every(r=>r.disposed));assert.ok(bundles.every(b=>b.disposed));
@@ -68,4 +75,67 @@ test("cancel drops late material and retains the active route",async()=>{
     e.cancel();gates.shift()();assert.equal((await p).status,"superseded");
     assert.equal(e.getState().requested.materials.source.kind,"piano-like");assert.equal(routes[0].disposed,false);
   }finally{await e.dispose();}
+});
+
+test("continuous wet applies only to live route, without replacing candidate",async()=>{
+  for(const progressive of [false,true]){
+    const {engine:e,bundles,routes}=harness({progressive});
+    try{await e.transport.play();assert.equal(e.capabilities().liveWet,progressive);
+      const first=await e.mix.setWetLive(.25);assert.equal(first.status,progressive?"accepted":"unsupported");
+      assert.equal(e.getState().requested.mix.wet,progressive?.25:.5);assert.equal(e.getState().applied.mix.wet,progressive?.25:.5);
+      if(progressive){await e.mix.setWetLive(.8);assert.deepEqual(routes[0].liveMix,{wet:.8,solo:"mix"});}
+      assert.equal(bundles.length,1);assert.equal(routes.length,1);assert.equal(routes[0].disposed,false);
+    }finally{await e.dispose();}
+  }
+});
+test("bounded spectrogram uses applied PCM and matches spectrum measurement",async()=>{
+  const {engine:e}=harness();try{await e.transport.play();
+    const r=await e.analysis.readSpectrogram({series:"ir",start:0,end:4800,columns:8,columnStart:2,columnCount:3});
+    assert.equal(r.status,"accepted");assert.equal(r.data.results.length,3);assert.equal(r.data.columnStart,2);
+    for(const [i,result] of r.data.results.entries()){
+      assert.equal(result.centerFrame,1500+i*600);const s=await e.analysis.readSpectrum({series:"ir",centerFrame:result.centerFrame});
+      assert.deepEqual(result.db,s.data.db);assert.ok(Math.abs(result.db[32]+6.02)<.05);
+    }
+    assert.equal((await e.analysis.readSpectrogram({series:"ir",start:0,end:4800,columns:8,columnCount:5})).status,"failed");
+    assert.equal((await e.analysis.readSpectrogram({series:"ir",start:0,end:4801,columns:8})).status,"failed");
+  }finally{await e.dispose();}
+});
+
+test("ordinary IR controls choose the necessary finite strategy atomically",async()=>{
+  const {engine:e,bundles,routes}=harness();
+  try{
+    await e.transport.play();
+    const range={axis:"ir",sampleRate:48000,start:200,end:1200};
+    assert.equal((await e.reverb.editIR({range})).status,"accepted");
+    assert.equal(bundles.length,2);assert.equal(routes.length,2);
+    assert.equal(e.getState().applied.materials.strategy,"ir-window");
+    assert.deepEqual(e.getState().applied.materials.range,range);
+    const reference={axis:"ir",sampleRate:48000,frame:400};
+    assert.equal((await e.reverb.editIR({reference,rate:-.5,boundary:"repeat"})).status,"accepted");
+    assert.equal(bundles.length,3);assert.equal(routes.length,3);
+    const a=e.getState().applied.materials;
+    assert.equal(a.strategy,"ir-spectral");assert.equal(a.spectral.reference,400);assert.equal(a.spectral.rate,-.5);assert.equal(a.spectral.boundary,"repeat");
+    assert.deepEqual(a.range,range);
+    const before=e.getState().applied.revision;
+    assert.equal((await e.reverb.editIR({reference:{...reference,frame:1500}})).status,"rejected");
+    assert.equal((await e.reverb.editIR({rate:1,freeze:true})).status,"rejected");
+    assert.equal(e.getState().applied.revision,before);
+    await e.reverb.editIR({freeze:true});await e.reverb.editIR({freeze:false});
+    assert.equal(e.getState().applied.materials.spectral.rate,-.5);
+    await e.reverb.setStrategy("reverse");assert.equal(e.capabilities().ordinaryIR,false);
+    assert.equal((await e.reverb.editIR({rate:1})).status,"unsupported");
+    assert.equal(e.getState().applied.materials.strategy,"reverse");
+  }finally{await e.dispose();}
+});
+
+test("engine disposal mutes the output owner before blocked preparation finishes",async()=>{
+  const {engine:e,gates,outputIntents}=harness();
+  await e.transport.play();
+  const pending=e.materials.selectSource({kind:"saw"});await tick();
+  assert.equal(gates.length,1);
+  assert.equal(outputIntents.at(-1).intent,"playing");
+  const disposed=e.dispose();
+  assert.deepEqual(outputIntents.at(-1),{intent:"stopped",running:false,pending:false});
+  gates.shift()();
+  assert.equal((await pending).status,"superseded");await disposed;
 });

@@ -1,0 +1,179 @@
+import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
+import {buildWaveformOverview,drawOverviewPeaks} from "../shared/atf/waveform-range-peaks.mjs";
+
+// Thin presentation adapter. The API supplies bounded PCM; the shared
+// ATF editor and overview own waveform sampling, drawing and gesture geometry.
+export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeMoveDraft=()=>{},onRangeCommit=()=>{},onRangeCancel=()=>{},onSeek=()=>{},getFrame=()=>0,getViewOnly=()=>false,canLiveScrub=()=>false,onLiveScrub=()=>{}}){
+  const canvas=root.querySelector("[data-overview]"),position=root.querySelector("[data-position]"),
+    range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]"),
+    overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]"),overviewActions=root.querySelector("[data-overview-actions]");
+  let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null,deferred=false,seriesName=null;
+  const setOverviewStatus=text=>{if(overviewStatus)overviewStatus.textContent=text;};
+  const paint=(redraw=false)=>{
+    if(!reader||disposed||!canvas.clientWidth)return;
+    if(redraw)drawOverviewPeaks(canvas,reader.overviewPeaks,{source:reader,cssHeight:canvas.clientHeight,minWidth:1});
+    const n=reader.sourceFrames;
+    canvas.dataset.ready=String(reader.overviewPeaks?.filter(Boolean).length??0);
+    position.style.left=100*Math.max(0,Math.min(n,getFrame()))/n+"%";
+    canvas.setAttribute("aria-valuemax",String(n-1));
+    canvas.setAttribute("aria-valuenow",String(Math.min(n-1,Math.max(0,Math.round(getFrame())))));
+    const r=getRange();range.hidden=!r;
+    if(r){range.style.left=100*r.start/n+"%";range.style.width=100*(r.end-r.start)/n+"%";}
+    if(moveHandle){
+      moveHandle.hidden=!r||r.end-r.start>=n||getViewOnly();
+      if(r){
+        moveHandle.style.left=100*(r.start+r.end)/2/n+"%";
+        moveHandle.setAttribute("aria-valuemin","0");
+        moveHandle.setAttribute("aria-valuemax",String(n-r.end+r.start));
+        moveHandle.setAttribute("aria-valuenow",String(r.start));
+        moveHandle.setAttribute("aria-valuetext",(r.start/metadata.sampleRate).toFixed(3)+" s");
+      }
+    }
+  };
+  const seekReference=frame=>onSeek({domain:metadata.domain,frame,sampleRate:metadata.sampleRate});
+  let liveGesture=null,liveHandled=false,gestureCounter=0;
+  function cancelLive(){if(liveGesture){const g=liveGesture;liveGesture=null;onLiveScrub({...g,phase:"cancel",speed:0});}}
+  if(detail){
+    const pointers=new Set();let multi=false,referenceDraft=null,gestureRevision=-1;
+    const detailCanvas=root.querySelector("[data-detail]"),wrap=detailCanvas.parentElement;
+    editor=createPlayerWaveEditor({canvas:detailCanvas,wrap,overviewSelection:range,
+      markerA:root.querySelector("[data-edge-a]"),markerB:root.querySelector("[data-edge-b]"),
+      zoomIn:root.querySelector("[data-zoom-in]"),zoomOut:root.querySelector("[data-zoom-out]"),
+      zoomLabel:root.querySelector("[data-zoom-label]"),rulerTicks:[...root.querySelectorAll("[data-ruler-tick]")],
+      getPosition:()=>metadata?center/metadata.sampleRate:0,
+      // Wheel/zoom/pinch relocate the viewport only. The finite IR
+      // reference is committed once per deliberate single-pointer gesture.
+      onPosition:seconds=>{
+        center=Math.round(seconds*(metadata?.sampleRate??48000));
+        if(metadata&&gestureRevision===revision&&pointers.size===1&&!multi&&!getViewOnly()&&wrap.dataset.interaction==="pan")
+          referenceDraft=Math.min(metadata.frames-1,Math.max(0,center));
+        editor.refresh();
+      },
+      onStart:()=>{},onScrubMotion:(speed,phase,frame)=>{
+        if(phase==="cancel"){cancelLive();return;}
+        if(phase==="release"){
+          if(liveGesture){const g=liveGesture;liveGesture=null;onLiveScrub({...g,speed,phase});}
+          return;
+        }
+        if(!metadata||gestureRevision!==revision||pointers.size!==1||multi||getViewOnly()||!canLiveScrub()){
+          cancelLive();return;
+        }
+        // No playback change on an initial tap or stationary pinch.
+        if(!liveGesture&&phase!=="move")return;
+        if(!Number.isSafeInteger(frame))return;
+        if(!liveGesture){liveHandled=true;liveGesture={gesture:++gestureCounter,sampleRate:metadata.sampleRate,seriesRevision:revision,frame};}
+        liveGesture.frame=Math.max(0,Math.min(metadata.frames-1,frame));
+        onLiveScrub({...liveGesture,speed,phase});
+      },onScrubState:()=>{},
+      onAB:(edge,frame)=>{
+        const current=dragRange??getRange();
+        if(edge&&current&&metadata&&gestureRevision===revision&&!multi&&!getViewOnly()){
+          dragRange=onRangeDraft(edge,frame,current);return {a:dragRange.start,b:dragRange.end,enabled:true};
+        }
+        return current?{a:current.start,b:current.end,enabled:!getViewOnly()}:{a:-(metadata?.frames??1),b:2*(metadata?.frames??1),enabled:false};
+      }});
+    detailCanvas.addEventListener("pointerdown",e=>{
+      if(e.pointerType==="mouse"&&e.button!==0)return;
+      if(!pointers.size){cancelLive();liveHandled=false;multi=false;referenceDraft=null;gestureRevision=revision;}
+      pointers.add(e.pointerId);
+      if(pointers.size>1){cancelLive();multi=true;referenceDraft=null;if(dragRange){dragRange=null;onRangeCancel();}}
+    });
+    detailCanvas.addEventListener("pointerup",e=>{
+      if(!pointers.delete(e.pointerId))return;
+      if(!multi&&gestureRevision===revision&&dragRange&&!getViewOnly()){const r=dragRange;dragRange=null;onRangeCommit(r);}
+      else if(!liveHandled&&!multi&&gestureRevision===revision&&referenceDraft!==null&&metadata&&!getViewOnly())seekReference(referenceDraft);
+      else if(dragRange){dragRange=null;onRangeCancel();}
+      if(!pointers.size){referenceDraft=null;multi=false;}
+    });
+    for(const event of ["pointercancel","lostpointercapture"])detailCanvas.addEventListener(event,e=>{
+      if(!pointers.delete(e.pointerId))return;
+      cancelLive();referenceDraft=null;multi=true;
+      if(dragRange){dragRange=null;onRangeCancel();editor.refresh(true);}
+    });
+  }
+  function finishMove(commit){
+    if(!moveGesture)return;
+    const g=moveGesture;moveGesture=null;
+    const draft=dragRange;dragRange=null;
+    if(commit&&g.revision===revision&&draft&&!getViewOnly())onRangeCommit(draft);
+    else onRangeCancel();
+    try{if(moveHandle.hasPointerCapture(g.id))moveHandle.releasePointerCapture(g.id);}catch{}
+    paint();editor?.refresh(true);
+  }
+  if(moveHandle){
+    moveHandle.addEventListener("pointerdown",e=>{
+      const r=getRange();if(!metadata||!r||getViewOnly()||moveGesture||e.button!==0)return;
+      e.preventDefault();moveGesture={id:e.pointerId,x:e.clientX,range:{...r},revision};
+      moveHandle.setPointerCapture(e.pointerId);
+    });
+    moveHandle.addEventListener("pointermove",e=>{
+      const g=moveGesture;if(!g||g.id!==e.pointerId)return;
+      if(g.revision!==revision||getViewOnly()){finishMove(false);return;}
+      const delta=Math.round((e.clientX-g.x)*metadata.frames/Math.max(1,canvas.clientWidth));
+      dragRange=onRangeMoveDraft(delta,g.range);paint();editor?.refresh(true);
+    });
+    moveHandle.addEventListener("pointerup",e=>{if(moveGesture?.id===e.pointerId)finishMove(true);});
+    for(const event of ["pointercancel","lostpointercapture"])moveHandle.addEventListener(event,e=>{if(moveGesture?.id===e.pointerId)finishMove(false);});
+    moveHandle.addEventListener("keydown",e=>{
+      const r=getRange();if(!metadata||!r||getViewOnly()||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+      e.preventDefault();
+      const step=e.shiftKey?1:Math.max(1,Math.round(metadata.frames/100));
+      const delta=e.key==="Home"?-r.start:e.key==="End"?metadata.frames-r.end:e.key==="ArrowLeft"?-step:step;
+      const draft=onRangeMoveDraft(delta,r);if(draft)onRangeCommit(draft);
+    });
+  }
+  function startOverview(candidate=reader){
+    if(!candidate||disposed||work?.reader===candidate)return;
+    if(overviewAction)overviewAction.disabled=true;
+    const job={reader:candidate};work=job;
+    job.promise=buildWaveformOverview(candidate,{isSourceCurrent:()=>!disposed&&reader===candidate,
+      onStart:()=>{paint(true);setOverviewStatus("全体波形を計算中");},
+      onBins:(start,end,bin)=>{editor?.refreshOverview(start,end,bin);paint(true);},
+      onComplete:()=>{paint(true);const complete=candidate.overviewPeaks?.every(Boolean);
+        setOverviewStatus(complete?"":"未取得区間あり");if(overviewAction)overviewAction.hidden=!!complete||!deferred;if(overviewActions)overviewActions.hidden=!!complete||!deferred;}
+    }).catch(()=>{if(reader===candidate){canvas.dataset.ready="unavailable";setOverviewStatus("全体波形を取得できません");}})
+      .finally(()=>{if(work===job){work=null;if(overviewAction)overviewAction.disabled=false;}});
+  }
+  if(overviewAction)overviewAction.onclick=()=>startOverview();
+  function setSeries(next,name=series){
+    if(!next){
+      if(!metadata)return;
+      cancelLive();finishMove(false);reader=null;metadata=null;revision=-1;seriesName=null;work=null;dragRange=null;onRangeCancel();
+      editor?.setSource(null,48000);
+      const detailCanvas=root.querySelector("[data-detail]");
+      if(detailCanvas){detailCanvas.getContext("2d").clearRect(0,0,detailCanvas.width,detailCanvas.height);delete detailCanvas.dataset.spanFrames;detailCanvas.removeAttribute("aria-valuenow");detailCanvas.removeAttribute("aria-valuemax");detailCanvas.removeAttribute("aria-valuetext");}
+      canvas.removeAttribute("aria-valuenow");canvas.removeAttribute("aria-valuemax");
+      if(overviewAction)overviewAction.hidden=true;
+      if(overviewActions)overviewActions.hidden=true;
+      canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);canvas.dataset.ready="0";
+      range.hidden=true;position.hidden=true;if(moveHandle)moveHandle.hidden=true;
+      return;
+    }
+    if(next.seriesRevision===revision&&name===seriesName)return;
+    cancelLive();finishMove(false);
+    if(dragRange){dragRange=null;onRangeCancel();}
+    revision=next.seriesRevision;metadata=next;seriesName=name;position.hidden=false;
+    deferred=!!overviewAction&&next.bounded&&name==="wet";
+    center=deferred?Math.max(0,Math.min(next.frames-1,Math.round(getFrame()))):Math.floor(next.frames/2);
+    const candidate={sourceFrames:next.frames,windowFrames:65536,maxReadFrames:65536,async read(start,count){
+      const result=await engine.analysis.readWave({series:name,start,frames:count});
+      if(result.status!=="accepted"||reader!==candidate)throw Error("stale PCM");
+      return result.data;
+    }};
+    reader=candidate;work=null;
+    if(overviewAction){overviewAction.hidden=!deferred;overviewAction.disabled=false;}if(overviewActions)overviewActions.hidden=!deferred;
+    setOverviewStatus(deferred?"全体未計算 · 拡大波形は局所読取":"");
+    editor?.setSource(reader,next.sampleRate);paint(true);
+    if(!deferred)startOverview(candidate);
+  }
+  const seek=frame=>{
+    if(!metadata)return;frame=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));
+    if(detail){center=frame;editor.refresh(true);paint();if(!getViewOnly())seekReference(frame);}
+    else seekReference(frame);
+  };
+  canvas.addEventListener("pointerdown",e=>{if(!metadata)return;const rect=canvas.getBoundingClientRect();seek((e.clientX-rect.left)/rect.width*metadata.frames);});
+  canvas.addEventListener("keydown",e=>{if(!metadata||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    e.preventDefault();seek(e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail?center:getFrame())+(e.key==="ArrowLeft"?-1:1)*Math.max(1,Math.round(metadata.frames/100)));});
+  const observer=new ResizeObserver(()=>{paint(true);editor?.refresh(true);});observer.observe(root);
+  return {setSeries,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));editor.refresh(true);paint();},refresh(){if(getViewOnly()||!canLiveScrub())cancelLive();paint();editor?.refresh();},dispose(){cancelLive();finishMove(false);disposed=true;reader=null;observer.disconnect();editor?.setSource(null,48000);}};
+}

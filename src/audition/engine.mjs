@@ -1,37 +1,62 @@
-import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries} from "./browser-backend.mjs";
-import {SOURCE_TYPES,IR_TYPES} from "../materials.mjs";
+import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram,measureAuditionOutput,measureAuditionBranches} from "./browser-backend.mjs";
+import {SOURCE_TYPES,IR_TYPES,describeGeneratedParameters} from "../materials.mjs";
+import {validateContributionSchedule} from "../integrated-reference-session.mjs";
+import {secondsToFrames} from "../convolution.mjs";
+import {validatePlaybackSpeed,SPEED_LIMIT} from "../../shared/atf/source-timeline.mjs";
 
 // RTR application owner. No DOM, old controller, presentation lifecycle,
 // or DSP implementation. The backend owns PCM/session/route resources.
 // A candidate route remains paused until a serialized, latest-only commit.
 const defaults=()=>({source:{kind:"piano-like",params:{}},ir:{kind:"dense",params:{}},
-  placement:{frames:0,sampleRate:48000},strategy:"normal",range:null});
+  placement:{frames:0,sampleRate:48000},strategy:"normal",irReturnStrategy:"normal",range:null,contribution:null,
+  spectral:{rate:1,lastNonzero:1,reference:null,boundary:"zero",outputFrames:null,fftFrames:2048,hopFrames:256,phaseLock:true}});
 const defaultMix=()=>({wet:.5,bypass:false,solo:"mix",gain:1,calibration:"natural"});
 const cloneDescriptor=d=>({kind:d.kind,params:{...d.params},...(d.file?{file:d.file}:{})});
 const descriptorView=d=>({kind:d.kind,params:{...d.params},name:d.file?.name??d.kind});
-const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null});
+const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null,spectral:{...s.spectral},contribution:s.contribution?{...s.contribution}:null});
 const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
 const sameMaterial=(a,b)=>a===b;
+const isWetStrategy=s=>["wet-buffer","wet-spectral"].includes(s);
+const wetConfig=a=>a?{speed:a.speed,repeat:a.repeat,rangeStartFrame:a.rangeStartFrame,rangeEndFrame:a.rangeEndFrame,loopStyle:a.loopStyle,...(a.speed===0?{frame:Math.round(a.frame)}:{})}:null;
 
 export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}){
   let requested=defaults(),mix=defaultMix(),active=null,closed=false;
-  let sequence=0,revision=0,generation=0,pending=null,pumping=null,controller=null;
+  let sequence=0,revision=0,seriesRevision=0,generation=0,pending=null,pumping=null,controller=null;
   let intent="stopped",intentEpoch=0,error=null,operations=Promise.resolve();
-  const listeners=new Set(),slots=new Map();
+  const listeners=new Set(),slots=new Map(),pcmRevisions=new WeakMap();
+  let pcmRevision=0;
+  function describe(name){
+    const m=describeSeries(active?.bundle,name),pcm=active?.bundle.series?.[name]?.pcm;
+    if(!m||!pcm)return null;
+    if(!pcmRevisions.has(pcm))pcmRevisions.set(pcm,new Map());
+    const versions=pcmRevisions.get(pcm),key=JSON.stringify([name,m.domain,m.origin,m.sampleRate,m.frames]);
+    if(!versions.has(key))versions.set(key,++pcmRevision);
+    return {...m,seriesRevision:versions.get(key)};
+  }
   const receipt=(id,status,reason)=>Object.freeze({requestId:id,status,appliedRevision:revision,...(reason?{reason}:{} )});
   const nextId=()=>++sequence;
   const unsupported=reason=>Promise.resolve(receipt(nextId(),"unsupported",reason));
   const rejected=reason=>Promise.resolve(receipt(nextId(),"rejected",reason));
+  function sourceAxis(owner=active){
+    const a=owner?.player.state.axes?.source,t=owner?.bundle.timeline,s=owner?.bundle.source;
+    if(!a||!t||!s||!owner.bundle.independentWet)return null;
+    const toSource=frame=>Math.max(0,Math.min(s.frames,Math.round(t.timeAtFrame(frame)*s.sampleRate)));
+    return {domain:"source",sampleRate:s.sampleRate,frames:s.frames,frame:toSource(a.frame),speed:a.speed,repeat:a.repeat,
+      start:toSource(a.rangeStartFrame),end:toSource(a.rangeEndFrame),boundary:a.repeat?a.loopStyle:"zero",returning:!!a.returning};
+  }
   function getState(){
     const t=active?.bundle.timeline,p=active?.player.state;
     return Object.freeze({requested:{materials:settingsView(requested),mix:{...mix}},
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
-        source:{...active.bundle.source},ir:{...active.bundle.ir},
+        source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
-      transport:{intent,running:!!p?.running,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
   }
-  function publish(){const s=getState();for(const listener of [...listeners]){try{listener(s);}catch{}}}
+  function publish(){
+    backend.updateOutput?.({intent,running:!!active?.player.state.running,pending:!!(controller||pending),title:active?descriptorView(active.settings.source).name:undefined});
+    const s=getState();for(const listener of [...listeners]){try{listener(s);}catch{}}
+  }
   function subscribe(listener){if(typeof listener!=="function")throw TypeError("listener required");listeners.add(listener);listener(getState());return ()=>listeners.delete(listener);}
   function serialized(fn){
     const task=operations.then(fn);operations=task.catch(()=>{});return task;
@@ -39,11 +64,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function stale(job){return closed||job.generation!==generation||job.signal.aborted;}
   const safeDispose=x=>{try{x?.dispose();}catch{}};
   function retire(route,bundle){safeDispose(route);safeDispose(bundle);}
-  function enqueue(){
+  function enqueue(wetRestore=null){
+    invalidateWetScrub();
     const id=nextId();if(closed)return Promise.resolve(receipt(id,"rejected","engine disposed"));
     ++generation;controller?.abort();
     if(pending)pending.resolve(receipt(pending.id,"superseded"));
-    const job={id,generation,settings:requested,mix:{...mix}};
+    const job={id,generation,settings:requested,mix:{...mix},wetRestore};
     const promise=new Promise(resolve=>{job.resolve=resolve;});
     pending=job;publish();pump();return promise;
   }
@@ -57,7 +83,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       // selection does not mutate the old finite PCM. Progressive routes
       // may own mutable readers, so a non-live change uses a new session.
       if(old&&!old.bundle.progressive&&old.settings===job.settings)bundle=old.bundle;
-      else{bundle=await backend.prepare(job.settings,{signal:job.signal});owned=true;}
+      else{bundle=await backend.prepare(job.settings,{signal:job.signal,previous:old?.bundle});owned=true;}
       if(stale(job))return receipt(job.id,"superseded");
       const candidate=await bundle.createRoute(job.mix,s=>{if(active?.player===player){if(s.error)error={scope:"transport",reason:s.error};publish();}});
       player=candidate;
@@ -68,7 +94,20 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const sameSource=previous&&sameMaterial(previous.settings.source,job.settings.source);
         const time=sameSource?previous.bundle.timeline.timeAtFrame(priorPosition):bundle.timeline.timeAtFrame(0);
         const frame=intent==="stopped"?0:bundle.timeline.clampFrame(bundle.timeline.frameAtTime(time));
+        const gate=sameSource?previous?.player.state.excitation:null;
+        if(gate){
+          const accepted=player.setExcitation?.(gate.enabled,{diverged:gate.diverged});
+          if(!accepted&&!gate.enabled)throw Error("入力停止中は現在入力へのIR経路が必要です。入力再開後に切り替えてください");
+        }
         await player.seek(frame);
+        const previousWet=previous?.player.state.axes?.wet;
+        const sameWet=previous?.bundle.independentWet&&bundle.independentWet&&sameSource&&previous.settings.ir===job.settings.ir&&previous.bundle.timeline.start===bundle.timeline.start&&previous.bundle.timeline.length===bundle.timeline.length&&previous.bundle.timeline.sampleRate===bundle.timeline.sampleRate;
+        const restore=bundle.independentWet?(job.wetRestore??(sameWet&&previousWet?{...wetConfig(previousWet),frame:Math.round(previousWet.frame),lastNonzero:previous.wetLastRate}:null)):null;
+        if(restore){const {lastNonzero,...config}=restore;await player.configureAxis("wet",config);}
+        const sourceBefore=previous?.player.state.axes?.source;
+        if(sameWet&&sourceBefore){
+          await player.configureAxis("source",{...wetConfig(sourceBefore),frame:intent==="stopped"?frame:Math.round(sourceBefore.frame),returning:!!sourceBefore.returning});
+        }
         if(stale(job))return receipt(job.id,"superseded");
         // Old audio remains active until the candidate is prepared/seeked.
         // The existing player owns the audio safety graph. This first
@@ -98,7 +137,8 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         // Apply the latest independent master volume, even if preparation
         // began before a volume edit. Never replay an outdated play intent.
         player.setVolume(mix.gain);
-        active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain}};
+        if(previous?.bundle!==bundle)++seriesRevision;
+        active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain},wetLastRate:restore?.lastNonzero??1};
         installed=true;++revision;error=null;
         if(previous)retire(previous.player,previous.bundle===bundle?null:previous.bundle);
         publish();return receipt(job.id,"accepted");
@@ -122,7 +162,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const allowed=which==="source"?SOURCE_TYPES:IR_TYPES;
     if(!d||(!d.file&&!allowed.includes(d.kind))||d.params&&typeof d.params!=="object")
       return rejected("invalid material descriptor");
-    return updateSettings({[which]:cloneDescriptor(d),...(which==="ir"?{range:null}:{})});
+    return updateSettings({[which]:cloneDescriptor(d),...(requested.strategy==="integrated-reference"?{strategy:"normal",contribution:null}:{}),...(which==="ir"?{range:null,spectral:{...requested.spectral,reference:null,outputFrames:null}}:{})});
   }
   function updateParams(which,patch){
     if(!patch||typeof patch!=="object")return rejected("invalid material parameters");
@@ -137,6 +177,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     });
   }
   function transportIntent(value){
+    invalidateWetScrub();
     if(closed)return rejected("engine disposed");
     intent=value;++intentEpoch;publish();
     const epoch=intentEpoch;
@@ -151,24 +192,35 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   }
   function seek(position){
     const t=active?.bundle.timeline;
-    if(!t||position?.domain!=="comparison"||position.sampleRate!==t.sampleRate||!Number.isSafeInteger(position.frame)||position.frame<0||position.frame>t.length)
-      return rejected("seek requires applied comparison coordinate");
-    const owner=active;
-    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");await owner.player.seek(position.frame);if(intent==="stopped")intent="paused";});
+    if(!t||!Number.isSafeInteger(position?.frame)||position.frame<0)return rejected("invalid seek coordinate");
+    const owner=active,source=owner.bundle.source;
+    let frame;
+    if(position.domain==="comparison"&&position.sampleRate===t.sampleRate&&position.frame<=t.length)frame=position.frame;
+    else if(position.domain==="source"&&position.sampleRate===source.sampleRate&&position.frame<=source.frames)
+      frame=t.clampFrame(t.frameAtTime(position.frame/source.sampleRate));
+    else return rejected("seek coordinate does not match applied source or comparison");
+    invalidateWetScrub();
+    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");if(owner.bundle.independentWet&&position.domain==="source")await owner.player.configureAxis("source",{frame});else await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
-  function updateMix(patch){
+  function canLiveMix(next=mix){
+    return !!(active&&!pending&&!controller&&active.settings===requested&&
+      (active.bundle.liveMix??(active.bundle.progressive&&active.settings.placement.frames>=0&&["normal","ir-window"].includes(active.settings.strategy)))&&
+      next.calibration==="natural"&&active.mix.calibration==="natural"&&typeof active.player.setLiveMix==="function");
+  }
+  function updateMix(patch,{liveOnly=false}={}){
     if(closed)return rejected("engine disposed");
-    mix={...mix,...patch};
+    const previous=mix,next={...mix,...patch};
+    if(liveOnly&&!canLiveMix(next))return unsupported("continuous mix unavailable on this route");
+    mix=next;
     if(Object.keys(patch).length===1&&"gain" in patch){
       const id=nextId();
       if(active){active.player.setVolume(mix.gain);active.mix={...active.mix,gain:mix.gain};++revision;}
       publish();return Promise.resolve(receipt(id,"accepted"));
     }
-    if(active&&!pending&&!controller&&active.settings===requested&&active.bundle.progressive&&
-      active.settings.placement.frames>=0&&["normal","ir-window"].includes(active.settings.strategy)&&
-      mix.calibration==="natural"&&active.mix.calibration==="natural"&&active.player.setLiveMix(mix.wet,mix.bypass?"dry":mix.solo)){
+    if(canLiveMix()&&(active.bundle.independentWet?active.player.setMix(mix.wet,mix.bypass?"dry":mix.solo):active.player.setLiveMix(mix.wet,mix.bypass?"dry":mix.solo))){
       const id=nextId();active.mix={...mix};++revision;publish();return Promise.resolve(receipt(id,"accepted"));
     }
+    if(liveOnly){mix=previous;return unsupported("continuous mix unavailable on this route");}
     return enqueue();
   }
   function cancel(scope="preparation"){
@@ -177,55 +229,331 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(active){requested=active.settings;mix={...active.mix};}
     publish();return receipt(id,"accepted");
   }
+  function spectralPatch(patch){
+    if(requested.strategy!=="ir-spectral")return unsupported("select finite IR time processing first");
+    return updateSettings({spectral:{...requested.spectral,...patch}});
+  }
+  function setRate(value){
+    try{const rate=validatePlaybackSpeed(value);return spectralPatch({rate,...(rate===0?{}:{lastNonzero:rate})});}
+    catch(e){return rejected(e.message);}
+  }
+  function setReference(p){
+    if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.frame)||p.frame<0||p.frame>=active.bundle.ir.frames)return rejected("invalid IR reference");
+    const r=requested.range;
+    if(requested.spectral.boundary!=="zero"&&r&&(p.frame<r.start||p.frame>=r.end))return rejected("reference outside repeated range");
+    return spectralPatch({reference:p.frame});
+  }
+  function setRange(p){
+    if(isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference")return unsupported("select the IR target first");
+    if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>active.bundle.ir.frames)return rejected("invalid IR range");
+    const sp=requested.spectral,reference=sp.reference;
+    return updateSettings({range:{...p},spectral:{...sp,reference:reference===null?null:Math.max(p.start,Math.min(p.end-1,reference))}});
+  }
+  function setBoundary(boundary){
+    if(!["zero","repeat","pingpong"].includes(boundary))return rejected("invalid boundary");
+    const range=requested.range,ref=requested.spectral.reference;
+    return spectralPatch({boundary,reference:boundary!=="zero"&&range&&ref!==null?Math.max(range.start,Math.min(range.end-1,ref)):ref});
+  }
+  // Ordinary controls describe the requested IR operation, not a sequence
+  // of strategy selection followed by a second preparation. The advanced
+  // strategy selector remains explicit and reverse placement is non-equivalent.
+  function editIR(patch){
+    if(!patch||typeof patch!=="object"||!Object.keys(patch).length||
+      Object.keys(patch).some(k=>!["range","reference","rate","boundary","freeze"].includes(k)))
+      return rejected("invalid IR edit");
+    if(!active||active.settings.ir!==requested.ir)return rejected("IR material not applied");
+    if(isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference")return unsupported("select the IR target first");
+    if(requested.strategy==="reverse")return unsupported("reverse placement: select a current-input IR strategy in detail");
+    const ir=active.bundle.ir,prior=requested.strategy,hasRange=Object.hasOwn(patch,"range");
+    let range=prior==="normal"?null:requested.range??(prior==="ir-window"?active.bundle.irRange:null);
+    if(hasRange){
+      const p=patch.range;
+      if(p?.axis!=="ir"||p.sampleRate!==ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>ir.frames)
+        return rejected("invalid IR range");
+      range={...p};
+    }
+    const timeEdit=Object.hasOwn(patch,"reference")||
+      (Object.hasOwn(patch,"rate")&&(prior==="ir-spectral"||patch.rate!==1))||
+      (Object.hasOwn(patch,"boundary")&&(prior==="ir-spectral"||patch.boundary!=="zero"))||
+      (Object.hasOwn(patch,"freeze")&&(prior==="ir-spectral"||patch.freeze!==false));
+    const strategy=timeEdit||prior==="ir-spectral"?"ir-spectral":hasRange?"ir-window":prior;
+    const sp={...requested.spectral,...(prior==="ir-spectral"?{}:{rate:1,lastNonzero:1,reference:null,boundary:"zero"})};
+    if(Object.hasOwn(patch,"rate")&&Object.hasOwn(patch,"freeze"))return rejected("rate and freeze conflict");
+    if(Object.hasOwn(patch,"rate")){
+      try{sp.rate=validatePlaybackSpeed(patch.rate);}catch(e){return rejected(e.message);}
+      if(sp.rate!==0)sp.lastNonzero=sp.rate;
+    }
+    if(Object.hasOwn(patch,"freeze")){
+      if(typeof patch.freeze!=="boolean")return rejected("invalid freeze state");
+      sp.rate=patch.freeze?0:sp.lastNonzero;
+    }
+    if(Object.hasOwn(patch,"boundary")){
+      if(!["zero","repeat","pingpong"].includes(patch.boundary))return rejected("invalid boundary");
+      sp.boundary=patch.boundary;
+    }
+    if(Object.hasOwn(patch,"reference")){
+      const p=patch.reference;
+      if(p?.axis!=="ir"||p.sampleRate!==ir.sampleRate||!Number.isSafeInteger(p.frame)||p.frame<0||p.frame>=ir.frames)
+        return rejected("invalid IR reference");
+      if(range&&sp.boundary!=="zero"&&(p.frame<range.start||p.frame>=range.end))return rejected("reference outside repeated range");
+      sp.reference=p.frame;
+    }else if(range&&sp.reference!==null&&(hasRange||sp.boundary!=="zero"))
+      sp.reference=Math.max(range.start,Math.min(range.end-1,sp.reference));
+    if(active.settings===requested&&!pending&&!controller&&
+      (prior==="normal"||prior==="ir-window")&&!timeEdit&&
+      (!hasRange||(prior==="normal"&&range.start===0&&range.end===ir.frames)||
+        (prior==="ir-window"&&range.start===active.bundle.irRange.start&&range.end===active.bundle.irRange.end)))
+      return Promise.resolve(receipt(nextId(),"accepted"));
+    return updateSettings({strategy,range,spectral:sp});
+  }
+  function setContributionReference(value){
+    if(closed||!active||active.bundle.progressive||active.settings.source!==requested.source||active.settings.ir!==requested.ir)
+      return rejected("finite applied source and IR required");
+    if(mix.calibration!=="natural")return rejected("finite contribution reference supports natural Mix only");
+    try{
+      const {frames:sourceFrames,sampleRate}=active.bundle.source;
+      const delay=secondsToFrames(requested.placement.frames/requested.placement.sampleRate,sampleRate);
+      const contribution=validateContributionSchedule(value,{sourceFrames,sampleRate,delay});
+      return updateSettings({strategy:"integrated-reference",contribution});
+    }catch(e){return rejected(e.message);}
+  }
+  function setStrategy(strategy){
+    if(!["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"].includes(strategy))return unsupported("strategy pending");
+    if(isWetStrategy(strategy)&&mix.calibration!=="natural")return rejected("independent Wet time uses natural Mix");
+    if(isWetStrategy(strategy)&&active?.bundle.progressive&&active.settings.source===requested.source&&requested.placement.frames/requested.placement.sampleRate>60)return unsupported("constructed Wet delay exceeds the shared reader capability");
+    const irReturnStrategy=isWetStrategy(strategy)?
+      (isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference"?requested.irReturnStrategy:requested.strategy):strategy;
+    return updateSettings({strategy,contribution:null,irReturnStrategy});
+  }
+  function setTarget(target){
+    if(target==="wet")return isWetStrategy(requested.strategy)?Promise.resolve(receipt(nextId(),"accepted")):setStrategy("wet-spectral");
+    if(target==="ir")return isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference"?setStrategy(requested.irReturnStrategy??"normal"):Promise.resolve(receipt(nextId(),"accepted"));
+    return unsupported("target pending");
+  }
+  function editWet(patch){
+    const owner=active,axis=owner?.player.state.axes?.wet,t=owner?.bundle.timeline;
+    if(!owner?.bundle.independentWet||!axis||owner.settings!==requested||!t)return unsupported("independent Wet target unavailable");
+    if(!patch||!Object.keys(patch).length||Object.keys(patch).some(k=>!["range","reference","rate","boundary","freeze"].includes(k)))return rejected("invalid Wet edit");
+    const config={};
+    try{
+      if(Object.hasOwn(patch,"rate"))config.speed=validatePlaybackSpeed(patch.rate);
+      if(Object.hasOwn(patch,"freeze")){
+        if(typeof patch.freeze!=="boolean"||Object.hasOwn(patch,"rate"))return rejected("invalid Wet freeze");
+        config.speed=patch.freeze?0:owner.wetLastRate;
+      }
+      if(Object.hasOwn(patch,"range")){
+        const p=patch.range;
+        if(p?.axis!=="wet"||p.sampleRate!==t.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.start>=p.end||p.end>t.length)return rejected("invalid Wet range");
+        config.rangeStartFrame=p.start;config.rangeEndFrame=p.end;
+      }
+      if(Object.hasOwn(patch,"reference")){
+        const p=patch.reference;
+        if(p?.axis!=="wet"||p.sampleRate!==t.sampleRate||!Number.isSafeInteger(p.frame)||p.frame<0||p.frame>=t.length)return rejected("invalid Wet reference");
+        config.frame=p.frame;
+      }
+      if(Object.hasOwn(patch,"boundary")){
+        if(!["zero","repeat","pingpong"].includes(patch.boundary))return rejected("invalid Wet boundary");
+        config.repeat=patch.boundary!=="zero";config.loopStyle=patch.boundary==="pingpong"?"pingpong":"repeat";
+      }
+    }catch(e){return rejected(e.message);}
+    invalidateWetScrub();
+    return command(async()=>{
+      if(active!==owner||requested!==owner.settings)throw Error("Wet axis revision changed");
+      const result=await owner.player.configureAxis("wet",config);
+      if(result?.stale)throw Error("Wet edit superseded");
+      if(config.speed!==undefined&&config.speed!==0)owner.wetLastRate=config.speed;
+      if(intent==="stopped")intent="paused";
+      ++revision;error=null;
+    });
+  }
+  // One in-flight and one latest gesture transaction. The player owns
+  // temporary speed/inertia and restoration; this API owns generation and
+  // command ordering. Do not queue one route rebuild per pointer event.
+  let scrubEpoch=0,scrubPending=null,scrubPumping=false,scrubOwner=null;
+  function canScrubWet(){return !!active?.bundle.independentWet&&active.settings===requested&&intent==="playing"&&active.player.state.running&&typeof active.player.waveScrub==="function";}
+  function invalidateWetScrub(){
+    ++scrubEpoch;
+    if(scrubPending){scrubPending.resolve(receipt(scrubPending.id,"superseded"));scrubPending=null;}
+    const prior=scrubOwner;scrubOwner=null;
+    if(prior)void serialized(async()=>{
+      if(active===prior.owner)await prior.owner.player.waveScrub("wet",undefined,0,"cancel");
+    }).catch(()=>{});
+  }
+  function scrubWet(input){
+    if(!input||!["move","hold","release","cancel"].includes(input.phase)||!Number.isSafeInteger(input.gesture)||input.gesture<1)
+      return rejected("invalid Wet gesture");
+    const owner=active,t=owner?.bundle.timeline;
+    if(!owner||!t||!owner.bundle.independentWet||owner.settings!==requested)return unsupported("independent Wet target unavailable");
+    if(input.phase!=="cancel"&&(!canScrubWet()||input.sampleRate!==t.sampleRate||input.seriesRevision!==describe("wet")?.seriesRevision||
+       !Number.isSafeInteger(input.frame)||input.frame<0||input.frame>=t.length||!Number.isFinite(input.speed)||Math.abs(input.speed)>SPEED_LIMIT))
+      return rejected("invalid or inactive Wet gesture coordinate");
+    const id=nextId(),job={...input,id,owner,epoch:scrubEpoch};
+    if(scrubPending)scrubPending.resolve(receipt(scrubPending.id,"superseded"));
+    const result=new Promise(resolve=>{job.resolve=resolve;});
+    scrubPending=job;pumpWetScrub();return result;
+  }
+  function pumpWetScrub(){
+    if(scrubPumping||!scrubPending)return;
+    const job=scrubPending;scrubPending=null;scrubPumping=true;
+    void serialized(async()=>{
+      if(closed||active!==job.owner||job.epoch!==scrubEpoch||requested!==job.owner.settings)return receipt(job.id,"superseded");
+      const player=job.owner.player;
+      try{
+        const prior=scrubOwner;
+        if(prior&&(prior.owner!==job.owner||prior.gesture!==job.gesture)){
+          if(job.phase==="cancel")return receipt(job.id,"superseded");
+          if(active===prior.owner)await prior.owner.player.waveScrub("wet",undefined,0,"cancel");
+          scrubOwner=null;
+        }
+        if(job.epoch!==scrubEpoch||closed)return receipt(job.id,"superseded");
+        if(job.phase==="cancel"){
+          if(scrubOwner){scrubOwner=null;await player.waveScrub("wet",undefined,0,"cancel");}
+        }else{
+          if(!canScrubWet())return receipt(job.id,"superseded");
+          if(!scrubOwner){player.beginWaveGesture("wet");scrubOwner={owner:job.owner,gesture:job.gesture,lastFrame:null};}
+          const gesture=scrubOwner;
+          if(job.phase==="release"){
+            // A coalesced final movement must reach the audio owner before release.
+            if(gesture.lastFrame!==job.frame)await player.waveScrub("wet",job.frame,job.speed,"move");
+            if(job.epoch!==scrubEpoch)return receipt(job.id,"superseded");
+            await player.waveScrub("wet",job.frame,job.speed,"release");
+            // Keep ownership through the asynchronous inertia so a new
+            // gesture or regular transport operation can cancel it.
+          }else{
+            await player.waveScrub("wet",job.frame,job.speed,job.phase);gesture.lastFrame=job.frame;
+          }
+        }
+        publish();return receipt(job.id,job.epoch===scrubEpoch?"accepted":"superseded");
+      }catch(error){
+        if(job.epoch!==scrubEpoch||closed)return receipt(job.id,"superseded");
+        try{await player.waveScrub("wet",undefined,0,"cancel");}catch{}
+        scrubOwner=null;
+        return receipt(job.id,"failed",String(error?.message??error));
+      }
+    }).then(job.resolve,err=>job.resolve(receipt(job.id,"failed",String(err?.message??err))))
+      .finally(()=>{scrubPumping=false;pumpWetScrub();});
+  }
+  function sourceTimeAvailable(){return !!active?.bundle.independentWet&&active.settings===requested&&!!sourceAxis();}
+  function editSourceTime(patch){
+    if(!sourceTimeAvailable())return unsupported("source time control requires an independent source route");
+    const owner=active,axis=sourceAxis(owner),t=owner.bundle.timeline,config={};
+    const toComparison=frame=>t.clampFrame(t.frameAtTime(frame/axis.sampleRate));
+    try{
+      if(Object.hasOwn(patch,"speed")){
+        config.speed=validatePlaybackSpeed(patch.speed);
+        // The signed comparison may contain leading/tail silence. Freeze or
+        // reverse from a source boundary must select actual source PCM.
+        const local=owner.player.state.axes.source.frame,lo=toComparison(0),hi=toComparison(axis.frames);
+        if(config.speed<=0&&(local<lo||local>=hi))config.frame=Math.max(lo,Math.min(hi-1,Math.round(local)));
+      }
+      if(Object.hasOwn(patch,"loop")){
+        const p=patch.loop;
+        if(!p||p.domain!=="source"||p.sampleRate!==axis.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||
+           p.start<0||p.end<=p.start||p.end>axis.frames||!["zero","repeat","pingpong"].includes(p.boundary))return rejected("invalid source loop coordinate");
+        config.rangeStartFrame=toComparison(p.start);config.rangeEndFrame=toComparison(p.end);
+        if(config.rangeStartFrame>=config.rangeEndFrame)return rejected("source loop below processing resolution");
+        config.repeat=p.boundary!=="zero";config.loopStyle=p.boundary==="pingpong"?"pingpong":"repeat";
+      }
+    }catch(error){return rejected(error.message);}
+    invalidateWetScrub();
+    return command(async()=>{
+      if(active!==owner||requested!==owner.settings)throw Error("source axis revision changed");
+      const result=await owner.player.configureAxis("source",config);
+      if(result?.stale)throw Error("source time edit superseded");
+      if(intent==="stopped")intent="paused";
+      ++revision;error=null;
+    });
+  }
+  function setExcitation(enabled){
+    if(typeof enabled!=="boolean")return rejected("invalid excitation state");
+    const owner=active;
+    if(!owner?.player.state.excitation||typeof owner.player.setExcitation!=="function")return unsupported("live input route unavailable");
+    return command(async()=>{
+      if(active!==owner||!owner.player.setExcitation(enabled))throw Error("excitation route changed");
+      ++revision;error=null;
+    });
+  }
   function capabilities(){return Object.freeze({
-    targets:["ir"],strategies:["normal","reverse","ir-window"],positionDomain:"comparison",
-    sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:false,reverbReference:false,reverbBoundary:false,
-    integrated:false,background:false,spectrogram:false,
-    series:Object.keys(active?.bundle.series??{}),finiteMix:"candidate",progressiveMix:"live-natural-positive",
-    protection:"fixed",reason:"N1 bounded normal/reverse/IR-window audition; other experimental routes pending"
+    targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
+    sourceSpeed:sourceTimeAvailable(),excitation:!!active?.player.state.excitation,sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
+    integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
+    ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
+    series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
+    protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
   function save(slot){
     if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
-    slots.set(slot,{settings:active.settings,mix:{...active.mix}});return Promise.resolve(receipt(nextId(),"accepted"));
+    slots.set(slot,{settings:active.settings,mix:{...active.mix},wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null});return Promise.resolve(receipt(nextId(),"accepted"));
   }
   function recall(slot){
     const saved=slots.get(slot);
     if(!saved||!active||saved.settings.source!==active.settings.source||saved.settings.ir!==active.settings.ir)
       return rejected("comparison materials differ or slot unavailable");
-    requested=saved.settings;mix={...saved.mix};return enqueue();
+    requested=saved.settings;mix={...saved.mix};return enqueue(saved.wet);
   }
   async function analysis(name,request,measure){
     const owner=active,appliedRevision=revision;if(!owner)return {status:"unsupported",reason:"no applied material"};
-    try{const data=await (measure?measureSeries:readSeries)(owner.bundle,name,request);
-      return active===owner&&!closed?{status:"accepted",appliedRevision,data}:{status:"superseded"};
+    try{const data=await (measure==="spectrogram"?measureSpectrogram:measure?measureSeries:readSeries)(owner.bundle,name,request);
+      const before=owner.bundle.series?.[name],after=active?.bundle.series?.[name];
+      const sameSeries=before&&after&&before.pcm===after.pcm&&before.domain===after.domain&&before.origin===after.origin;
+      return !closed&&(active===owner||sameSeries)?{status:"accepted",appliedRevision,data}:{status:"superseded"};
     }catch(e){return {status:"failed",reason:String(e?.message??e)};}
   }
+  function readOutput(options={}){
+    if(!active||closed)return {status:"unsupported",reason:"no applied output"};
+    try{
+      const data=measureAuditionOutput(active.player,options);
+      return data?{status:"accepted",appliedRevision:revision,data}:{status:"unsupported",reason:"output taps unavailable"};
+    }catch(e){return {status:"failed",reason:String(e?.message??e)};}
+  }
+  function readBranches(options={}){
+    if(!active||closed||!active.player.hasBranchNodes?.())return {status:"unsupported",reason:"separate live branches unavailable"};
+    if(!active.player.state.running){active.player.releaseBranchObservation?.();return {status:"unsupported",reason:"branch observation requires playback"};}
+    try{
+      const data=measureAuditionBranches(active.player,options);
+      return data?{status:"accepted",appliedRevision:revision,data}:{status:"pending",reason:"waiting for branch PCM window"};
+    }catch(e){return {status:"failed",reason:String(e?.message??e)};}
+  }
+  function releaseBranches(){active?.player.releaseBranchObservation?.();}
   async function dispose(){
-    if(closed)return;closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
+    if(closed)return;invalidateWetScrub();closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
+    // Mute the engine-wide output immediately; pending preparation or
+    // retirement must not keep the physical output playing during disposal.
+    backend.updateOutput?.({intent:"stopped",running:false,pending:false});
     if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
     await pumping;await operations;retire(active?.player,active?.bundle);active=null;listeners.clear();await backend.dispose();
   }
+  backend.bindTransport?.({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),
+    changed:()=>{if(!closed)publish();},seekto:seconds=>{
+      const t=active?.bundle.timeline;
+      if(!t||!Number.isFinite(seconds)||seconds<0)return;
+      return seek({domain:"comparison",sampleRate:t.sampleRate,frame:Math.min(t.length,Math.round(seconds*t.sampleRate))});
+    }});
   return Object.freeze({getState,subscribe,capabilities,retry:()=>enqueue(),cancel,dispose,
-    materials:Object.freeze({selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
+    materials:Object.freeze({describeParameters:which=>describeGeneratedParameters(which,requested[which]),selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
-      setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),
-      setExcitation:()=>unsupported("independent excitation pending")}),
-    reverb:Object.freeze({setTarget:t=>t==="ir"?Promise.resolve(receipt(nextId(),"accepted")):unsupported("target pending"),
-      setStrategy:s=>["normal","reverse","ir-window"].includes(s)?updateSettings({strategy:s}):unsupported("strategy pending"),
+      setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
+      setExcitation}),
+    reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
+      setContributionReference,
       setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
-      setRange:p=>p?.axis==="ir"&&Number.isSafeInteger(p.start)&&Number.isSafeInteger(p.end)&&p.start>=0&&p.end>p.start&&
-        active?.bundle.ir.sampleRate===p.sampleRate&&p.end<=active.bundle.ir.frames?updateSettings({range:{...p}}):rejected("invalid IR range"),
-      setRate:()=>unsupported("continuous reverb rate pending"),freeze:()=>unsupported("continuous Freeze pending"),
-      setReference:()=>unsupported("reference control pending"),setBoundary:()=>unsupported("boundary control pending"),setExperiment:()=>unsupported("experiment pending")}),
+      editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?setRate(on?0:requested.spectral.lastNonzero):rejected("invalid freeze state"),
+      setReference,setBoundary,setExperiment:patch=>{
+        if(!patch||Object.keys(patch).some(k=>!["outputFrames","fftFrames","hopFrames","phaseLock"].includes(k)))return rejected("invalid experiment patch");
+        const p={...requested.spectral,...patch};
+        if(p.outputFrames!==null&&(!Number.isSafeInteger(p.outputFrames)||p.outputFrames<1)||![1024,2048,4096,8192].includes(p.fftFrames)||!Number.isSafeInteger(p.hopFrames)||p.hopFrames<1||p.fftFrames%p.hopFrames!==0||p.hopFrames>p.fftFrames/4||typeof p.phaseLock!=="boolean")return rejected("invalid spectral experiment");
+        return spectralPatch(patch);
+      }}),
     mix:Object.freeze({setWet:v=>finite(v,0,1)?updateMix({wet:v}):rejected("invalid mix"),
+      setWetLive:v=>finite(v,0,1)?updateMix({wet:v},{liveOnly:true}):rejected("invalid mix"),
       setBypass:v=>typeof v==="boolean"?updateMix({bypass:v}):rejected("invalid bypass"),
       setSolo:v=>["mix","dry","wet"].includes(v)?updateMix({solo:v}):rejected("invalid solo"),
       setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
-      setCalibration:v=>["natural","compensated"].includes(v)?updateMix({calibration:v}):rejected("invalid calibration"),
+      setCalibration:v=>["natural","compensated"].includes(v)?(requested.strategy==="integrated-reference"||isWetStrategy(requested.strategy))&&v!=="natural"?unsupported("selected reference supports natural Mix only"):updateMix({calibration:v}):rejected("invalid calibration"),
       setProtection:()=>unsupported("fixed safety boundary")}),
-    analysis:Object.freeze({describe:n=>describeSeries(active?.bundle,n),readWave:r=>analysis(r.series,r,false),
-      readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:()=>unsupported("spectrogram API pending")}),
-    compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix}}:null;}})
+    analysis:Object.freeze({describe,readOutput,readBranches,releaseBranches,readWave:r=>analysis(r.series,r,false),
+      readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),
+    compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix},wet:v.wet?{...v.wet}:null}:null;}})
   });
 }

@@ -1,0 +1,306 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {resolve} from "node:path";
+import puppeteer from "puppeteer-core";
+import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
+test("v2 real B entry uses engine state, actual source and IR waves, compact viewport",async()=>{
+  const port=18790,server=spawn(process.env.PYTHON_BIN||"python3",["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
+  let browser;
+  try{
+    browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--mute-audio","--autoplay-policy=no-user-gesture-required"]});
+    const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+    await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+    const requests=[];page.on("request",r=>requests.push(new URL(r.url()).pathname));
+    let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
+    assert.ok(ready);
+    await page.evaluate(async()=>{
+      const {engine,dispose}=await import("/app-b/main.mjs");window.fixtureEngine=engine;window.fixtureDispose=dispose;
+    });
+    assert.ok(await page.$(".rtr-workspace"));
+    assert.equal(await page.$("#audition"),null,"old controller DOM is not required");
+    await page.click('[data-action="play"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.running,{timeout:30000});
+    await page.click('[data-action="pause"]');await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
+    await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0&&Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
+    assert.equal(await page.$('[data-action="window"]'),null);
+    await page.$eval("[data-end]",e=>{e.value=".1";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
+    const range=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
+    assert.ok(range.end>range.start);
+    // Transfer the actual endpoint gesture guarantee to the new B. Draft
+    // movement must not prepare audio, and one release commits the range.
+    const detail=await page.$("[data-ir-wave] [data-detail]");
+    await detail.evaluate(e=>e.scrollIntoView({block:"center"}));
+    await page.waitForFunction(()=>!document.querySelector("[data-ir-wave] [data-edge-b]").hidden);
+    const box=await detail.boundingBox(),edge=await page.$eval("[data-ir-wave] [data-edge-b]",e=>e.getBoundingClientRect().left+e.getBoundingClientRect().width/2);
+    const revision=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
+    await page.mouse.move(edge,box.y+box.height/2);await page.mouse.down();
+    assert.equal(await page.$eval("[data-ir-wave] .detail-wave",e=>e.dataset.interaction),"b");
+    await page.mouse.move(Math.min(box.x+box.width-10,edge+24),box.y+box.height/2,{steps:4});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),revision);
+    await page.mouse.up();
+    await page.waitForFunction(end=>fixtureEngine.getState().applied.irRange.end>end,{timeout:30000},range.end);
+    const editedRange=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
+    assert.equal(editedRange.start,range.start);
+    const handle=await page.waitForSelector("[data-range-move]:not([hidden])",{visible:true});
+    await handle.evaluate(e=>e.scrollIntoView({block:"center"}));
+    const rect=await handle.boundingBox();
+    assert.ok(rect);
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+    await page.mouse.down();await page.mouse.move(rect.x+rect.width/2+35,rect.y+rect.height/2,{steps:5});await page.mouse.up();
+    await page.waitForFunction(start=>fixtureEngine.getState().applied.irRange.start>start,{timeout:30000},editedRange.start);
+    const moved=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
+    assert.equal(moved.end-moved.start,editedRange.end-editedRange.start);
+    await page.$eval("[data-wet]",e=>{e.value="70";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
+    // Source detail is a view of the same source, not another transport.
+    await page.$eval("[data-source-detail]",e=>e.open=true);
+    await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-detail]").dataset.spanFrames)>0);
+    await page.click('[data-action="source-view"]');
+    const sourceBefore=await page.evaluate(()=>fixtureEngine.getState().transport.position.frame);
+    await page.$eval("[data-source-wave] [data-overview]",e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true})));
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.position.frame),sourceBefore);
+    await page.click('[data-action="source-view"]');
+    assert.equal(await page.$eval('[data-action="source-view"]',e=>e.getAttribute("aria-pressed")),"false");
+    // The comparison interval includes the negative-time reverse branch.
+    // Source time 0 is NOT necessarily comparison frame 0.
+    const sourceZero=await page.evaluate(()=>-fixtureEngine.getState().applied.timeline.start);
+    assert.ok(sourceZero>0,"fixture must exercise distinct signed coordinates");
+    await page.$eval("[data-source-wave] [data-overview]",e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true})));
+    await page.waitForFunction(expected=>fixtureEngine.getState().transport.position.frame===expected,{timeout:5000},sourceZero);
+    assert.equal(await page.$eval("[data-source-wave] [data-overview]",e=>e.getAttribute("aria-valuenow")),"0");
+    await page.$eval("[data-source-detail]",e=>e.open=false);
+    // Use a short real kernel to verify finite IR time rendering, not a
+    // simulated rate flag or the unrelated contribution-age Freeze.
+    await page.$eval("[data-ir-duration]",e=>{e.value=".08";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.ir.frames===3840,{timeout:30000});
+    await page.$eval("[data-rate]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
+    const spectral=await page.evaluate(()=>({applied:fixtureEngine.getState().applied.spectral,ir:fixtureEngine.analysis.describe("reconstructed-ir")}));
+    assert.equal(spectral.applied.outputFrames,spectral.ir.frames);assert.equal(spectral.applied.outputFrames,7680);
+    // Shared digit wheel is a draft; cancel does not change audio settings.
+    await page.click('[data-digit-for="rate"]');
+    await page.waitForFunction(()=>!document.querySelector("#vr-wheel-overlay").hidden);
+    await page.$eval('[data-wheel-place="-1"]',e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true})));
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
+    await page.click("#vr-wheel-overlay .vr-wheel-header [data-wheel-cancel]");
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
+    await page.click('[data-digit-for="rate"]');
+    await page.waitForFunction(()=>!document.querySelector("#vr-wheel-overlay").hidden);
+    await page.$eval('[data-wheel-place="-1"]',e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true})));
+    await page.click("[data-wheel-done]");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.6,{timeout:30000});
+    await page.$eval("[data-rate]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
+    await page.$eval(".comparison-wave",e=>e.open=true);
+    await page.select("[data-comparison-series]","reconstructed-ir");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-comparison-wave] [data-overview]").dataset.ready)>0);
+    assert.match(await page.$eval("[data-comparison-basis]",e=>e.textContent),/準備済み素材/);
+    await page.$eval(".comparison-wave",e=>e.open=false);
+    await page.click('[data-action="freeze"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===0,{timeout:30000});
+    await page.click('[data-action="freeze"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
+    // Reference selection is an actual finite IR operation; view-only movement
+    // and zoom must not change the applied revision or reference.
+    const prior=await page.evaluate(()=>({revision:fixtureEngine.getState().applied.revision,ref:fixtureEngine.getState().applied.spectral.startFrame,series:fixtureEngine.analysis.describe("ir").seriesRevision}));
+    await page.click('[data-action="viewport"]');
+    await page.$eval("[data-ir-wave] [data-overview]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),prior.revision);
+    await page.click('[data-action="viewport"]');
+    await page.$eval("[data-ir-wave] [data-overview]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true}));e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral.startFrame>0,{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.analysis.describe("ir").seriesRevision),prior.series);
+    await page.$eval(".spectrogram",e=>e.open=true);
+    await page.select("[data-spectrogram-series]","reconstructed-ir");
+    await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.analysis==="ready",{timeout:30000});
+    await page.$eval("[data-spectrogram]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));});
+    const measured=await page.evaluate(async()=>{
+      const d=document.querySelector("[data-spectrogram]").dataset,frame=Number(d.measureFrame),hz=Number(d.measureHz);
+      const r=await fixtureEngine.analysis.readSpectrum({series:"reconstructed-ir",centerFrame:frame});
+      return {frame,hz,time:Number(d.measureTime),db:Number(d.measureDb),expected:r.data.db[Math.round(hz/r.data.binHz)],rate:r.data.sampleRate};
+    });
+    assert.ok(Number.isFinite(measured.hz)&&measured.hz>0);assert.equal(measured.db,measured.expected);assert.equal(measured.time,measured.frame/measured.rate);
+    await page.$eval(".spectrogram",e=>e.open=false);
+    const before=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
+    await page.click('[data-action="detail"]');assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),before);
+    // The same reverb controls operate constructed Wet, independently
+    // of the source transport. No finite IR rerender or T3 claim.
+    await page.select("[data-source]","sine");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="sine",{timeout:30000});
+    await page.$eval("[data-source-duration]",e=>{e.value="3";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.source.frames===144000,{timeout:30000});
+    await page.$eval("[data-source-frequency]",e=>{e.value="440";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.materials.source.params.frequency===440,{timeout:30000});
+    const material=await page.evaluate(()=>fixtureEngine.materials.describeParameters("source"));
+    assert.equal(material.seconds.value,3);assert.equal(material.frequency.value,440);
+    await page.select("[data-reverb-target]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
+    await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-overview]").getAttribute("aria-label")==="合成済みWet全体波形");
+    await page.$eval("[data-reference]",e=>{e.value=".3";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().transport.wet?.frame-14400)<2);
+    await page.click('[data-action="freeze"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.wet?.speed===0);
+    await page.select("[data-solo]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="wet");
+    await page.click('[data-action="save-a"]');
+    await page.waitForFunction(()=>fixtureEngine.compare.describe("A")?.wet?.speed===0);
+    const held=await page.evaluate(()=>({frame:fixtureEngine.getState().transport.wet.frame,source:fixtureEngine.getState().transport.position.frame}));
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(p=>fixtureEngine.getState().transport.position.frame>p+3000,{},held.source);
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    // Actual detail-canvas scrub: temporary speed must reach the existing
+    // audio route before release, without a preparation or Dry clock reset.
+    const wetDetail=await page.$("[data-ir-wave] [data-detail]");
+    await wetDetail.evaluate(e=>e.scrollIntoView({block:"center"}));
+    const wetBox=await wetDetail.boundingBox();
+    const wetDrag=await page.evaluate(()=>{
+      const s=fixtureEngine.getState();return {revision:s.applied.revision,source:s.transport.position.frame,wet:s.transport.wet.frame};
+    });
+    await page.mouse.move(wetBox.x+wetBox.width*.55,wetBox.y+wetBox.height*.55);await page.mouse.down();
+    assert.equal(await page.$eval("[data-ir-wave] .detail-wave",e=>e.dataset.interaction),"pan");
+    await page.mouse.move(wetBox.x+wetBox.width*.40,wetBox.y+wetBox.height*.55,{steps:6});
+    await page.waitForFunction(p=>{const s=fixtureEngine.getState();return s.transport.wet.gestureSpeed!==null&&s.transport.wet.frame!==p.wet&&s.transport.position.frame>p.source;},{timeout:5000},wetDrag);
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),wetDrag.revision);
+    await page.mouse.up();
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.wet.gestureSpeed===null,{timeout:6000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.speed),0);
+    // Restore the comparison anchor for the remaining independent assertions.
+    await page.$eval("[data-reference]",e=>{e.value=".3";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().transport.wet.frame-14400)<2);
+    await page.waitForFunction(()=>{
+      const r=fixtureEngine.analysis.readOutput({spectrum:true});
+      return r.status==="accepted"&&r.data.levels.some(c=>c.rms>.001);
+    });
+    const actual=await page.evaluate(()=>{
+      const r=fixtureEngine.analysis.readOutput({spectrum:true}),s=r.data.spectrum;
+      const bin=hz=>s.db[Math.round(hz/s.binHz)];
+      return {basis:r.data.basis,levels:r.data.levels,aggregation:s.aggregation,carrier:bin(440),octave:bin(880),frames:r.data.frames};
+    });
+    assert.equal(actual.basis,"post-protection-webaudio");assert.equal(actual.aggregation,"channel-max");
+    assert.equal(actual.levels.length,2);assert.equal(actual.frames,2048);
+    assert.ok(actual.levels.every(c=>c.peak<=.901),JSON.stringify(actual));
+    assert.ok(Number.isFinite(actual.carrier)&&actual.carrier>actual.octave+5,JSON.stringify(actual));
+    await page.$eval(".analysis",e=>e.open=true);
+    await page.select("[data-analysis-target]","output");
+    await page.waitForFunction(()=>document.querySelector("[data-analysis-basis]").textContent.includes("保護後WebAudio出力")&&document.querySelector("[data-output-level]").textContent.includes("dBFS"));
+    await page.select("[data-analysis-target]","branches");
+    await page.waitForFunction(()=>document.querySelector("[data-analysis-basis]").textContent.includes("実Dry/Wet分岐")&&fixtureEngine.analysis.readBranches().status==="accepted");
+    const liveBranches=await page.evaluate(()=>fixtureEngine.analysis.readBranches().data);
+    assert.equal(liveBranches.basis,"post-branch-mix-pre-master-webaudio");
+    assert.ok(liveBranches.dry.levels.every(c=>c.rms<.002)&&liveBranches.wet.levels.some(c=>c.rms>.001),JSON.stringify(liveBranches));
+    await page.$eval(".analysis",e=>e.open=false);
+    await page.waitForFunction(()=>fixtureEngine.analysis.readBranches().status==="pending");
+    await page.evaluate(()=>fixtureEngine.analysis.releaseBranches());
+    await page.$eval("[data-wet]",e=>{e.value="61";e.dispatchEvent(new Event("input"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.61);
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    await page.$eval("[data-rate]",e=>{e.value="-.5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(p=>fixtureEngine.getState().transport.wet?.speed===-.5&&fixtureEngine.getState().transport.wet.frame<p-512,{},held.frame);
+    await page.click('[data-action="pause"]');
+    await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
+    await page.click('[data-action="recall-a"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.wet?.speed===0&&fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    // Source speed and repeat are independent of constructed Wet time.
+    await page.select("[data-solo]","dry");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="dry");
+    await page.waitForFunction(()=>!document.querySelector("[data-source-controls]").hidden);
+    const sourcePitchBefore=await page.evaluate(()=>({revision:fixtureEngine.analysis.describe("wet").seriesRevision,wet:fixtureEngine.getState().transport.wet.frame}));
+    await page.$eval("[data-source-start]",e=>{e.value=".2";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.start===9600);
+    await page.$eval("[data-source-end]",e=>{e.value=".4";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.end===19200);
+    await page.select("[data-source-boundary]","repeat");
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.boundary==="repeat");
+    await page.$eval("[data-source-speed]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.speed===.5);
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>{const s=fixtureEngine.getState().transport;return s.running&&s.source.frame>=9600&&s.source.frame<19200;});
+    await page.evaluate(()=>new Promise(r=>setTimeout(r,120)));
+    const sourcePitch=await page.evaluate(()=>{
+      const r=fixtureEngine.analysis.readOutput({spectrum:true}),d=r.data?.spectrum,s=fixtureEngine.getState().transport;
+      return {carrier:d?.db[Math.round(440/d.binHz)],octave:d?.db[Math.round(220/d.binHz)],rms:r.data?.levels,source:s.source,wet:s.wet.frame,revision:fixtureEngine.analysis.describe("wet").seriesRevision};
+    });
+    assert.ok(sourcePitch.carrier>sourcePitch.octave+10&&sourcePitch.rms.some(c=>c.rms>.01),JSON.stringify(sourcePitch));
+    assert.equal(sourcePitch.wet,sourcePitchBefore.wet);assert.equal(sourcePitch.revision,sourcePitchBefore.revision);
+    await page.$eval("[data-source-speed]",e=>{e.value="0";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.speed===0);
+    const fixedSource=await page.evaluate(()=>fixtureEngine.getState().transport.source.frame);
+    await page.evaluate(()=>new Promise(r=>setTimeout(r,120)));
+    const heldSource=await page.evaluate(()=>({frame:fixtureEngine.getState().transport.source.frame,levels:fixtureEngine.analysis.readOutput().data.levels}));
+    assert.equal(heldSource.frame,fixedSource);assert.ok(heldSource.levels.some(c=>c.rms>.01),JSON.stringify(heldSource));
+    await page.click('[data-action="pause"]');await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
+    await page.click('[data-action="source-unit"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.source.speed===1);
+    await page.select("[data-source-boundary]","zero");await page.waitForFunction(()=>fixtureEngine.getState().transport.source.boundary==="zero");
+    await page.select("[data-reverb-target]","ir");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-spectral",{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
+    // A distinct T3 finite experiment: new excitation stops while prior
+    // contribution age is held; its actual carrier continues in Wet output.
+    await page.evaluate(()=>{
+      const old=AudioContext.prototype.createWaveShaper;
+      AudioContext.prototype.createWaveShaper=function(){
+        const node=old.call(this),tap=this.createAnalyser();tap.fftSize=1024;node.connect(tap);
+        window.t3Tap=tap;return node;
+      };
+    });
+    await page.select("[data-source]","impulse");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="impulse",{timeout:30000});
+    await page.$eval(".contribution-experiment",e=>e.open=true);
+    await page.evaluate(()=>{
+      for(const [name,value] of Object.entries({"hold-start":.02,"hold-end":.35,excitation:.01,output:.5,resume:1}))
+        document.querySelector("[data-t3-"+name+"]").value=String(value);
+    });
+    await page.click('[data-action="t3-reference"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="integrated-reference",{timeout:30000});
+    const t3=await page.evaluate(async()=>{
+      const state=fixtureEngine.getState(),c=state.applied.contribution;
+      const dry=await fixtureEngine.analysis.readWave({series:"dry",start:6000,frames:2048});
+      const wet=await fixtureEngine.analysis.readWave({series:"wet",start:6000,frames:2048});
+      if(dry.status!=="accepted"||wet.status!=="accepted")throw Error("T3 PCM unavailable");
+      const a=wet.data.channels[0],mean=a.reduce((s,v)=>s+v,0)/a.length;
+      return {c,drySilent:dry.data.channels.every(c=>c.every(v=>v===0)),
+        wetVariance:a.reduce((s,v)=>s+(v-mean)**2,0)/a.length,
+        length:state.applied.timeline.length,live:fixtureEngine.capabilities().integrated};
+    });
+    assert.equal(t3.c.history.excitations,1);assert.equal(t3.length,24000);assert.equal(t3.drySilent,true);
+    assert.ok(t3.wetVariance>1e-8,JSON.stringify(t3));assert.equal(t3.live,false);
+    await page.select("[data-solo]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="wet",{timeout:30000});
+    await page.click('[data-action="stop"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame>=6000&&fixtureEngine.getState().transport.running,{timeout:30000});
+    const heard=await page.evaluate(()=>{
+      const a=new Float32Array(t3Tap.fftSize);t3Tap.getFloatTimeDomainData(a);
+      return {rms:Math.sqrt(a.reduce((s,v)=>s+v*v,0)/a.length),peak:Math.max(...a.map(Math.abs))};
+    });
+    assert.ok(heard.rms>1e-4&&heard.peak<=.901,JSON.stringify(heard));
+    await page.click('[data-action="stop"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    await page.select("[data-strategy]","normal");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="normal",{timeout:30000});
+    for(const [width,height] of [[390,844],[1280,800],[844,390]]){
+      // Preserve the mobile emulation flags: changing them can reload the page.
+      await page.setViewport({width,height,isMobile:true,hasTouch:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    }
+    await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    await page.$eval("[data-source-file]",e=>e.closest("details").open=true);
+    const sourceFile=await page.$("[data-source-file]");
+    await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
+    await page.$eval("[data-source-file]",e=>e.closest("details").open=false);
+    await page.waitForFunction(()=>document.querySelector("[data-source-duration-row]").hidden);
+    await page.select("[data-reverb-target]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
+    await page.waitForFunction(()=>!document.querySelector("[data-overview-actions]").hidden);
+    const deferred=await page.evaluate(()=>({ready:document.querySelector("[data-ir-wave] [data-overview]").dataset.ready,
+      status:document.querySelector("[data-overview-status]").textContent,frames:fixtureEngine.analysis.describe("wet").frames,
+      basis:fixtureEngine.analysis.describe("wet").basis}));
+    assert.equal(deferred.ready,"0");assert.match(deferred.status,/全体未計算/);
+    assert.equal(deferred.basis,"constructed-wet");assert.ok(deferred.frames>3*60*40000);
+    assert.ok(!requests.some(p=>/^\/(app|app-a|prototype)\//.test(p)),JSON.stringify(requests));
+    assert.deepEqual(errors,[]);await page.evaluate(()=>fixtureDispose());
+  }finally{await cleanupTestProcesses(browser,[server]);}
+});

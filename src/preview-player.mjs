@@ -9,9 +9,10 @@ import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuratio
 // Optional experiment calibration is applied on its route; the common
 // output stage protects the final mixed audition.
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
-  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser()}={}){
+  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false;
+  let excitationEnabled=true,historyDiverged=false,historyReset=false;
   const waveGestures=new Map();
   const armedWaveGestures=new Set();
   const retiring=new Set();
@@ -19,19 +20,44 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   const gain=ctx.createGain();gain.gain.value=1;
   const protection=createPreviewOutputProtection(ctx),ceiling=protection.output;
   const volume=ctx.createGain();volume.gain.value=1;
-  const outputAnalysers=[createAnalyser(),createAnalyser()];
-  for(const analyser of outputAnalysers){
-    analyser.fftSize=2048;analyser.minDecibels=-100;analyser.maxDecibels=-20;
-    analyser.smoothingTimeConstant=.55;
+  const analysisMute=ctx.createGain();analysisMute.gain.value=0;
+  function stereoTap(inputs){
+    const splitter=ctx.createChannelSplitter(2),analysers=[createAnalyser(),createAnalyser()];
+    for(const a of analysers){
+      a.fftSize=2048;a.minDecibels=-100;a.maxDecibels=-20;a.smoothingTimeConstant=.55;
+    }
+    inputs.forEach(input=>input.connect(splitter));
+    splitter.connect(analysers[0],0);splitter.connect(analysers[1],1);
+    analysers.forEach(a=>a.connect(analysisMute));
+    return {analysers,dispose(){
+      for(const input of inputs)try{input.disconnect(splitter);}catch{}
+      splitter.disconnect();analysers.forEach(a=>a.disconnect());
+    }};
   }
-  const outputSplitter=ctx.createChannelSplitter(2),analysisMute=ctx.createGain();
-  analysisMute.gain.value=0;
   gain.connect(volume);volume.connect(protection.input);
   // Keep the stereo output route intact; the silent tap branch measures L/R separately.
-  ceiling.connect(ctx.destination);ceiling.connect(outputSplitter);
-  outputSplitter.connect(outputAnalysers[0],0);outputSplitter.connect(outputAnalysers[1],1);
-  for(const analyser of outputAnalysers)analyser.connect(analysisMute);
+  ceiling.connect(outputDestination);
+  const outputTap=stereoTap([ceiling]),outputAnalysers=outputTap.analysers;
   analysisMute.connect(ctx.destination);
+  let branchObservation=null;
+  function releaseBranchObservation(){
+    if(branchObservation){branchObservation.dry.dispose();branchObservation.wet.dispose();branchObservation=null;}
+  }
+  function branchNodes(){return currentGraph?.branches??current?.getBranchNodes?.()??null;}
+  function getBranchAnalysers(){
+    const nodes=branchNodes();
+    if(disposed||!running||!nodes||retiring.size){releaseBranchObservation();return null;}
+    const history=currentHistory?.gainNode??null;
+    if(!branchObservation||branchObservation.bridge!==current||branchObservation.history!==history){
+      releaseBranchObservation();
+      const dry=stereoTap([nodes.dry]);let wet;
+      try{wet=stereoTap(history?[nodes.wet,history]:[nodes.wet]);}
+      catch(error){dry.dispose();throw error;}
+      branchObservation={bridge:current,history,dry,wet,readyAt:ctx.currentTime+dry.analysers[0].fftSize/ctx.sampleRate};
+    }
+    if(ctx.currentTime<branchObservation.readyAt)return null;
+    return {dry:branchObservation.dry.analysers,wet:branchObservation.wet.analysers};
+  }
   const report=(extra={})=>onState({position,running,wetSignal:current?.wetSignal,...extra});
   function ensure(){if(disposed)throw Error("再生機構は終了済みです");}
   function gestureFor(name){
@@ -268,7 +294,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
           report({event,axes:event.axes,calibration:event.calibration});
         }else if(event.type==="fatal-error"){if(!event.axis)running=false;report({error:event.message,event});}
       };
-      next=scrub?await createScrubPair({ctx,dry:signal,wet:scrub.wet,mode:scrub.mode,mix:scrub.mix,solo:scrub.solo,calibration:scrub.calibration,onEvent,
+      next=scrub?await createScrubPair({ctx,dry:signal,wet:scrub.wet,mode:scrub.mode,mix:scrub.mix,solo:scrub.solo,calibration:scrub.calibration,sourceProcessingMode:scrub.sourceProcessingMode,onEvent,
         positions:{source:{frame:initial,...positions.source},wet:{frame:initial,...positions.wet}}}):
         await createBridge({ctx,source:reader,sourceChannels:signal.channels,sourceSampleRate:signal.sampleRate,
           sourceFrames:reader?signal.sourceFrames:undefined,startFrame:initial,processingMode:"raw",onEvent});
@@ -282,10 +308,13 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
           wet:signal.mix,solo:signal.solo,predelaySeconds:signal.predelay,
           wetScale:signal.wetCalibrationScale??1});
         nextKernel=ir;
+        nextGraph.setExcitation(excitationEnabled,{immediate:true});
         next.connect(nextGraph.input);nextGraph.output.connect(nextRoute);
       }else next.connect(nextRoute);
       const prepareHistory=async frame=>{
-        if(!reader||!nextGraph)return null;
+        // A gate-altered input history is not the original source passage.
+        // Until actual history storage is available, do not fabricate it.
+        if(!reader||!nextGraph||historyDiverged)return null;
         const history=await restoreHistory(ctx,reader,nextKernel,frame,
           {predelaySeconds:signal.predelay});
         if(!history)return null;
@@ -334,12 +363,13 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
           route.gain.cancelScheduledValues(now);route.gain.setValueAtTime(route.gain.value,now);
           route.gain.linearRampToValueAtTime(0,end);
           nextRoute.gain.setValueAtTime(0,now);nextRoute.gain.linearRampToValueAtTime(appliedGain,end);
-          current=next;route=nextRoute;currentGraph=nextGraph;currentHistory=nextHistory;
+          releaseBranchObservation();current=next;route=nextRoute;currentGraph=nextGraph;currentHistory=nextHistory;
           const handoff=next.latest;
           position=handoff?.running&&!handoff.ended&&Number.isFinite(handoff.outputTime)?
             handoff.sourceFrame+Math.max(0,ctx.currentTime-handoff.outputTime)*signal.sampleRate:
             readyEvent.sourceFrame;
           currentSignal=signal;currentGain=appliedGain;running=true;
+          historyReset=!!nextGraph&&historyDiverged&&alignedStart>0;
           report({phase:"crossfade",event:readyEvent});
           await new Promise(resolve=>setTimeout(resolve,40));
           release(previous.bridge,previous.node,previous.graph,previous.history);retiring.delete(previous);
@@ -358,8 +388,9 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       if(stale())return abandon();
       nextHistory=await prepareHistory(target);
       if(stale())return abandon();
-      release(current,route,currentGraph,currentHistory);current=next;route=nextRoute;
+      releaseBranchObservation();release(current,route,currentGraph,currentHistory);current=next;route=nextRoute;
       currentGraph=nextGraph;currentHistory=nextHistory;currentSignal=signal;currentGain=appliedGain;
+      historyReset=!!nextGraph&&historyDiverged&&target>0;
       position=target;running=false;route.gain.value=appliedGain;
       if(resume&&(scrub||target<length)){
         const active=current;
@@ -398,10 +429,10 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(rebuildOnResume)route?.gain.setTargetAtTime(0,ctx.currentTime,.003);
     const receipt=await target.pause();
     if(disposed||current!==target||token!==revision)return;
-    position=receipt.sourceFrame;running=false;report({phase:"accepted"});
+    position=receipt.sourceFrame;running=false;releaseBranchObservation();report({phase:"accepted"});
   }
   async function stop(){
-    await cancelWaveGestures();
+    await cancelWaveGestures();releaseBranchObservation();
     ensure();const token=invalidateCandidates(),target=current;
     if(!target){position=0;running=false;report({phase:"stopped"});return;}
     if(currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode)){
@@ -412,6 +443,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       const receipt=await target.pause();
       if(disposed||current!==target||token!==revision)return;
       position=receipt.sourceFrame;running=false;
+      historyDiverged=!excitationEnabled;historyReset=false;
       await load(currentSignal,currentGain,{frame:0,resume:false,reset:true});
       if(disposed)return;
       position=0;running=false;report({phase:"stopped"});return;
@@ -434,6 +466,15 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(!receipt.stale&&!disposed&&current===target&&token===revision){position=receipt.sourceFrame;report({phase:"accepted"});}
   }
   async function configureAxis(name,config){await cancelWaveGesture(name);ensure();if(!current?.configure)throw Error("この方式は独立軸を使用しません");return current.configure(name,config);}
+  function setExcitation(enabled,{diverged=false}={}){
+    if(!currentGraph||typeof enabled!=="boolean")return false;
+    if(excitationEnabled!==enabled){
+      currentGraph.setExcitation(enabled,{immediate:!running});
+      excitationEnabled=enabled;
+    }
+    historyDiverged=historyDiverged||diverged||!enabled;
+    return true;
+  }
   function setCalibration(mode){if(!current?.setCalibration)return false;return current.setCalibration(mode);}
   function setLiveMix(mix,solo){
     if(!currentGraph)return false;
@@ -467,11 +508,11 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     waveGestures.clear();armedWaveGestures.clear();release(current,route,currentGraph,currentHistory);
     current=null;route=null;currentGraph=null;currentHistory=null;
     for(const prior of retiring)release(prior.bridge,prior.node,prior.graph,prior.history);retiring.clear();
-    gain.disconnect();volume.disconnect();protection.dispose();outputSplitter.disconnect();
-    for(const analyser of outputAnalysers)analyser.disconnect();analysisMute.disconnect();
+    releaseBranchObservation();outputTap.dispose();gain.disconnect();volume.disconnect();protection.dispose();analysisMute.disconnect();
   }
   function isWaveGestureActive(name){return waveGestures.has(name);}
-  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,
-    isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,dispose,
-    get state(){return {position,running,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
+  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,
+    isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
+    get state(){return {position,running,excitation:currentGraph?{enabled:excitationEnabled,diverged:historyDiverged,
+      history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:null,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

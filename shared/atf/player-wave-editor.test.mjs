@@ -12,11 +12,12 @@ function makeDrawingContext(segments,getWidth=()=>320){
       lastPoint=null;
     };
     if(key==="fullClears")return fullClears;
+    if(key==="beginPath")return ()=>{lastPoint=null;};
     if(key==="moveTo")return (x,y)=>{lastPoint={x,y};};
     if(key==="lineTo")return (x,y)=>{
       if(target.strokeStyle==="#75d9c5"&&lastPoint)
-        segments.push({x:lastPoint.x,y1:lastPoint.y,y2:y});
-      lastPoint=null;
+        segments.push({x:lastPoint.x,x2:x,y1:lastPoint.y,y2:y});
+      lastPoint={x,y};
     };
     return target[key]??(()=>{});
   },
@@ -44,27 +45,81 @@ function makeEditor(source,position=.5,callbacks={}){
   const zoomIn=node(),zoomOut=node();
   const wrap={dataset:{},removeAttribute:noop};
   const overviewSelection={style:{}};
+  const markerNode=edge=>{
+    const el=node();
+    el.offsetWidth=27;
+    el.getBoundingClientRect=()=>{
+      const x=parseFloat(el.style.left||"0"),top=edge==="b"&&wrap.dataset.abOverlap==="true"?81:54;
+      return {left:x-13.5,right:x+13.5,top,bottom:top+27,width:27,height:27};
+    };
+    return el;
+  };
   const editor=createPlayerWaveEditor({canvas,wrap,overviewSelection,
-    markerA:node(),markerB:node(),zoomIn,zoomOut,zoomLabel:node(),
+    markerA:markerNode("a"),markerB:markerNode("b"),zoomIn,zoomOut,zoomLabel:node(),
     visibleStart:node(),visibleEnd:node(),getPosition:()=>currentPosition,
     onPosition:(value,options)=>{
       currentPosition=value;callbacks.onPosition?.(value,options);
     },onStart:callbacks.onStart??noop,
-    onAB:()=>({a:0,b:source.sourceFrames,enabled:false}),
+    onAB:callbacks.onAB??(()=>({a:0,b:source.sourceFrames,enabled:false})),
     onScrubState:callbacks.onScrubState??noop,
     onScrubMotion:callbacks.onScrubMotion??noop});
   editor.setSource(source,48000);
   return {editor,zoomIn,zoomOut,waveSegments,wrap,
-    pointer(type,id,x){
+    pointer(type,id,x,y=60){
       const handler=listeners.get(type);
       assert.ok(handler,"missing pointer listener "+type);
       handler({pointerId:id,pointerType:"touch",button:0,isPrimary:true,
-        clientX:x,clientY:60,buttons:type==="pointerup"?0:1,
+        clientX:x,clientY:y,buttons:type==="pointerup"?0:1,
         preventDefault:noop});
     },
     setPosition(value){currentPosition=value;},
     get fullClears(){return context.fullClears;}};
 }
+
+test("endpoint badges own their actual 2D hit region and remain separately selectable at one sample",async()=>{
+  const sourceFrames=100_000,reads=[];
+  const source={sourceFrames,maxReadFrames:262144,overviewPeaks:[],activeReads:0,
+    async read(startFrame,frameCount){reads.push({startFrame,frameCount});
+      return {startFrame,channels:[new Float32Array(frameCount)]};}};
+  const ratio=Object.getOwnPropertyDescriptor(globalThis,"devicePixelRatio");
+  Object.defineProperty(globalThis,"devicePixelRatio",{configurable:true,value:1});
+  let ab={a:24000,b:24001,enabled:false};const edits=[];
+  const rig=makeEditor(source,.5,{onAB:(edge,frame)=>{
+    if(!edge)return {...ab};edits.push({edge,frame});ab={...ab,[edge]:frame};
+  }});
+  try{
+    assert.equal(rig.wrap.dataset.abOverlap,"true");
+    rig.pointer("pointerdown",1,160,115);
+    assert.equal(rig.wrap.dataset.interaction,"pan","wave body at same x does not capture A/B");
+    rig.pointer("pointercancel",1,160,115);
+    assert.equal(edits.length,0);
+    rig.pointer("pointerdown",2,160,65);
+    assert.equal(rig.wrap.dataset.interaction,"a");
+    rig.pointer("pointermove",2,140,65);
+    rig.pointer("pointercancel",2,140,65);
+    assert.equal(edits.at(-1).edge,"a");
+    const count=edits.length;
+    rig.pointer("pointermove",2,120,65);
+    assert.equal(edits.length,count,"cancel ends endpoint editing");
+    ab={a:24000,b:24001,enabled:false};rig.editor.refresh(true);
+    rig.pointer("pointerdown",3,160,90);
+    assert.equal(rig.wrap.dataset.interaction,"b");
+    rig.pointer("pointermove",3,180,90);
+    rig.pointer("pointerup",3,180,90);
+    assert.equal(edits.at(-1).edge,"b");
+    assert.equal(ab.a,24000);assert.ok(ab.b>24001);
+    ab={a:0,b:1,enabled:false};rig.setPosition(1.9);
+    rig.editor.refresh(true);
+    rig.pointer("pointerdown",4,0,65);
+    assert.equal(rig.wrap.dataset.interaction,"pan","offscreen endpoints cannot capture the edge");
+    rig.pointer("pointercancel",4,0,65);
+  }finally{
+    rig.editor.setSource(null,48000);
+    await waitForReadQuiet(source,reads);
+    if(ratio)Object.defineProperty(globalThis,"devicePixelRatio",ratio);
+    else delete globalThis.devicePixelRatio;
+  }
+});
 
 test("pinch holds playback at the shared frame and only scrubs when its midpoint moves",async()=>{
   const sourceFrames=100_000,reads=[];let activeReads=0;
@@ -260,14 +315,23 @@ test("zooming out within cached one-frame peaks repaints the entire current-reso
     assert.equal(reads.length,cachedReadCount,
       "zooming out within the same cached peak resolution must not reread PCM");
     const segments=rasterCanvases[0].segments;
-    assert.ok(segments.some(segment=>segment.x<80),
-      "cached PCM repaints the newly exposed left strip");
-    assert.ok(segments.some(segment=>segment.x>=240),
-      "cached PCM repaints the newly exposed right strip");
-    assert.ok(segments.some(segment=>segment.x>=140&&segment.x<180),
-      "the overlap must also be rasterized from source-coordinate peaks, not a resized prior raster");
-    assert.equal(new Set(segments.map(segment=>segment.x)).size,320,
-      "all in-source output columns use the current span without a recursive raster preview");
+    // One-frame bins now draw the actual consecutive source samples, not
+    // a repeated vertical min/max segment at every output pixel. Inspect
+    // connected geometry over the full viewport, including newly exposed
+    // edges and the overlap, rather than the retired column primitive.
+    const visible=segments.filter(segment=>segment.x2>0&&segment.x<320);
+    const span=editor.spanFrames,center=24000,spacing=320/span;
+    assert.ok(visible.length>=Math.floor(span)&&visible.length<=Math.ceil(span)+2);
+    assert.ok(visible[0].x<=0&&visible.at(-1).x2>=320,
+      "cached PCM covers both newly exposed strips with exact sample connections");
+    for(let i=0;i<visible.length;i++){
+      const segment=visible[i],sourceFrame=center+(segment.x/320-.5)*span;
+      assert.ok(Math.abs(sourceFrame-Math.round(sourceFrame))<1e-8);
+      assert.ok(Math.abs(segment.x2-segment.x-spacing)<1e-8);
+      assert.ok(Math.abs(segment.y1-48)<1e-8&&Math.abs(segment.y2-48)<1e-8);
+      if(i)assert.ok(Math.abs(segment.x-visible[i-1].x2)<1e-8,
+        "no missing or repeated source-sample connection within cached visible PCM");
+    }
   }finally{
     editor?.setSource(null,48_000);
     await waitForReadQuiet(source,reads);

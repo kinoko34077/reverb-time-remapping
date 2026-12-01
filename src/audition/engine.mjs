@@ -216,6 +216,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     return spectralPatch({reference:p.frame});
   }
   function setRange(p){
+    if(requested.strategy==="integrated-reference")return unsupported("finite contribution reference uses an explicit schedule");
     if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>active.bundle.ir.frames)return rejected("invalid IR range");
     const sp=requested.spectral,reference=sp.reference;
     return updateSettings({range:{...p},spectral:{...sp,reference:reference===null?null:Math.max(p.start,Math.min(p.end-1,reference))}});
@@ -324,7 +325,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
       setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),
       setExcitation:()=>unsupported("independent excitation pending")}),
-    reverb:Object.freeze({setTarget:t=>t==="ir"?Promise.resolve(receipt(nextId(),"accepted")):unsupported("target pending"),
+    reverb:Object.freeze({setTarget:t=>t==="ir"?(requested.strategy==="integrated-reference"?updateSettings({strategy:"normal",contribution:null}):Promise.resolve(receipt(nextId(),"accepted"))):unsupported("target pending"),
       setStrategy:s=>["normal","reverse","ir-window","ir-spectral"].includes(s)?updateSettings({strategy:s,contribution:null}):unsupported("strategy pending"),
       setContributionReference,
       setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),

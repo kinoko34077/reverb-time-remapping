@@ -11,11 +11,11 @@ export function mountAuditionWorkspace(root,engine){
   root.innerHTML=`<main class="rtr-workspace">
 <header><strong>Reverb Time Remapping</strong><button data-action="detail" aria-expanded="false">詳細</button></header>
 <section class="materials">
-  <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label><label>ファイル<input data-source-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label></details>
-  <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label></details>
+  <div class="material-picker"><strong>原音 <span data-source-name>—</span></strong><label>ファイル<input data-source-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label><label>音源<select data-source><option value="" disabled>ファイル選択中</option><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><details data-source-params><summary>生成設定</summary><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label></details></div>
+  <div class="material-picker"><strong>IR <span data-ir-name>—</span></strong><label>ファイル<input data-ir-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label><label>IR<select data-ir><option value="" disabled>ファイル選択中</option><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><details data-ir-params><summary>生成設定</summary><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label></details></div>
   <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></div>
 </section>
-<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
+<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><label class="transport-seek">位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
 <label>原音速度 <input data-source-speed type="number" step="any" inputmode="decimal" aria-label="原音速度"> ×</label>
 <button type="button" data-action="source-unit">1×</button><label>原音反復 <select data-source-boundary><option value="zero">なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
@@ -60,16 +60,23 @@ export function mountAuditionWorkspace(root,engine){
   const applyEdit=patch=>call(editTarget(patch));
   const sourceFrame=()=>{const p=state.transport.position,t=state.applied?.timeline,s=state.applied?.source;
     return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
-  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly,onSeek:p=>call(engine.transport.seek(p))});
+  // Normal transport is a shared comparison coordinate, not a source-only edit.
+  const seekCommon=p=>{const t=state.applied?.timeline;if(!t)return;
+    const frame=p.domain==="source"?Math.round(p.frame/p.sampleRate*t.sampleRate)-t.start:p.frame;
+    if(p.domain!=="source"&&(p.domain!=="comparison"||p.sampleRate!==t.sampleRate))return;
+    return call(engine.transport.seek({domain:"comparison",sampleRate:t.sampleRate,frame:Math.max(0,Math.min(t.length,frame))}));};
+  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly,onSeek:seekCommon});
   const comparisonName=()=>$("[data-comparison-series]").value;
   const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"&&state.transport.wet?state.transport.wet.frame:state.transport.position.frame;
-  const comparisonWave=createWorkspaceWave({root:$("[data-comparison-wave]"),engine,series:"dry",detail:true,getFrame:comparisonFrame,getViewOnly:()=>true});
+  const comparisonSeekable=()=>comparisonName()!=="reconstructed-ir"&&engine.analysis.describe(comparisonName())?.domain==="comparison";
+  const comparisonWave=createWorkspaceWave({root:$("[data-comparison-wave]"),engine,series:"dry",detail:true,getFrame:comparisonFrame,getViewOnly:()=>!comparisonSeekable(),onSeek:seekCommon});
   function updateComparisonWave(){
     if(!$(".comparison-wave").open)return;
     const name=comparisonName(),m=engine.analysis.describe(name);
     comparisonWave.setSeries(m,name);comparisonWave.refresh();
     $("[data-comparison-basis]").textContent=!m?"現在の経路では取得不可":m.basis==="material-reference"?"素材参照計算 · 実出力ではない":m.basis==="constructed-wet"?"再生用合成素材 · 実出力ではない":"準備済み素材 · 実出力ではない";
     action("comparison-here").disabled=!m;
+    for(const canvas of $("[data-comparison-wave]").querySelectorAll("canvas"))canvas.setAttribute("aria-label",comparisonSeekable()?"比較波形・共通再生位置":"比較波形・参照表示");
   }
   $(".comparison-wave").ontoggle=()=>{if($(".comparison-wave").open){updateComparisonWave();comparisonWave.centerAtFrame(comparisonFrame());}else comparisonWave.setSeries(null);};
   $("[data-comparison-series]").onchange=()=>{updateComparisonWave();comparisonWave.centerAtFrame(comparisonFrame());};
@@ -105,7 +112,7 @@ export function mountAuditionWorkspace(root,engine){
       const name=specName(),m=engine.analysis.describe(name);
       if(!m||m.seriesRevision!==p.series.seriesRevision||m.domain!==p.series.domain||state.pending.includes("preparation"))return;
       if(name==="source"&&p.mode==="position"){
-        void call(engine.transport.seek({domain:"source",sampleRate:m.sampleRate,frame:p.frame}));return;
+        void seekCommon({domain:"source",sampleRate:m.sampleRate,frame:p.frame});return;
       }
       if(name!==targetAxis()||!editable())return;
       if(p.mode==="position")applyEdit({reference:{axis:name,sampleRate:m.sampleRate,frame:p.frame}});
@@ -251,6 +258,9 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-source-name]").textContent=materialName("source");
     $("[data-ir-name]").textContent=materialName("ir");
     $("[data-time]").textContent=a?((a.timeline.start+state.transport.position.frame)/a.timeline.sampleRate).toFixed(2)+" s":"0.00 s";
+    const common=$("[data-common-position]");common.disabled=!a;
+    if(a){common.min=String(a.timeline.start/a.timeline.sampleRate);common.max=String(a.timeline.end/a.timeline.sampleRate);setField(common,frameSeconds(a.timeline.start+state.transport.position.frame,a.timeline.sampleRate));}
+    $("[data-common-end]").textContent=a?" / "+(a.timeline.end/a.timeline.sampleRate).toFixed(2)+" s":" / —";
     const route=state.transport.output;
     $("[data-output-route]").textContent=route?.playing?(route.route==="media"?"背景出力":"直接出力"):"";
     $("[data-output-route]").title=route?.reason??"";
@@ -286,7 +296,7 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-capability]").textContent=wetMode()?(targetMaterial()?.bounded?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-reference"?"有限スケジュールの事前計算 · 実時間T3は未接続":s.strategy==="reverse"?"逆配置中 · 通常のIR操作は詳細で切替":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
-    setField($("[data-source]"),s.source.kind);setField($("[data-ir]"),s.ir.kind);setField($("[data-strategy]"),s.strategy);renderGeneratedParameters();
+    setField($("[data-source]"),s.source.kind??"");setField($("[data-ir]"),s.ir.kind??"");setField($("[data-strategy]"),s.strategy);renderGeneratedParameters();
     setField($("[data-placement]"),1000*s.placement.frames/s.placement.sampleRate);setField($("[data-solo]"),m.solo);setField($("[data-calibration]"),m.calibration);
     action("t3-reference").disabled=!caps.integratedReference||m.calibration!=="natural";
     $("[data-calibration]").disabled=s.strategy==="integrated-reference"||wetRequested;
@@ -309,6 +319,8 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-ir-wave] [data-detail]").setAttribute("aria-label",name==="wet"?"合成済みWet拡大波形":"IR拡大波形");
     sourceWave.refresh();irWave.refresh();updateSpectrogram();updateComparisonWave();
   }
+  $("[data-common-position]").onchange=e=>{const t=state.applied?.timeline,v=e.target.valueAsNumber;if(!t||!Number.isFinite(v))return;
+    void seekCommon({domain:"comparison",sampleRate:t.sampleRate,frame:Math.round(v*t.sampleRate)-t.start});};
   const editSourceLoop=()=>{
     const a=state.transport.source;if(!a)return;
     void call(engine.transport.setLoop({domain:"source",sampleRate:a.sampleRate,

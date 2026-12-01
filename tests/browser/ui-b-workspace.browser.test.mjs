@@ -16,6 +16,10 @@ test("B real entry preserves audio and state across detail, errors, A/B and narr
     await page.evaluate(async()=>{const m=await import("/app-b/main.mjs");window.e=m.engine;});
     const applied=()=>page.evaluate(()=>e.getState().applied);
     const field=(selector,value)=>page.$eval(selector,(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},value);
+    for(const selector of ["[data-source-file]","[data-ir-file]"]){
+      const accept=await page.$eval(selector,el=>el.accept.split(","));
+      for(const extension of [".mp3",".wav",".m4a",".aac",".ogg",".flac"])assert.ok(accept.includes(extension));
+    }
     await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
@@ -40,6 +44,7 @@ test("B real entry preserves audio and state across detail, errors, A/B and narr
     });
     await page.waitForFunction(()=>e.getState().error?.scope==="preparation");
     assert.equal((await applied()).materials.source.kind,"sine");
+    assert.match(await page.$eval("[data-source-name]",el=>el.textContent),/invalid\.wav.*適用中: sine/);
     assert.equal(await page.evaluate(()=>e.getState().transport.running),true);
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>!e.getState().error&&e.getState().applied.materials.source.kind==="sine");

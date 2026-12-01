@@ -20,9 +20,9 @@ test("B real entry preserves audio and state across detail, errors, A/B and narr
       const accept=await page.$eval(selector,el=>el.accept.split(","));
       for(const extension of [".mp3",".wav",".m4a",".aac",".ogg",".flac"])assert.ok(accept.includes(extension));
     }
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
+    await page.click("[data-source-params] > summary");
     await field("[data-source-duration]",8);
     await page.waitForFunction(()=>e.getState().applied.source.frames===384000);
     await page.click('[data-action="play"]');

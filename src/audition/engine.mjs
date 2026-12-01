@@ -55,6 +55,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   const safeDispose=x=>{try{x?.dispose();}catch{}};
   function retire(route,bundle){safeDispose(route);safeDispose(bundle);}
   function enqueue(wetRestore=null){
+    invalidateWetScrub();
     const id=nextId();if(closed)return Promise.resolve(receipt(id,"rejected","engine disposed"));
     ++generation;controller?.abort();
     if(pending)pending.resolve(receipt(pending.id,"superseded"));
@@ -157,6 +158,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     });
   }
   function transportIntent(value){
+    invalidateWetScrub();
     if(closed)return rejected("engine disposed");
     intent=value;++intentEpoch;publish();
     const epoch=intentEpoch;
@@ -178,6 +180,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     else if(position.domain==="source"&&position.sampleRate===source.sampleRate&&position.frame<=source.frames)
       frame=t.clampFrame(t.frameAtTime(position.frame/source.sampleRate));
     else return rejected("seek coordinate does not match applied source or comparison");
+    invalidateWetScrub();
     return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");if(owner.bundle.independentWet&&position.domain==="source")await owner.player.configureAxis("source",{frame});else await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
   function canLiveMix(next=mix){
@@ -334,6 +337,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         config.repeat=patch.boundary!=="zero";config.loopStyle=patch.boundary==="pingpong"?"pingpong":"repeat";
       }
     }catch(e){return rejected(e.message);}
+    invalidateWetScrub();
     return command(async()=>{
       if(active!==owner||requested!==owner.settings)throw Error("Wet axis revision changed");
       const result=await owner.player.configureAxis("wet",config);
@@ -343,11 +347,77 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       ++revision;error=null;
     });
   }
+  // One in-flight and one latest gesture transaction. The player owns
+  // temporary speed/inertia and restoration; this API owns generation and
+  // command ordering. Do not queue one route rebuild per pointer event.
+  let scrubEpoch=0,scrubPending=null,scrubPumping=false,scrubOwner=null;
+  function canScrubWet(){return !!active?.bundle.independentWet&&active.settings===requested&&intent==="playing"&&active.player.state.running&&typeof active.player.waveScrub==="function";}
+  function invalidateWetScrub(){
+    ++scrubEpoch;
+    if(scrubPending){scrubPending.resolve(receipt(scrubPending.id,"superseded"));scrubPending=null;}
+    const prior=scrubOwner;scrubOwner=null;
+    if(prior)void serialized(async()=>{
+      if(active===prior.owner)await prior.owner.player.waveScrub("wet",undefined,0,"cancel");
+    }).catch(()=>{});
+  }
+  function scrubWet(input){
+    if(!input||!["move","hold","release","cancel"].includes(input.phase)||!Number.isSafeInteger(input.gesture)||input.gesture<1)
+      return rejected("invalid Wet gesture");
+    const owner=active,t=owner?.bundle.timeline;
+    if(!owner||!t||!owner.bundle.independentWet||owner.settings!==requested)return unsupported("independent Wet target unavailable");
+    if(input.phase!=="cancel"&&(!canScrubWet()||input.sampleRate!==t.sampleRate||input.seriesRevision!==describe("wet")?.seriesRevision||
+       !Number.isSafeInteger(input.frame)||input.frame<0||input.frame>=t.length||!Number.isFinite(input.speed)||Math.abs(input.speed)>SPEED_LIMIT))
+      return rejected("invalid or inactive Wet gesture coordinate");
+    const id=nextId(),job={...input,id,owner,epoch:scrubEpoch};
+    if(scrubPending)scrubPending.resolve(receipt(scrubPending.id,"superseded"));
+    const result=new Promise(resolve=>{job.resolve=resolve;});
+    scrubPending=job;pumpWetScrub();return result;
+  }
+  function pumpWetScrub(){
+    if(scrubPumping||!scrubPending)return;
+    const job=scrubPending;scrubPending=null;scrubPumping=true;
+    void serialized(async()=>{
+      if(closed||active!==job.owner||job.epoch!==scrubEpoch||requested!==job.owner.settings)return receipt(job.id,"superseded");
+      const player=job.owner.player;
+      try{
+        const prior=scrubOwner;
+        if(prior&&(prior.owner!==job.owner||prior.gesture!==job.gesture)){
+          if(active===prior.owner)await prior.owner.player.waveScrub("wet",undefined,0,"cancel");
+          scrubOwner=null;
+        }
+        if(job.epoch!==scrubEpoch||closed)return receipt(job.id,"superseded");
+        if(job.phase==="cancel"){
+          if(scrubOwner){scrubOwner=null;await player.waveScrub("wet",undefined,0,"cancel");}
+        }else{
+          if(!canScrubWet())return receipt(job.id,"superseded");
+          if(!scrubOwner){player.beginWaveGesture("wet");scrubOwner={owner:job.owner,gesture:job.gesture,lastFrame:null};}
+          const gesture=scrubOwner;
+          if(job.phase==="release"){
+            // A coalesced final movement must reach the audio owner before release.
+            if(gesture.lastFrame!==job.frame)await player.waveScrub("wet",job.frame,job.speed,"move");
+            if(job.epoch!==scrubEpoch)return receipt(job.id,"superseded");
+            await player.waveScrub("wet",job.frame,job.speed,"release");
+            // Keep ownership through the asynchronous inertia so a new
+            // gesture or regular transport operation can cancel it.
+          }else{
+            await player.waveScrub("wet",job.frame,job.speed,job.phase);gesture.lastFrame=job.frame;
+          }
+        }
+        publish();return receipt(job.id,job.epoch===scrubEpoch?"accepted":"superseded");
+      }catch(error){
+        if(job.epoch!==scrubEpoch||closed)return receipt(job.id,"superseded");
+        try{await player.waveScrub("wet",undefined,0,"cancel");}catch{}
+        scrubOwner=null;
+        return receipt(job.id,"failed",String(error?.message??error));
+      }
+    }).then(job.resolve,err=>job.resolve(receipt(job.id,"failed",String(err?.message??err))))
+      .finally(()=>{scrubPumping=false;pumpWetScrub();});
+  }
   function capabilities(){return Object.freeze({
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
     sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:false,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
-    ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,
+    ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
@@ -377,7 +447,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     }catch(e){return {status:"failed",reason:String(e?.message??e)};}
   }
   async function dispose(){
-    if(closed)return;closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
+    if(closed)return;invalidateWetScrub();closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
     if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
     await pumping;await operations;retire(active?.player,active?.bundle);active=null;listeners.clear();await backend.dispose();
   }
@@ -387,7 +457,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
       setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),
       setExcitation:()=>unsupported("independent excitation pending")}),
-    reverb:Object.freeze({setTarget,setStrategy,editWet,
+    reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
       setContributionReference,
       setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
       editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?setRate(on?0:requested.spectral.lastNonzero):rejected("invalid freeze state"),

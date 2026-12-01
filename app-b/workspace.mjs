@@ -74,7 +74,7 @@ export function mountAuditionWorkspace(root,engine){
   $("[data-source-detail]").ontoggle=()=>{if($("[data-source-detail]").open)sourceWave.centerAtFrame(sourceFrame());};
   const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,series:"ir",detail:true,getRange:currentRange,
     getFrame:()=>wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0,
-    getViewOnly:()=>viewOnly||!editable(),
+    getViewOnly:()=>viewOnly||!editable(),canLiveScrub:()=>wetMode()&&engine.capabilities().liveWetScrub,onLiveScrub:p=>void call(engine.reverb.scrubWet(p)),
     onSeek:p=>applyEdit({reference:{axis:targetAxis(),frame:p.frame,sampleRate:p.sampleRate}}),
     onRangeDraft:(edge,frame,r)=>{
       const result=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge,frame,targetMaterial().frames);
@@ -214,7 +214,7 @@ export function mountAuditionWorkspace(root,engine){
     setField($("[data-rate]"),rate());setField($("[data-boundary]"),wetMode()?(w?.repeat?w.loopStyle:"zero"):spectral?s.spectral.boundary:"zero");
     action("freeze").setAttribute("aria-pressed",String(rate()===0));
     if(a)setField($("[data-reference]"),wetMode()?frameSeconds(w?.frame??0,a.timeline.sampleRate):frameSeconds(spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0),a.ir.sampleRate));
-    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.bounded?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない"):s.strategy==="integrated-reference"?"有限スケジュールの事前計算 · 実時間T3は未接続":s.strategy==="reverse"?"逆配置中 · 通常のIR操作は詳細で切替":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
+    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.bounded?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-reference"?"有限スケジュールの事前計算 · 実時間T3は未接続":s.strategy==="reverse"?"逆配置中 · 通常のIR操作は詳細で切替":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
     setField($("[data-source]"),s.source.kind);setField($("[data-ir]"),s.ir.kind);setField($("[data-strategy]"),s.strategy);renderGeneratedParameters();

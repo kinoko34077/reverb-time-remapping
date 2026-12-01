@@ -142,6 +142,25 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.click('[data-action="play"]');
     await page.waitForFunction(p=>fixtureEngine.getState().transport.position.frame>p+3000,{},held.source);
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    // Actual detail-canvas scrub: temporary speed must reach the existing
+    // audio route before release, without a preparation or Dry clock reset.
+    const wetDetail=await page.$("[data-ir-wave] [data-detail]");
+    await wetDetail.evaluate(e=>e.scrollIntoView({block:"center"}));
+    const wetBox=await wetDetail.boundingBox();
+    const wetDrag=await page.evaluate(()=>{
+      const s=fixtureEngine.getState();return {revision:s.applied.revision,source:s.transport.position.frame,wet:s.transport.wet.frame};
+    });
+    await page.mouse.move(wetBox.x+wetBox.width*.55,wetBox.y+wetBox.height*.55);await page.mouse.down();
+    assert.equal(await page.$eval("[data-ir-wave] .detail-wave",e=>e.dataset.interaction),"pan");
+    await page.mouse.move(wetBox.x+wetBox.width*.40,wetBox.y+wetBox.height*.55,{steps:6});
+    await page.waitForFunction(p=>{const s=fixtureEngine.getState();return s.transport.wet.gestureSpeed!==null&&s.transport.wet.frame!==p.wet&&s.transport.position.frame>p.source;},{timeout:5000},wetDrag);
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),wetDrag.revision);
+    await page.mouse.up();
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.wet.gestureSpeed===null,{timeout:6000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.speed),0);
+    // Restore the comparison anchor for the remaining independent assertions.
+    await page.$eval("[data-reference]",e=>{e.value=".3";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().transport.wet.frame-14400)<2);
     await page.waitForFunction(()=>{
       const r=fixtureEngine.analysis.readOutput({spectrum:true});
       return r.status==="accepted"&&r.data.levels.some(c=>c.rms>.001);

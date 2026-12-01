@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {renderIntegratedContinuous} from "../src/integrated-continuous.mjs";
 import {renderIntegratedRaw} from "../src/integrated-raw.mjs";
+import {validateContributionSchedule,renderContributionSchedule,createContributionReferenceSession} from "../src/integrated-reference-session.mjs";
 
 const sampleRate=48000;
 const pcm=(channels,origin=0)=>({sampleRate,origin,channels:channels.map(c=>Float32Array.from(c))});
@@ -62,4 +63,25 @@ test("bounded continuous experiment rejects missing history, work and memory ins
     const a=renderIntegratedContinuous(x,h,Float64Array.from({length:4096},(_,i)=>-i*.5),{range:{lo:512,hi:1024,boundary}});
     assert.ok(a.channels[0].every(Number.isFinite));assert.ok(rms(a.channels[0],2048,4096)>.02);
   }
+});
+
+test("finite T3 schedule preserves signed coordinates, explicit excitation cutoff and shared comparison",()=>{
+  const x=eventPCM(4096,[[0,.5],[512,.7],[2048,1]]),h=tone(),delay=-128;
+  const schedule={sampleRate,outputFrames:8192,holdStart:1024,holdEnd:4096,excitationFrames:1024,resumeRate:-.5};
+  const wet=renderContributionSchedule(x,h,schedule,{delay});
+  const session=createContributionReferenceSession(x,h,schedule,wet,{delay});
+  assert.equal(session.timeline.start,-128);assert.equal(session.timeline.end,8064);
+  assert.equal(session.contribution.history.excitations,2);
+  assert.equal(session.signals.dry.channels[0][128],.5);
+  assert.ok(Math.abs(session.signals.dry.channels[0][640]-.7)<1e-6);
+  assert.equal(session.signals.dry.channels[0][2176],0);
+  assert.equal(session.select("integrated-reference",.5,"wet"),wet);
+  assert.equal(session.select("integrated-reference",.5,"dry"),session.signals.dry);
+  const mixed=session.select("integrated-reference",.5,"mix");
+  assert.equal(mixed.origin,-128);
+  for(let i=0;i<8192;i++)assert.ok(Math.abs(mixed.channels[0][i]-(session.signals.dry.channels[0][i]+wet.channels[0][i])*.5)<1e-6);
+  assert.throws(()=>session.select("integrated-reference",.5,"mix",{normalCalibration:"compensated"}),/natural Mix/);
+  assert.throws(()=>validateContributionSchedule({...schedule,outputFrames:512,holdStart:1,holdEnd:2},{sourceFrames:4096,sampleRate,delay}),/cover/);
+  assert.throws(()=>validateContributionSchedule({...schedule,sampleRate:44100},{sourceFrames:4096,sampleRate,delay}),/schedule/);
+  assert.throws(()=>createContributionReferenceSession(x,h,schedule,{...wet,origin:0},{delay}),/coordinates/);
 });

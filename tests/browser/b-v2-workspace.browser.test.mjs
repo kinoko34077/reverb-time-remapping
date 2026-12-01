@@ -199,7 +199,7 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.select("[data-solo]","dry");
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="dry");
     await page.waitForFunction(()=>!document.querySelector("[data-source-controls]").hidden);
-    const sourceBefore=await page.evaluate(()=>({revision:fixtureEngine.analysis.describe("wet").seriesRevision,wet:fixtureEngine.getState().transport.wet.frame}));
+    const sourcePitchBefore=await page.evaluate(()=>({revision:fixtureEngine.analysis.describe("wet").seriesRevision,wet:fixtureEngine.getState().transport.wet.frame}));
     await page.$eval("[data-source-start]",e=>{e.value=".2";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().transport.source.start===9600);
     await page.$eval("[data-source-end]",e=>{e.value=".4";e.dispatchEvent(new Event("change"));});
@@ -216,7 +216,7 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
       return {carrier:d?.db[Math.round(440/d.binHz)],octave:d?.db[Math.round(220/d.binHz)],rms:r.data?.levels,source:s.source,wet:s.wet.frame,revision:fixtureEngine.analysis.describe("wet").seriesRevision};
     });
     assert.ok(sourcePitch.carrier>sourcePitch.octave+10&&sourcePitch.rms.some(c=>c.rms>.01),JSON.stringify(sourcePitch));
-    assert.equal(sourcePitch.wet,sourceBefore.wet);assert.equal(sourcePitch.revision,sourceBefore.revision);
+    assert.equal(sourcePitch.wet,sourcePitchBefore.wet);assert.equal(sourcePitch.revision,sourcePitchBefore.revision);
     await page.$eval("[data-source-speed]",e=>{e.value="0";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().transport.source.speed===0);
     const fixedSource=await page.evaluate(()=>fixtureEngine.getState().transport.source.frame);

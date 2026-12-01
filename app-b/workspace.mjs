@@ -11,8 +11,8 @@ export function mountAuditionWorkspace(root,engine){
   root.innerHTML=`<main class="rtr-workspace">
 <header><strong>Reverb Time Remapping</strong><button data-action="detail" aria-expanded="false">詳細</button></header>
 <section class="materials">
-  <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label><label>ファイル<input data-source-file type="file" accept="audio/*"></label></details>
-  <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/*"></label></details>
+  <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label><label>ファイル<input data-source-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label></details>
+  <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label></details>
 </section>
 <section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
@@ -226,8 +226,12 @@ export function mountAuditionWorkspace(root,engine){
   function render(next){
     if(dead)return;state=next;
     const a=state.applied,m=state.requested.mix,s=state.requested.materials;
-    $("[data-source-name]").textContent=a?.materials.source.name??s.source.name;
-    $("[data-ir-name]").textContent=a?.materials.ir.name??s.ir.name;
+    const materialName=key=>{
+      const selected=s[key].name,applied=a?.materials[key].name;
+      return applied&&selected!==applied?selected+"（適用中: "+applied+"）":selected;
+    };
+    $("[data-source-name]").textContent=materialName("source");
+    $("[data-ir-name]").textContent=materialName("ir");
     $("[data-time]").textContent=a?((a.timeline.start+state.transport.position.frame)/a.timeline.sampleRate).toFixed(2)+" s":"0.00 s";
     const route=state.transport.output;
     $("[data-output-route]").textContent=route?.playing?(route.route==="media"?"背景出力":"直接出力"):"";

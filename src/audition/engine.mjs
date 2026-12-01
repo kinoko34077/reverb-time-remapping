@@ -298,6 +298,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function setStrategy(strategy){
     if(!["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"].includes(strategy))return unsupported("strategy pending");
     if(isWetStrategy(strategy)&&mix.calibration!=="natural")return rejected("independent Wet time uses natural Mix");
+    if(isWetStrategy(strategy)&&active?.bundle.progressive&&active.settings.source===requested.source&&requested.placement.frames/requested.placement.sampleRate>60)return unsupported("constructed Wet delay exceeds the shared reader capability");
     const irReturnStrategy=isWetStrategy(strategy)?
       (isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference"?requested.irReturnStrategy:requested.strategy):strategy;
     return updateSettings({strategy,contribution:null,irReturnStrategy});
@@ -343,7 +344,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     });
   }
   function capabilities(){return Object.freeze({
-    targets:active&&!active.bundle.progressive?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
+    targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
     sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:false,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
     ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,

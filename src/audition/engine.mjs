@@ -23,6 +23,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   let requested=defaults(),mix=defaultMix(),active=null,closed=false;
   let sequence=0,revision=0,seriesRevision=0,generation=0,pending=null,pumping=null,controller=null;
   let intent="stopped",intentEpoch=0,error=null,operations=Promise.resolve();
+  let playReady=false,playActivation=null;
   const listeners=new Set(),slots=new Map(),pcmRevisions=new WeakMap();
   let pcmRevision=0;
   function describe(name){
@@ -51,7 +52,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
       transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
-      pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
+      pending:[...(controller||pending?["preparation"]:[]),...(playActivation?["playback-permission"]:[])],error:error?{...error}:null});
   }
   function publish(){
     backend.updateOutput?.({intent,running:!!active?.player.state.running,pending:!!(controller||pending),title:active?descriptorView(active.settings.source).name:undefined});
@@ -77,7 +78,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     let bundle=null,player=null,owned=false,installed=false;
     const old=active;
     try{
-      await backend.activate();
+      backend.initialize?.();
       if(stale(job))return receipt(job.id,"superseded");
       // Reuse the accepted session for finite mix-only updates. Candidate
       // selection does not mutate the old finite PCM. Progressive routes
@@ -99,7 +100,9 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
           const accepted=player.setExcitation?.(gate.enabled,{diverged:gate.diverged});
           if(!accepted&&!gate.enabled)throw Error("入力停止中は現在入力へのIR経路が必要です。入力再開後に切り替えてください");
         }
-        await player.seek(frame);
+        // New routes already own their initial position. Avoid an extra
+        // reader rebuild or worklet acknowledgement for an unchanged frame.
+        if(player.state.position!==frame)await player.seek(frame);
         const previousWet=previous?.player.state.axes?.wet;
         const sameWet=previous?.bundle.independentWet&&bundle.independentWet&&sameSource&&previous.settings.ir===job.settings.ir&&previous.bundle.timeline.start===bundle.timeline.start&&previous.bundle.timeline.length===bundle.timeline.length&&previous.bundle.timeline.sampleRate===bundle.timeline.sampleRate;
         const restore=bundle.independentWet?(job.wetRestore??(sameWet&&previousWet?{...wetConfig(previousWet),frame:Math.round(previousWet.frame),lastNonzero:previous.wetLastRate}:null)):null;
@@ -115,23 +118,23 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const wasRunning=!!previous?.player.state.running;
         if(wasRunning)await previous.player.pause();
         if(stale(job)){
-          if(wasRunning&&intent==="playing"&&!closed)await previous.player.play();
+          if(wasRunning&&intent==="playing"&&playReady&&!closed)await previous.player.play();
           return receipt(job.id,"superseded");
         }
         try{
           const epoch=intentEpoch;
-          if(intent==="playing"){
+          if(intent==="playing"&&playReady){
             const accepted=await player.play();
             if(!accepted)throw Error("candidate playback rejected");
             if(epoch!==intentEpoch||intent!=="playing")await player.pause();
           }
           if(stale(job)){
             await player.pause();
-            if(wasRunning&&intent==="playing"&&!closed)await previous.player.play();
+            if(wasRunning&&intent==="playing"&&playReady&&!closed)await previous.player.play();
             return receipt(job.id,"superseded");
           }
         }catch(e){
-          if(wasRunning&&intent==="playing"&&!closed)await previous.player.play();
+          if(wasRunning&&intent==="playing"&&playReady&&!closed)await previous.player.play();
           throw e;
         }
         // Apply the latest independent master volume, even if preparation
@@ -179,15 +182,38 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function transportIntent(value){
     invalidateWetScrub();
     if(closed)return rejected("engine disposed");
-    intent=value;++intentEpoch;publish();
-    const epoch=intentEpoch;
-    if(value==="playing"&&!active&&!controller&&!pending)return enqueue();
-    return command(async()=>{
-      if(epoch!==intentEpoch)return;
-      if(!active)return;
-      if(value==="playing"){await backend.activate();if(epoch===intentEpoch&&!await active.player.play())throw Error("playback rejected");}
-      else if(value==="stopped")await active.player.stop();
-      else await active.player.pause();
+    if(value==="playing"&&intent==="playing"&&playReady&&active?.player.state.running)
+      return Promise.resolve(receipt(nextId(),"accepted"));
+    playActivation?.abort();playActivation=null;
+    intent=value;const epoch=++intentEpoch;
+    if(value!=="playing"){
+      playReady=false;publish();
+      return command(async()=>{
+        if(epoch!==intentEpoch||!active)return;
+        if(value==="stopped")await active.player.stop();
+        else await active.player.pause();
+      });
+    }
+    // Invoke resume in the Play interaction itself. Do not hold the
+    // preparation pump or the serialized transport queue while it is pending.
+    const attempt=new AbortController();playActivation=attempt;
+    let activation;
+    try{activation=Promise.resolve(backend.activate());}catch(reason){activation=Promise.reject(reason);}
+    const cancelled=new Promise(resolve=>attempt.signal.addEventListener("abort",()=>resolve({cancelled:true}),{once:true}));
+    publish();
+    return Promise.race([activation.then(()=>({ok:true}),reason=>({reason})),cancelled]).then(result=>{
+      if(closed||epoch!==intentEpoch||result.cancelled)return receipt(nextId(),"superseded");
+      playActivation=null;
+      if(!result.ok){
+        playReady=false;intent="paused";error={scope:"transport",reason:String(result.reason?.message??result.reason)};
+        publish();return receipt(nextId(),"failed",error.reason);
+      }
+      playReady=true;publish();
+      if(!active&&!controller&&!pending)return enqueue();
+      return command(async()=>{
+        if(epoch!==intentEpoch||!active||active.player.state.running)return;
+        if(!await active.player.play())throw Error("playback rejected");
+      });
     });
   }
   function seek(position){
@@ -516,7 +542,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   }
   function releaseBranches(){active?.player.releaseBranchObservation?.();}
   async function dispose(){
-    if(closed)return;invalidateWetScrub();closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
+    if(closed)return;invalidateWetScrub();closed=true;++generation;++intentEpoch;intent="stopped";playReady=false;playActivation?.abort();playActivation=null;controller?.abort();
     // Mute the engine-wide output immediately; pending preparation or
     // retirement must not keep the physical output playing during disposal.
     backend.updateOutput?.({intent:"stopped",running:false,pending:false});

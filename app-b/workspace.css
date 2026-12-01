@@ -4,3 +4,5 @@
 
 .comparison-wave,.spectrogram{min-width:0;background:#1b242a;border:1px solid #34454d;border-radius:6px;padding:8px}.comparison-wave{grid-column:1/-1}.transport [data-source-detail]{margin-top:5px}.transport [data-source-detail]>summary{min-height:28px;padding:4px 8px}.rtr-workspace [data-digit-for]{min-height:32px;padding:.25rem .4rem}.rtr-workspace [data-source-wave] .detail-wave{height:clamp(100px,20vh,190px)}
 @media(max-width:740px){.comparison-wave,.spectrogram{order:2}}
+
+.material-picker{min-width:0;background:#1b242a;border:1px solid #34454d;border-radius:6px;padding:6px;display:flex;flex-direction:column;gap:4px}.material-picker strong{overflow-wrap:anywhere}.material-picker label{min-width:0;flex-wrap:wrap;padding:2px}.material-picker input[type=file]{width:100%;min-width:0;max-width:100%}.material-picker details{min-width:0}.material-picker details>summary{min-height:28px;padding:4px 6px}.transport-seek{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.transport-seek input[type=number]{width:7em}

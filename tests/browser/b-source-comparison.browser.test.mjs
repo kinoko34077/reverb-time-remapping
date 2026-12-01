@@ -17,11 +17,38 @@ test("B A/B restores independent source settings and a frozen anchor on the same
     await page.waitForFunction(()=>e.getState().transport.running,{timeout:30000});
     await page.click('[data-action="pause"]');
     await page.waitForFunction(()=>!e.getState().transport.running);
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>e.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
+    // Use only visible controls for the common transport path.
+    const visible=await page.evaluate(()=>["choose-source","choose-ir"].every(n=>{
+      const el=document.querySelector('[data-action="'+n+'"]');return el.getBoundingClientRect().width>0&&!el.closest("details");
+    }));
+    assert.equal(visible,true);
+    await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0);
+    const sourceOverview=await page.$("[data-source-wave] [data-overview]");
+    const box=await sourceOverview.boundingBox();
+    assert.ok(box&&box.width>0);
+    await page.mouse.click(box.x+box.width*.2,box.y+box.height/2);
+    await page.waitForFunction(()=>{
+      const s=e.getState();return s.transport.position.frame>0&&s.transport.wet.frame===s.transport.position.frame;
+    },{timeout:10000});
+    await page.click("[data-common-position]");
+    await page.keyboard.press("Control+a");await page.keyboard.type("0.35");await page.keyboard.press("Enter");
+    await page.waitForFunction(()=>{
+      const s=e.getState();return s.transport.position.frame===16800&&s.transport.wet.frame===16800;
+    },{timeout:10000});
+    await page.click("[data-reference]");
+    await page.keyboard.press("Control+a");await page.keyboard.type("0.5");await page.keyboard.press("Enter");
+    await page.waitForFunction(()=>{
+      const s=e.getState();return s.transport.position.frame===16800&&s.transport.wet.frame===24000;
+    },{timeout:10000});
+    await page.click("[data-common-position]");
+    await page.keyboard.press("Control+a");await page.keyboard.type("0.4");await page.keyboard.press("Enter");
+    await page.waitForFunction(()=>{
+      const s=e.getState();return s.transport.position.frame===19200&&s.transport.wet.frame===19200;
+    },{timeout:10000});
     const set=(selector,value)=>page.$eval(selector,(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},value);
     await set("[data-source-start]",.2);
     await page.waitForFunction(()=>e.getState().transport.source.start===9600);

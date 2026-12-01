@@ -29,8 +29,10 @@ test("B real entry preserves audio and state across detail, errors, A/B and narr
     assert.equal((await applied()).revision,before.revision);
     await page.waitForFunction(frame=>e.getState().transport.position.frame>frame,{},before.frame);
     // Invalid generated parameter is rejected locally, actual state is unchanged.
-    await field("[data-source-frequency]",0);
-    assert.match(await page.$eval("[data-status]",el=>el.textContent),/範囲外/);
+    const invalidStatus=await page.$eval("[data-source-frequency]",el=>{
+      el.value="0";el.dispatchEvent(new Event("change"));return document.querySelector("[data-status]").textContent;
+    });
+    assert.match(invalidStatus,/範囲外/);
     assert.equal((await applied()).revision,before.revision);
     // A real bad file goes through the same file input and API as user files.
     await page.$eval("[data-source-file]",el=>{

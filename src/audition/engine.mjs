@@ -50,7 +50,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
         source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
-      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
   }
   function publish(){
@@ -94,6 +94,11 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const sameSource=previous&&sameMaterial(previous.settings.source,job.settings.source);
         const time=sameSource?previous.bundle.timeline.timeAtFrame(priorPosition):bundle.timeline.timeAtFrame(0);
         const frame=intent==="stopped"?0:bundle.timeline.clampFrame(bundle.timeline.frameAtTime(time));
+        const gate=sameSource?previous?.player.state.excitation:null;
+        if(gate){
+          const accepted=player.setExcitation?.(gate.enabled,{diverged:gate.diverged});
+          if(!accepted&&!gate.enabled)throw Error("入力停止中は現在入力へのIR経路が必要です。入力再開後に切り替えてください");
+        }
         await player.seek(frame);
         const previousWet=previous?.player.state.axes?.wet;
         const sameWet=previous?.bundle.independentWet&&bundle.independentWet&&sameSource&&previous.settings.ir===job.settings.ir&&previous.bundle.timeline.start===bundle.timeline.start&&previous.bundle.timeline.length===bundle.timeline.length&&previous.bundle.timeline.sampleRate===bundle.timeline.sampleRate;
@@ -459,9 +464,18 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       ++revision;error=null;
     });
   }
+  function setExcitation(enabled){
+    if(typeof enabled!=="boolean")return rejected("invalid excitation state");
+    const owner=active;
+    if(!owner?.player.state.excitation||typeof owner.player.setExcitation!=="function")return unsupported("live input route unavailable");
+    return command(async()=>{
+      if(active!==owner||!owner.player.setExcitation(enabled))throw Error("excitation route changed");
+      ++revision;error=null;
+    });
+  }
   function capabilities(){return Object.freeze({
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
-    sourceSpeed:sourceTimeAvailable(),excitation:false,sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
+    sourceSpeed:sourceTimeAvailable(),excitation:!!active?.player.state.excitation,sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
     ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
@@ -520,7 +534,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
       setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
-      setExcitation:()=>unsupported("independent excitation pending")}),
+      setExcitation}),
     reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
       setContributionReference,
       setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),

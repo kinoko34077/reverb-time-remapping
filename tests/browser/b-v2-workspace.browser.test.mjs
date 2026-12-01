@@ -15,7 +15,7 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
     await page.evaluate(async()=>{
-      const {engine,view}=await import("/app-b/main.mjs");window.fixtureEngine=engine;window.fixtureView=view;
+      const {engine,dispose}=await import("/app-b/main.mjs");window.fixtureEngine=engine;window.fixtureDispose=dispose;
     });
     assert.ok(await page.$(".rtr-workspace"));
     assert.equal(await page.$("#audition"),null,"old controller DOM is not required");
@@ -300,6 +300,6 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     assert.equal(deferred.ready,"0");assert.match(deferred.status,/全体未計算/);
     assert.equal(deferred.basis,"constructed-wet");assert.ok(deferred.frames>3*60*40000);
     assert.ok(!requests.some(p=>/^\/(app|app-a|prototype)\//.test(p)),JSON.stringify(requests));
-    assert.deepEqual(errors,[]);await page.evaluate(async()=>{fixtureView.dispose();await fixtureEngine.dispose();});
+    assert.deepEqual(errors,[]);await page.evaluate(()=>fixtureDispose());
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

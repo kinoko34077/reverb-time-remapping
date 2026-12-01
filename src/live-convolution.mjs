@@ -31,5 +31,16 @@ export function createLiveConvolutionGraph(ctx,{sourceChannels,ir,wet=.5,solo="m
     wetGain.gain.value=(solo==="dry"?0:solo==="wet"?1:value)*wetScale;
   };
   try{setMix(wet,solo);}catch(error){for(const node of nodes)node.disconnect();throw error;}
-  return {input,output,setMix,branches:Object.freeze({dry,wet:wetGain}),dispose(){for(const node of nodes)node.disconnect();}};
+  function setExcitation(enabled,{immediate=false}={}){
+    if(typeof enabled!=="boolean")throw TypeError("excitation requires boolean");
+    const now=ctx.currentTime,level=enabled?1:0;
+    input.gain.cancelScheduledValues(now);
+    if(immediate)input.gain.setValueAtTime(level,now);
+    else{
+      // De-click only the input transition, not the existing Wet history.
+      input.gain.setValueAtTime(input.gain.value,now);
+      input.gain.linearRampToValueAtTime(level,now+.005);
+    }
+  }
+  return {input,output,setMix,setExcitation,branches:Object.freeze({dry,wet:wetGain}),dispose(){for(const node of nodes)node.disconnect();}};
 }

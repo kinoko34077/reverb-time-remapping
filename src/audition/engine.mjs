@@ -40,7 +40,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   const rejected=reason=>Promise.resolve(receipt(nextId(),"rejected",reason));
   function sourceAxis(owner=active){
     const a=owner?.player.state.axes?.source,t=owner?.bundle.timeline,s=owner?.bundle.source;
-    if(!a||!t||!s||!owner.bundle.independentWet)return null;
+    if(!a||!t||!s)return null;
     const toSource=frame=>Math.max(0,Math.min(s.frames,Math.round(t.timeAtFrame(frame)*s.sampleRate)));
     return {domain:"source",sampleRate:s.sampleRate,frames:s.frames,frame:toSource(a.frame),speed:a.speed,repeat:a.repeat,
       start:toSource(a.rangeStartFrame),end:toSource(a.rangeEndFrame),boundary:a.repeat?a.loopStyle:"zero",returning:!!a.returning};
@@ -459,9 +459,9 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     }).then(job.resolve,err=>job.resolve(receipt(job.id,"failed",String(err?.message??err))))
       .finally(()=>{scrubPumping=false;pumpWetScrub();});
   }
-  function sourceTimeAvailable(){return !!active?.bundle.independentWet&&active.settings===requested&&!!sourceAxis();}
+  function sourceTimeAvailable(){return !!active&&active.settings===requested&&!!sourceAxis();}
   function editSourceTime(patch){
-    if(!sourceTimeAvailable())return unsupported("source time control requires an independent source route");
+    if(!sourceTimeAvailable())return unsupported("source time control requires a live source axis");
     const owner=active,axis=sourceAxis(owner),t=owner.bundle.timeline,config={};
     const toComparison=frame=>t.clampFrame(t.frameAtTime(frame/axis.sampleRate));
     try{

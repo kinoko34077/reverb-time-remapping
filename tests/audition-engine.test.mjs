@@ -19,13 +19,14 @@ function harness({progressive=false}={}){
       },dispose(){this.disposed=true;}};
     bundles.push(bundle);return bundle;
   };
-  const backend={async activate(){},async prepare(settings,{signal}){
+  const outputIntents=[];
+  const backend={updateOutput:value=>outputIntents.push({...value}),async activate(){},async prepare(settings,{signal}){
     if(settings.source.kind==="noise")throw Error("fixture failure");
     if(settings.source.kind==="saw")await new Promise(resolve=>gates.push(resolve));
     if(signal.aborted)throw Error("cancelled");
     return makeBundle(settings);
   },async dispose(){}};
-  return {engine:createAuditionEngine({backend}),routes,bundles,gates};
+  return {engine:createAuditionEngine({backend}),routes,bundles,gates,outputIntents};
 }
 const tick=()=>new Promise(r=>setImmediate(r));
 test("headless actual state ownership, finite mix session reuse and comparison",async()=>{
@@ -125,4 +126,16 @@ test("ordinary IR controls choose the necessary finite strategy atomically",asyn
     assert.equal((await e.reverb.editIR({rate:1})).status,"unsupported");
     assert.equal(e.getState().applied.materials.strategy,"reverse");
   }finally{await e.dispose();}
+});
+
+test("engine disposal mutes the output owner before blocked preparation finishes",async()=>{
+  const {engine:e,gates,outputIntents}=harness();
+  await e.transport.play();
+  const pending=e.materials.selectSource({kind:"saw"});await tick();
+  assert.equal(gates.length,1);
+  assert.equal(outputIntents.at(-1).intent,"playing");
+  const disposed=e.dispose();
+  assert.deepEqual(outputIntents.at(-1),{intent:"stopped",running:false,pending:false});
+  gates.shift()();
+  assert.equal((await pending).status,"superseded");await disposed;
 });

@@ -503,6 +503,9 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function releaseBranches(){active?.player.releaseBranchObservation?.();}
   async function dispose(){
     if(closed)return;invalidateWetScrub();closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
+    // Mute the engine-wide output immediately; pending preparation or
+    // retirement must not keep the physical output playing during disposal.
+    backend.updateOutput?.({intent:"stopped",running:false,pending:false});
     if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
     await pumping;await operations;retire(active?.player,active?.bundle);active=null;listeners.clear();await backend.dispose();
   }

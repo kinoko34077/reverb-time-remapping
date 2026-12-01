@@ -66,8 +66,8 @@ test("B accepts the existing three-minute stereo MP3 as its first source before 
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
     await page.evaluate(async()=>{window.fixtureEngine=(await import("/app-b/main.mjs")).engine;});
-    const sourceFile=await page.$("[data-source-file]");
-    await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
+    const [chooser]=await Promise.all([page.waitForFileChooser(),page.click('[data-action="choose-source"]')]);
+    await chooser.accept([resolve("tests/fixtures/three-minute-stereo-44k.mp3")]);
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
     const before=await page.evaluate(()=>({resumes:resumeCalls,state:fixtureEngine.getState(),series:fixtureEngine.analysis.describe("source")}));
     assert.equal(before.resumes,0);

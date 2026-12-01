@@ -11,7 +11,8 @@ import {createReflectedPCMSource} from "../shared/atf/reflected-pcm-source.mjs";
 // hold the last known age, and before placement use zero-extended pre-roll.
 export const DEFAULT_INTEGRATED_HOP_BUDGET=4096;
 function contributionMapping(h,{lo,hi,boundary}){
-  const mapping=contributionMapping(h,{lo,hi,boundary});
+  const reflected=boundary==="pingpong"?createReflectedPCMSource({channels:h.channels,startFrame:lo,endFrame:hi}):null;
+  const loop={loopEnabled:boundary==="repeat",loopStartFrame:lo,loopEndFrame:hi};
   return {
     map:age=>reflected?reflected.toSourceFrame(age-lo):loopSourcePosition(age,loop),
     audible:age=>boundary!=="zero"||age>=lo&&age<hi
@@ -73,8 +74,7 @@ export function renderIntegratedContinuous(input,ir,clock,{
     hops+=Math.ceil(length/hopFrames)+fftFrames/hopFrames-1;
     if(!Number.isSafeInteger(hops)||hops>maxHops)throw RangeError("Integrated continuous hop budget exceeded");
   }
-  const reflected=boundary==="pingpong"?createReflectedPCMSource({channels:h.channels,startFrame:lo,endFrame:hi}):null;
-  const loop={loopEnabled:boundary==="repeat",loopStartFrame:lo,loopEndFrame:hi};
+  const mapping=contributionMapping(h,{lo,hi,boundary});
   const sum=Array.from({length:nCh},()=>new Float64Array(clock.length));
   const block=Array.from({length:h.channels.length},()=>new Float32Array(128));
   const read=(ch,i)=>h.channels[ch][i];

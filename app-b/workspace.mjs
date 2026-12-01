@@ -10,8 +10,8 @@ export function mountAuditionWorkspace(root,engine){
   root.innerHTML=`<main class="rtr-workspace">
 <header><strong>Reverb Time Remapping</strong><button data-action="detail" aria-expanded="false">詳細</button></header>
 <section class="materials">
-  <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label>ファイル<input data-source-file type="file" accept="audio/*"></label></details>
-  <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label>ファイル<input data-ir-file type="file" accept="audio/*"></label></details>
+  <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label><label>ファイル<input data-source-file type="file" accept="audio/*"></label></details>
+  <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/*"></label></details>
 </section>
 <section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button></div>
 <div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div></div></section>
@@ -19,7 +19,7 @@ export function mountAuditionWorkspace(root,engine){
 <div class="control-row"><button data-action="full-range">全範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
 <div class="control-row" data-time-controls><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step=".01"> ×</label><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>位置 <input data-reference type="number" min="0" step=".001"> s</label></div>
 <div data-ir-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="IR全体波形"></canvas><span data-range hidden></span><i data-position></i><button type="button" data-range-move role="slider" aria-label="IR範囲を幅を保って移動" hidden>↔</button></div>
-<div class="control-row"><button type="button" data-build-overview hidden>全体波形を計算</button><small data-overview-status></small></div>
+<div class="control-row" data-overview-actions hidden><button type="button" data-build-overview hidden>全体波形を計算</button><small data-overview-status></small></div>
 <div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="IR拡大波形"></canvas><span data-edge-a class="edge">開始</span><span data-edge-b class="edge">終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
 <div class="control-row"><button data-action="viewport" aria-pressed="false">表示移動</button><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step=".001" min="0"> s</label><label class="compact">終了 <input data-end type="number" step=".001" min="0"> s</label></div></div>
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
@@ -129,6 +129,16 @@ export function mountAuditionWorkspace(root,engine){
     }finally{measuring=false;}
   }
   const setField=(el,value)=>{if(document.activeElement!==el)el.value=String(value);};
+  function renderGeneratedParameters(){
+    for(const [which,key,name] of [["source","seconds","source-duration"],["source","frequency","source-frequency"],["ir","seconds","ir-duration"]]){
+      const spec=engine.materials.describeParameters(which)?.[key],el=$("[data-"+name+"]");
+      $("[data-"+name+"-row]").hidden=!spec;el.disabled=!spec;
+      if(spec){
+        el.min=spec.min??"";el.max=spec.max??"";
+        setField(el,spec.value);
+      }
+    }
+  }
   function render(next){
     if(dead)return;state=next;
     const a=state.applied,m=state.requested.mix,s=state.requested.materials;
@@ -152,7 +162,7 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-capability]").textContent=wetMode()?(targetMaterial()?.bounded?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない"):s.strategy==="integrated-reference"?"有限スケジュールの事前計算 · 実時間T3は未接続":s.strategy==="reverse"?"逆配置中 · 通常のIR操作は詳細で切替":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
-    setField($("[data-source]"),s.source.kind);setField($("[data-ir]"),s.ir.kind);setField($("[data-strategy]"),s.strategy);
+    setField($("[data-source]"),s.source.kind);setField($("[data-ir]"),s.ir.kind);setField($("[data-strategy]"),s.strategy);renderGeneratedParameters();
     setField($("[data-placement]"),1000*s.placement.frames/s.placement.sampleRate);setField($("[data-solo]"),m.solo);setField($("[data-calibration]"),m.calibration);
     action("t3-reference").disabled=!caps.integratedReference||m.calibration!=="natural";
     $("[data-calibration]").disabled=s.strategy==="integrated-reference"||wetRequested;
@@ -191,6 +201,18 @@ export function mountAuditionWorkspace(root,engine){
   };
   action("viewport").onclick=()=>{viewOnly=!viewOnly;action("viewport").setAttribute("aria-pressed",String(viewOnly));irWave.refresh();};
   action("detail").onclick=()=>{const p=$(".experiment");p.hidden=!p.hidden;action("detail").setAttribute("aria-expanded",String(!p.hidden));};
+  for(const [which,key,name] of [["source","seconds","source-duration"],["source","frequency","source-frequency"],["ir","seconds","ir-duration"]]){
+    const el=$("[data-"+name+"]");
+    el.onchange=()=>{
+      const v=el.valueAsNumber,spec=engine.materials.describeParameters(which)?.[key];
+      if(!spec||!Number.isFinite(v)||v<(spec.min??-Infinity)||v>(spec.max??Infinity)||v<=(spec.minExclusive??-Infinity)||v>=(spec.maxExclusive??Infinity)){
+        if(spec)el.value=String(spec.value);
+        $("[data-status]").textContent="生成素材の値が範囲外";return;
+      }
+      const set=which==="source"?engine.materials.setSourceParams:engine.materials.setIRParams;
+      void call(set({[key]:v}));
+    };
+  }
   $("[data-source]").onchange=e=>call(engine.materials.selectSource({kind:e.target.value}));
   $("[data-ir]").onchange=e=>call(engine.materials.selectIR({kind:e.target.value}));
   $("[data-source-file]").onchange=e=>{if(e.target.files[0])call(engine.materials.selectSource({file:e.target.files[0]}));e.target.value="";};

@@ -50,7 +50,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
         source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
-      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),integrated:p?.integrated??null,excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
   }
   function publish(){
@@ -93,10 +93,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const previous=active,priorPosition=previous?.player.state.position??0;
         const sameSource=previous&&sameMaterial(previous.settings.source,job.settings.source);
         const time=sameSource?previous.bundle.timeline.timeAtFrame(priorPosition):bundle.timeline.timeAtFrame(0);
-        const frame=intent==="stopped"?0:bundle.timeline.clampFrame(bundle.timeline.frameAtTime(time));
+        const frame=intent==="stopped"||bundle.integratedLive?0:bundle.timeline.clampFrame(bundle.timeline.frameAtTime(time));
         const gate=sameSource?previous?.player.state.excitation:null;
         if(gate){
-          const accepted=player.setExcitation?.(gate.enabled,{diverged:gate.diverged});
+          const accepted=await player.setExcitation?.(gate.enabled,{diverged:gate.diverged});
           if(!accepted&&!gate.enabled)throw Error("入力停止中は現在入力へのIR経路が必要です。入力再開後に切り替えてください");
         }
         await player.seek(frame);
@@ -162,7 +162,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const allowed=which==="source"?SOURCE_TYPES:IR_TYPES;
     if(!d||(!d.file&&!allowed.includes(d.kind))||d.params&&typeof d.params!=="object")
       return rejected("invalid material descriptor");
-    return updateSettings({[which]:cloneDescriptor(d),...(requested.strategy==="integrated-reference"?{strategy:"normal",contribution:null}:{}),...(which==="ir"?{range:null,spectral:{...requested.spectral,reference:null,outputFrames:null}}:{})});
+    return updateSettings({[which]:cloneDescriptor(d),...(["integrated-reference","integrated-live"].includes(requested.strategy)?{strategy:"normal",contribution:null}:{}),...(which==="ir"?{range:null,spectral:{...requested.spectral,reference:null,outputFrames:null}}:{})});
   }
   function updateParams(which,patch){
     if(!patch||typeof patch!=="object")return rejected("invalid material parameters");
@@ -186,7 +186,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       if(epoch!==intentEpoch)return;
       if(!active)return;
       if(value==="playing"){await backend.activate();if(epoch===intentEpoch&&!await active.player.play())throw Error("playback rejected");}
-      else if(value==="stopped")await active.player.stop();
+      else if(value==="stopped"){await active.player.stop();if(active.bundle.integratedLive)error=null;}
       else await active.player.pause();
     });
   }
@@ -199,6 +199,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     else if(position.domain==="source"&&position.sampleRate===source.sampleRate&&position.frame<=source.frames)
       frame=t.clampFrame(t.frameAtTime(position.frame/source.sampleRate));
     else return rejected("seek coordinate does not match applied source or comparison");
+    if(owner.bundle.integratedLive)return unsupported("T3 source seek would discard actual history; use Stop to reset");
     invalidateWetScrub();
     return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");if(owner.bundle.independentWet&&position.domain==="source")await owner.player.configureAxis("source",{frame});else await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
@@ -244,6 +245,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     return spectralPatch({reference:p.frame});
   }
   function setRange(p){
+    if(requested.strategy==="integrated-live"){
+      const owner=active,v=owner.player.state.integrated;
+      if(!v||owner.settings!==requested||Object.keys(patch).some(k=>!["rate","freeze"].includes(k))||Object.hasOwn(patch,"rate")&&Object.hasOwn(patch,"freeze"))return unsupported("T3 live currently supports age rate and freeze only");
+      let rate;try{rate=Object.hasOwn(patch,"freeze")?(typeof patch.freeze==="boolean"?(patch.freeze?0:v.lastNonzero):(()=>{throw Error("invalid freeze")})()):validatePlaybackSpeed(patch.rate);}catch(error){return rejected(error.message);}
+      return command(async()=>{if(active!==owner)throw Error("T3 route changed");await owner.player.setIntegratedRate(rate);++revision;error=null;});
+    }
     if(isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference")return unsupported("select the IR target first");
     if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>active.bundle.ir.frames)return rejected("invalid IR range");
     const sp=requested.spectral,reference=sp.reference;
@@ -318,16 +325,23 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     }catch(e){return rejected(e.message);}
   }
   function setStrategy(strategy){
+    if(strategy==="integrated-live"){
+      if(!active||active.bundle.progressive||requested.placement.frames!==0||mix.calibration!=="natural")return rejected("T3 live requires finite sparse input, zero placement and natural Mix");
+      if(requested.strategy===strategy&&active.settings===requested)return Promise.resolve(receipt(nextId(),"accepted"));
+      const irReturnStrategy=["integrated-live","integrated-reference"].includes(requested.strategy)||isWetStrategy(requested.strategy)?requested.irReturnStrategy:requested.strategy;
+      return updateSettings({strategy,contribution:null,irReturnStrategy});
+    }
     if(!["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"].includes(strategy))return unsupported("strategy pending");
     if(isWetStrategy(strategy)&&mix.calibration!=="natural")return rejected("independent Wet time uses natural Mix");
     if(isWetStrategy(strategy)&&active?.bundle.progressive&&active.settings.source===requested.source&&requested.placement.frames/requested.placement.sampleRate>60)return unsupported("constructed Wet delay exceeds the shared reader capability");
     const irReturnStrategy=isWetStrategy(strategy)?
-      (isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference"?requested.irReturnStrategy:requested.strategy):strategy;
+      (isWetStrategy(requested.strategy)||["integrated-reference","integrated-live"].includes(requested.strategy)?requested.irReturnStrategy:requested.strategy):strategy;
     return updateSettings({strategy,contribution:null,irReturnStrategy});
   }
   function setTarget(target){
     if(target==="wet")return isWetStrategy(requested.strategy)?Promise.resolve(receipt(nextId(),"accepted")):setStrategy("wet-spectral");
-    if(target==="ir")return isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference"?setStrategy(requested.irReturnStrategy??"normal"):Promise.resolve(receipt(nextId(),"accepted"));
+    if(target==="contribution")return setStrategy("integrated-live");
+    if(target==="ir")return isWetStrategy(requested.strategy)||["integrated-reference","integrated-live"].includes(requested.strategy)?setStrategy(requested.irReturnStrategy??"normal"):Promise.resolve(receipt(nextId(),"accepted"));
     return unsupported("target pending");
   }
   function editWet(patch){
@@ -469,19 +483,20 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const owner=active;
     if(!owner?.player.state.excitation||typeof owner.player.setExcitation!=="function")return unsupported("live input route unavailable");
     return command(async()=>{
-      if(active!==owner||!owner.player.setExcitation(enabled))throw Error("excitation route changed");
+      if(active!==owner||!await owner.player.setExcitation(enabled))throw Error("excitation route changed");
       ++revision;error=null;
     });
   }
   function capabilities(){return Object.freeze({
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
     sourceSpeed:sourceTimeAvailable(),excitation:!!active?.player.state.excitation,sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
-    integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
+    integrated:!!active?.bundle.integratedLive&&active.settings===requested,integratedAvailable:!!active&&!active.bundle.progressive&&requested.placement.frames===0&&mix.calibration==="natural",integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference","integrated-live"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
     ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
   function save(slot){
+    if(active?.bundle.integratedLive)return unsupported("T3 live history cannot be saved in an A/B settings slot");
     if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
     slots.set(slot,{settings:active.settings,mix:{...active.mix},wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null});return Promise.resolve(receipt(nextId(),"accepted"));
   }
@@ -537,7 +552,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setExcitation}),
     reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
       setContributionReference,
-      setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
+      setPlacement:p=>requested.strategy==="integrated-live"&&p?.frames!==0?unsupported("T3 live placement requires zero"):Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
       editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?setRate(on?0:requested.spectral.lastNonzero):rejected("invalid freeze state"),
       setReference,setBoundary,setExperiment:patch=>{
         if(!patch||Object.keys(patch).some(k=>!["outputFrames","fftFrames","hopFrames","phaseLock"].includes(k)))return rejected("invalid experiment patch");
@@ -550,7 +565,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setBypass:v=>typeof v==="boolean"?updateMix({bypass:v}):rejected("invalid bypass"),
       setSolo:v=>["mix","dry","wet"].includes(v)?updateMix({solo:v}):rejected("invalid solo"),
       setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
-      setCalibration:v=>["natural","compensated"].includes(v)?(requested.strategy==="integrated-reference"||isWetStrategy(requested.strategy))&&v!=="natural"?unsupported("selected reference supports natural Mix only"):updateMix({calibration:v}):rejected("invalid calibration"),
+      setCalibration:v=>["natural","compensated"].includes(v)?(["integrated-reference","integrated-live"].includes(requested.strategy)||isWetStrategy(requested.strategy))&&v!=="natural"?unsupported("selected reference supports natural Mix only"):updateMix({calibration:v}):rejected("invalid calibration"),
       setProtection:()=>unsupported("fixed safety boundary")}),
     analysis:Object.freeze({describe,readOutput,readBranches,releaseBranches,readWave:r=>analysis(r.series,r,false),
       readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),

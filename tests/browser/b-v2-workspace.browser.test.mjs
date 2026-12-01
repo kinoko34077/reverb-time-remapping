@@ -121,6 +121,22 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
       return {frame,hz,time:Number(d.measureTime),db:Number(d.measureDb),expected:r.data.db[Math.round(hz/r.data.binHz)],rate:r.data.sampleRate};
     });
     assert.ok(Number.isFinite(measured.hz)&&measured.hz>0);assert.equal(measured.db,measured.expected);assert.equal(measured.time,measured.frame/measured.rate);
+    // Existing measurement remains independent. The original requirement
+    // also allows direct time edits on the same actual spectrogram.
+    await page.select("[data-spectrogram-series]","ir");
+    await page.select("[data-spectrogram-operation]","position");
+    const sg=await page.$("[data-spectrogram]");
+    await sg.evaluate(el=>el.scrollIntoView({block:"center"}));
+    const sgBox=await sg.boundingBox(),left=sgBox.x+36,width=sgBox.width-44,y=sgBox.y+50;
+    await page.mouse.click(left+width*.25,y);
+    await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().applied.spectral.startFrame-960)<40,{timeout:30000});
+    await page.select("[data-spectrogram-operation]","range");
+    await page.mouse.move(left+width*.2,y);await page.mouse.down();
+    await page.mouse.move(left+width*.6,y,{steps:4});await page.mouse.up();
+    await page.waitForFunction(()=>{const r=fixtureEngine.getState().applied.irRange;return Math.abs(r.start-768)<40&&Math.abs(r.end-2304)<40;},{timeout:30000});
+    await page.select("[data-spectrogram-series]","reconstructed-ir");
+    assert.equal(await page.$eval("[data-spectrogram-operation]",el=>el.value),"measure");
+    assert.equal(await page.$eval('[data-spectrogram-operation] [value="position"]',el=>el.disabled),true);
     await page.$eval(".spectrogram",e=>e.open=false);
     const before=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
     await page.click('[data-action="detail"]');assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),before);

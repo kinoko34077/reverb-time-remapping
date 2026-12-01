@@ -21,7 +21,7 @@ export function createIRSpectralWorker({WorkerCtor=globalThis.Worker}={}){
     const fail=event=>{if(worker===next)reset(Error(event.message||"IR再合成Workerに失敗しました"));};
     next.onerror=fail;next.onmessageerror=fail;
   }
-  function render(ir,settings){
+  function render(ir,settings,input=null){
     if(pending)return Promise.reject(Error("IR再合成は既に計算中です"));
     try{ensure();}catch(error){return Promise.reject(error);}
     return new Promise((resolve,reject)=>{
@@ -29,10 +29,10 @@ export function createIRSpectralWorker({WorkerCtor=globalThis.Worker}={}){
       const timer=setTimeout(()=>reset(Error("IR再合成Workerの応答がありません")),60000);
       pending={id:request,resolve,reject,timer};
       try{
-        worker.postMessage({id:request,settings,...(source===ir?{}:{source:ir})});
+        worker.postMessage({id:request,settings,...(input?{operation:"contribution-reference",input}:{}),...(source===ir?{}:{source:ir})});
         source=ir;
       }catch(error){reset(error);}
     });
   }
-  return {render,cancel:()=>reset(),dispose(){disposed=true;reset();}};
+  return {render,renderContribution:(ir,input,settings)=>render(ir,settings,input),cancel:()=>reset(),dispose(){disposed=true;reset();}};
 }

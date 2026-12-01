@@ -293,7 +293,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
           report({event,axes:event.axes,calibration:event.calibration});
         }else if(event.type==="fatal-error"){if(!event.axis)running=false;report({error:event.message,event});}
       };
-      next=scrub?await createScrubPair({ctx,dry:signal,wet:scrub.wet,mode:scrub.mode,mix:scrub.mix,solo:scrub.solo,calibration:scrub.calibration,onEvent,
+      next=scrub?await createScrubPair({ctx,dry:signal,wet:scrub.wet,mode:scrub.mode,mix:scrub.mix,solo:scrub.solo,calibration:scrub.calibration,sourceProcessingMode:scrub.sourceProcessingMode,onEvent,
         positions:{source:{frame:initial,...positions.source},wet:{frame:initial,...positions.wet}}}):
         await createBridge({ctx,source:reader,sourceChannels:signal.channels,sourceSampleRate:signal.sampleRate,
           sourceFrames:reader?signal.sourceFrames:undefined,startFrame:initial,processingMode:"raw",onEvent});

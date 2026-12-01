@@ -195,6 +195,37 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.click('[data-action="recall-a"]');
     await page.waitForFunction(()=>fixtureEngine.getState().transport.wet?.speed===0&&fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    // Source speed and repeat are independent of constructed Wet time.
+    await page.select("[data-solo]","dry");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="dry");
+    await page.waitForFunction(()=>!document.querySelector("[data-source-controls]").hidden);
+    const sourceBefore=await page.evaluate(()=>({revision:fixtureEngine.analysis.describe("wet").seriesRevision,wet:fixtureEngine.getState().transport.wet.frame}));
+    await page.$eval("[data-source-start]",e=>{e.value=".2";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.start===9600);
+    await page.$eval("[data-source-end]",e=>{e.value=".4";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.end===19200);
+    await page.select("[data-source-boundary]","repeat");
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.boundary==="repeat");
+    await page.$eval("[data-source-speed]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.speed===.5);
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>{const s=fixtureEngine.getState().transport;return s.running&&s.source.frame>=9600&&s.source.frame<19200;});
+    await page.evaluate(()=>new Promise(r=>setTimeout(r,120)));
+    const sourcePitch=await page.evaluate(()=>{
+      const r=fixtureEngine.analysis.readOutput({spectrum:true}),d=r.data?.spectrum,s=fixtureEngine.getState().transport;
+      return {carrier:d?.db[Math.round(440/d.binHz)],octave:d?.db[Math.round(220/d.binHz)],rms:r.data?.levels,source:s.source,wet:s.wet.frame,revision:fixtureEngine.analysis.describe("wet").seriesRevision};
+    });
+    assert.ok(sourcePitch.carrier>sourcePitch.octave+10&&sourcePitch.rms.some(c=>c.rms>.01),JSON.stringify(sourcePitch));
+    assert.equal(sourcePitch.wet,sourceBefore.wet);assert.equal(sourcePitch.revision,sourceBefore.revision);
+    await page.$eval("[data-source-speed]",e=>{e.value="0";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source.speed===0);
+    const fixedSource=await page.evaluate(()=>fixtureEngine.getState().transport.source.frame);
+    await page.evaluate(()=>new Promise(r=>setTimeout(r,120)));
+    const heldSource=await page.evaluate(()=>({frame:fixtureEngine.getState().transport.source.frame,levels:fixtureEngine.analysis.readOutput().data.levels}));
+    assert.equal(heldSource.frame,fixedSource);assert.ok(heldSource.levels.some(c=>c.rms>.01),JSON.stringify(heldSource));
+    await page.click('[data-action="pause"]');await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
+    await page.click('[data-action="source-unit"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.source.speed===1);
+    await page.select("[data-source-boundary]","zero");await page.waitForFunction(()=>fixtureEngine.getState().transport.source.boundary==="zero");
     await page.select("[data-reverb-target]","ir");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-spectral",{timeout:30000});
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);

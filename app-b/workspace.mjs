@@ -15,6 +15,10 @@ export function mountAuditionWorkspace(root,engine){
   <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/*"></label></details>
 </section>
 <section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button></div>
+<div class="control-row" data-source-controls hidden>
+<label>原音速度 <input data-source-speed type="number" step="any" inputmode="decimal" aria-label="原音速度"> ×</label>
+<button type="button" data-action="source-unit">1×</button><label>原音反復 <select data-source-boundary><option value="zero">なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
+<label>開始 <input data-source-start type="number" min="0" step="any" inputmode="decimal"> s</label><label>終了 <input data-source-end type="number" min="0" step="any" inputmode="decimal"> s</label></div>
 <div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div>
 <details data-source-detail><summary>原音拡大波形</summary><div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="原音拡大波形"></canvas><span data-edge-a class="edge" hidden></span><span data-edge-b class="edge" hidden></span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
 <div class="control-row"><button data-zoom-out aria-label="原音縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="原音拡大">＋</button><button data-action="source-here">再生位置へ</button><button data-action="source-view" aria-pressed="false">表示移動</button></div></details></div></section>
@@ -217,7 +221,14 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-output-route]").title=route?.reason??"";
     action("play").setAttribute("aria-pressed",String(state.transport.running));action("bypass").setAttribute("aria-pressed",String(m.bypass));
     const spectral=s.strategy==="ir-spectral";
-    const caps=engine.capabilities(),limit=caps.rateLimit;
+    const caps=engine.capabilities(),limit=caps.rateLimit,sourceAxis=state.transport.source;
+    $("[data-source-controls]").hidden=!caps.sourceSpeed;
+    if(sourceAxis&&caps.sourceSpeed){
+      $("[data-source-speed]").min=-limit;$("[data-source-speed]").max=limit;
+      setField($("[data-source-speed]"),sourceAxis.speed);setField($("[data-source-boundary]"),sourceAxis.boundary);
+      setField($("[data-source-start]"),frameSeconds(sourceAxis.start,sourceAxis.sampleRate));
+      setField($("[data-source-end]"),frameSeconds(sourceAxis.end,sourceAxis.sampleRate));
+    }
     for(const name of ["full-range","reverse","freeze","forward","unit-rate"])action(name).disabled=!editable();
     for(const name of ["rate","boundary","reference"])$("[data-"+name+"]").disabled=!editable();
     for(const el of root.querySelectorAll("[data-digit-for]"))el.disabled=!editable()||(["start","end"].includes(el.dataset.digitFor)&&!currentRange());
@@ -253,7 +264,15 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-ir-wave] [data-detail]").setAttribute("aria-label",name==="wet"?"合成済みWet拡大波形":"IR拡大波形");
     sourceWave.refresh();irWave.refresh();updateSpectrogram();updateComparisonWave();
   }
-  const handlers={play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
+  const editSourceLoop=()=>{
+    const a=state.transport.source;if(!a)return;
+    void call(engine.transport.setLoop({domain:"source",sampleRate:a.sampleRate,
+      start:Math.round($("[data-source-start]").valueAsNumber*a.sampleRate),end:Math.round($("[data-source-end]").valueAsNumber*a.sampleRate),
+      boundary:$("[data-source-boundary]").value})).then(()=>render(engine.getState()));
+  };
+  $("[data-source-speed]").onchange=()=>void call(engine.transport.setSpeed($("[data-source-speed]").valueAsNumber)).then(()=>render(engine.getState()));
+  for(const name of ["boundary","start","end"])$("[data-source-"+name+"]").onchange=editSourceLoop;
+  const handlers={"source-unit":()=>engine.transport.setSpeed(1),play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
     bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),
     "full-range":()=>{const m=targetMaterial();return editTarget({range:{axis:targetAxis(),start:0,end:m.frames,sampleRate:m.sampleRate}});},
     reverse:()=>editTarget({rate:-Math.abs(lastRate())}),

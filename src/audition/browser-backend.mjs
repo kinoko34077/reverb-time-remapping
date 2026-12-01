@@ -220,7 +220,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           const player=createPreviewPlayer(ctx,{onState,outputDestination:bus});
           try{
             player.setVolume(mix.gain);
-            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:wetSignal,mode,mix:mix.wet,solo,calibration:"natural"}}:{})}))
+            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:wetSignal,mode,mix:mix.wet,solo,calibration:"natural",sourceProcessingMode:"pv"}}:{})}))
               throw Error("audio route was not accepted");
             return player;
           }catch(e){player.dispose();throw e;}

@@ -37,13 +37,20 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   const nextId=()=>++sequence;
   const unsupported=reason=>Promise.resolve(receipt(nextId(),"unsupported",reason));
   const rejected=reason=>Promise.resolve(receipt(nextId(),"rejected",reason));
+  function sourceAxis(owner=active){
+    const a=owner?.player.state.axes?.source,t=owner?.bundle.timeline,s=owner?.bundle.source;
+    if(!a||!t||!s||!owner.bundle.independentWet)return null;
+    const toSource=frame=>Math.max(0,Math.min(s.frames,Math.round(t.timeAtFrame(frame)*s.sampleRate)));
+    return {domain:"source",sampleRate:s.sampleRate,frames:s.frames,frame:toSource(a.frame),speed:a.speed,repeat:a.repeat,
+      start:toSource(a.rangeStartFrame),end:toSource(a.rangeEndFrame),boundary:a.repeat?a.loopStyle:"zero",returning:!!a.returning};
+  }
   function getState(){
     const t=active?.bundle.timeline,p=active?.player.state;
     return Object.freeze({requested:{materials:settingsView(requested),mix:{...mix}},
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
         source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
-      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
   }
   function publish(){
@@ -92,6 +99,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const sameWet=previous?.bundle.independentWet&&bundle.independentWet&&sameSource&&previous.settings.ir===job.settings.ir&&previous.bundle.timeline.start===bundle.timeline.start&&previous.bundle.timeline.length===bundle.timeline.length&&previous.bundle.timeline.sampleRate===bundle.timeline.sampleRate;
         const restore=bundle.independentWet?(job.wetRestore??(sameWet&&previousWet?{...wetConfig(previousWet),frame:Math.round(previousWet.frame),lastNonzero:previous.wetLastRate}:null)):null;
         if(restore){const {lastNonzero,...config}=restore;await player.configureAxis("wet",config);}
+        const sourceBefore=previous?.player.state.axes?.source;
+        if(sameWet&&sourceBefore){
+          await player.configureAxis("source",{...wetConfig(sourceBefore),frame:intent==="stopped"?frame:Math.round(sourceBefore.frame),returning:!!sourceBefore.returning});
+        }
         if(stale(job))return receipt(job.id,"superseded");
         // Old audio remains active until the candidate is prepared/seeked.
         // The existing player owns the audio safety graph. This first
@@ -417,9 +428,40 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     }).then(job.resolve,err=>job.resolve(receipt(job.id,"failed",String(err?.message??err))))
       .finally(()=>{scrubPumping=false;pumpWetScrub();});
   }
+  function sourceTimeAvailable(){return !!active?.bundle.independentWet&&active.settings===requested&&!!sourceAxis();}
+  function editSourceTime(patch){
+    if(!sourceTimeAvailable())return unsupported("source time control requires an independent source route");
+    const owner=active,axis=sourceAxis(owner),t=owner.bundle.timeline,config={};
+    const toComparison=frame=>t.clampFrame(t.frameAtTime(frame/axis.sampleRate));
+    try{
+      if(Object.hasOwn(patch,"speed")){
+        config.speed=validatePlaybackSpeed(patch.speed);
+        // The signed comparison may contain leading/tail silence. Freeze or
+        // reverse from a source boundary must select actual source PCM.
+        const local=owner.player.state.axes.source.frame,lo=toComparison(0),hi=toComparison(axis.frames);
+        if(config.speed<=0&&(local<lo||local>=hi))config.frame=Math.max(lo,Math.min(hi-1,Math.round(local)));
+      }
+      if(Object.hasOwn(patch,"loop")){
+        const p=patch.loop;
+        if(!p||p.domain!=="source"||p.sampleRate!==axis.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||
+           p.start<0||p.end<=p.start||p.end>axis.frames||!["zero","repeat","pingpong"].includes(p.boundary))return rejected("invalid source loop coordinate");
+        config.rangeStartFrame=toComparison(p.start);config.rangeEndFrame=toComparison(p.end);
+        if(config.rangeStartFrame>=config.rangeEndFrame)return rejected("source loop below processing resolution");
+        config.repeat=p.boundary!=="zero";config.loopStyle=p.boundary==="pingpong"?"pingpong":"repeat";
+      }
+    }catch(error){return rejected(error.message);}
+    invalidateWetScrub();
+    return command(async()=>{
+      if(active!==owner||requested!==owner.settings)throw Error("source axis revision changed");
+      const result=await owner.player.configureAxis("source",config);
+      if(result?.stale)throw Error("source time edit superseded");
+      if(intent==="stopped")intent="paused";
+      ++revision;error=null;
+    });
+  }
   function capabilities(){return Object.freeze({
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
-    sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
+    sourceSpeed:sourceTimeAvailable(),excitation:false,sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
     ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
@@ -474,7 +516,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     materials:Object.freeze({describeParameters:which=>describeGeneratedParameters(which,requested[which]),selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
-      setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),
+      setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
       setExcitation:()=>unsupported("independent excitation pending")}),
     reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
       setContributionReference,

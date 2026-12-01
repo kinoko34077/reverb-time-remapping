@@ -123,6 +123,9 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       if(!metadata)return;
       finishMove(false);reader=null;metadata=null;revision=-1;seriesName=null;work=null;dragRange=null;onRangeCancel();
       editor?.setSource(null,48000);
+      const detailCanvas=root.querySelector("[data-detail]");
+      if(detailCanvas){detailCanvas.getContext("2d").clearRect(0,0,detailCanvas.width,detailCanvas.height);delete detailCanvas.dataset.spanFrames;detailCanvas.removeAttribute("aria-valuenow");detailCanvas.removeAttribute("aria-valuemax");detailCanvas.removeAttribute("aria-valuetext");}
+      canvas.removeAttribute("aria-valuenow");canvas.removeAttribute("aria-valuemax");
       if(overviewAction)overviewAction.hidden=true;
       if(overviewActions)overviewActions.hidden=true;
       canvas.getContext("2d").clearRect(0,0,canvas.width,canvas.height);canvas.dataset.ready="0";

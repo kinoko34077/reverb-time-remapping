@@ -53,7 +53,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
         if(edge&&current&&metadata&&gestureRevision===revision&&!multi&&!getViewOnly()){
           dragRange=onRangeDraft(edge,frame,current);return {a:dragRange.start,b:dragRange.end,enabled:true};
         }
-        return current?{a:current.start,b:current.end,enabled:!getViewOnly()}:{a:-1,b:(metadata?.frames??1)+1,enabled:false};
+        return current?{a:current.start,b:current.end,enabled:!getViewOnly()}:{a:-(metadata?.frames??1),b:2*(metadata?.frames??1),enabled:false};
       }});
     detailCanvas.addEventListener("pointerdown",e=>{
       if(e.pointerType==="mouse"&&e.button!==0)return;

@@ -65,6 +65,51 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.$eval(".spectrogram",e=>e.open=false);
     const before=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
     await page.click('[data-action="detail"]');assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),before);
+    // A distinct T3 finite experiment: new excitation stops while prior
+    // contribution age is held; its actual carrier continues in Wet output.
+    await page.evaluate(()=>{
+      const old=AudioContext.prototype.createWaveShaper;
+      AudioContext.prototype.createWaveShaper=function(){
+        const node=old.call(this),tap=this.createAnalyser();tap.fftSize=1024;node.connect(tap);
+        window.t3Tap=tap;return node;
+      };
+    });
+    await page.select("[data-source]","impulse");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="impulse",{timeout:30000});
+    await page.$eval(".contribution-experiment",e=>e.open=true);
+    await page.evaluate(()=>{
+      for(const [name,value] of Object.entries({"hold-start":.02,"hold-end":.35,excitation:.01,output:.5,resume:1}))
+        document.querySelector("[data-t3-"+name+"]").value=String(value);
+    });
+    await page.click('[data-action="t3-reference"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="integrated-reference",{timeout:30000});
+    const t3=await page.evaluate(async()=>{
+      const state=fixtureEngine.getState(),c=state.applied.contribution;
+      const dry=await fixtureEngine.analysis.readWave({series:"dry",start:6000,frames:2048});
+      const wet=await fixtureEngine.analysis.readWave({series:"wet",start:6000,frames:2048});
+      if(dry.status!=="accepted"||wet.status!=="accepted")throw Error("T3 PCM unavailable");
+      const a=wet.data.channels[0],mean=a.reduce((s,v)=>s+v,0)/a.length;
+      return {c,drySilent:dry.data.channels.every(c=>c.every(v=>v===0)),
+        wetVariance:a.reduce((s,v)=>s+(v-mean)**2,0)/a.length,
+        length:state.applied.timeline.length,live:fixtureEngine.capabilities().integrated};
+    });
+    assert.equal(t3.c.history.excitations,1);assert.equal(t3.length,24000);assert.equal(t3.drySilent,true);
+    assert.ok(t3.wetVariance>1e-8,JSON.stringify(t3));assert.equal(t3.live,false);
+    await page.select("[data-solo]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="wet",{timeout:30000});
+    await page.click('[data-action="stop"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame>=6000&&fixtureEngine.getState().transport.running,{timeout:30000});
+    const heard=await page.evaluate(()=>{
+      const a=new Float32Array(t3Tap.fftSize);t3Tap.getFloatTimeDomainData(a);
+      return {rms:Math.sqrt(a.reduce((s,v)=>s+v*v,0)/a.length),peak:Math.max(...a.map(Math.abs))};
+    });
+    assert.ok(heard.rms>1e-4&&heard.peak<=.901,JSON.stringify(heard));
+    await page.click('[data-action="stop"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    await page.select("[data-strategy]","normal");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="normal",{timeout:30000});
     for(const [width,height] of [[390,844],[1280,800],[844,390]]){
       await page.setViewport({width,height});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     }

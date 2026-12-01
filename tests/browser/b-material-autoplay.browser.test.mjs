@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
+import {resolve} from "node:path";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
 
@@ -42,6 +43,48 @@ test("B can apply actual source and IR files before Play under normal autoplay p
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>fixtureEngine.getState().transport.running&&fixtureEngine.getState().transport.position.frame>4096,{timeout:30000});
     await page.waitForFunction(()=>{const r=fixtureEngine.analysis.readOutput();return r.status==="accepted"&&r.data.levels.some(c=>c.rms>.001);},{timeout:30000});
+    assert.deepEqual(errors,[]);
+  }finally{await cleanupTestProcesses(browser,[server]);}
+});
+
+test("B accepts the existing three-minute stereo MP3 as its first source before explicit Play",async()=>{
+  const port=18804,server=spawn(process.env.PYTHON_BIN||"python3",["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
+  let browser;
+  try{
+    browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--mute-audio"]});
+    const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+    await page.evaluateOnNewDocument(()=>{
+      window.resumeCalls=0;window.playClicked=false;
+      document.addEventListener("click",e=>{if(e.target.closest('[data-action="play"]'))window.playClicked=true;},true);
+      const resume=AudioContext.prototype.resume;
+      AudioContext.prototype.resume=function(){
+        window.resumeCalls++;
+        if(!window.playClicked)throw Error("resume before explicit Play");
+        return resume.call(this);
+      };
+    });
+    let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
+    assert.ok(ready);
+    await page.evaluate(async()=>{window.fixtureEngine=(await import("/app-b/main.mjs")).engine;});
+    const sourceFile=await page.$("[data-source-file]");
+    await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
+    const before=await page.evaluate(()=>({resumes:resumeCalls,state:fixtureEngine.getState(),series:fixtureEngine.analysis.describe("source")}));
+    assert.equal(before.resumes,0);
+    assert.equal(before.state.transport.running,false);
+    assert.equal(before.series.channels,2);
+    assert.equal(before.series.sampleRate,44100);
+    assert.ok(before.series.frames>=179.5*44100&&before.series.frames<181*44100);
+    assert.ok(before.state.applied.timeline.length>=before.series.frames);
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.running&&fixtureEngine.getState().transport.position.frame>4096,{timeout:30000});
+    await page.waitForFunction(()=>{const r=fixtureEngine.analysis.readOutput();return r.status==="accepted"&&r.data.levels.some(c=>c.rms>.001);},{timeout:30000});
+    const seek=await page.evaluate(()=>fixtureEngine.transport.seek({domain:"source",frame:170*44100,sampleRate:44100}));
+    assert.equal(seek.status,"accepted");
+    await page.waitForFunction(()=>{
+      const s=fixtureEngine.getState(),r=fixtureEngine.analysis.readOutput();
+      return s.transport.running&&s.transport.position.frame>=170*44100&&r.status==="accepted"&&r.data.levels.some(c=>c.rms>.001);
+    },{timeout:30000});
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

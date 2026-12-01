@@ -15,7 +15,7 @@ export function mountAuditionWorkspace(root,engine){
   <div class="material-picker"><strong>IR <span data-ir-name>—</span></strong><button type="button" data-action="choose-ir" aria-label="IRファイルを選択">ファイルを選択</button><input data-ir-file type="file" hidden accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"><label>IR<select data-ir><option value="" disabled>ファイル素材</option><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><details data-ir-params><summary>生成設定</summary><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label></details></div>
   <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></div>
 </section>
-<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
+<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">共通位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
 <label>原音速度 <input data-source-speed type="number" step="any" inputmode="decimal" aria-label="原音速度"> ×</label>
 <button type="button" data-action="source-unit">1×</button><label>原音反復 <select data-source-boundary><option value="zero">なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
@@ -25,7 +25,7 @@ export function mountAuditionWorkspace(root,engine){
 <div class="control-row"><button data-zoom-out aria-label="原音縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="原音拡大">＋</button><button data-action="source-here">再生位置へ</button><button data-action="source-view" aria-pressed="false">表示移動</button></div></details></div></section>
 <section class="reverb"><div class="control-row"><strong>残響時間</strong><label>対象 <select data-reverb-target aria-label="残響操作対象"><option value="ir">IR</option><option value="wet">合成済みWet</option><option value="contribution" disabled>発生済み寄与</option></select></label><span class="grow"></span><output data-target>現在入力へのIR</output></div>
 <div class="control-row"><button data-action="full-range">全範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
-<div class="control-row" data-time-controls><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step="any"> ×</label><button data-digit-for="rate" type="button" aria-label="速度の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>位置 <input data-reference type="number" min="0" step="any"> s</label><button data-digit-for="reference" type="button" aria-label="位置の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button></div>
+<div class="control-row" data-time-controls><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step="any"> ×</label><button data-digit-for="rate" type="button" aria-label="速度の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>残響参照 <input data-reference type="number" min="0" step="any"> s</label><button data-digit-for="reference" type="button" aria-label="位置の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button></div>
 <div data-ir-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="IR全体波形"></canvas><span data-range hidden></span><i data-position></i><button type="button" data-range-move role="slider" aria-label="IR範囲を幅を保って移動" hidden>↔</button></div>
 <div class="control-row" data-overview-actions hidden><button type="button" data-build-overview hidden>全体波形を計算</button><small data-overview-status></small></div>
 <div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="IR拡大波形"></canvas><span data-edge-a class="edge">開始</span><span data-edge-b class="edge">終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
@@ -61,10 +61,7 @@ export function mountAuditionWorkspace(root,engine){
   const sourceFrame=()=>{const p=state.transport.position,t=state.applied?.timeline,s=state.applied?.source;
     return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
   // Normal transport is a shared comparison coordinate, not a source-only edit.
-  const seekCommon=p=>{const t=state.applied?.timeline;if(!t)return;
-    const frame=p.domain==="source"?Math.round(p.frame/p.sampleRate*t.sampleRate)-t.start:p.frame;
-    if(p.domain!=="source"&&(p.domain!=="comparison"||p.sampleRate!==t.sampleRate))return;
-    return call(engine.transport.seek({domain:"comparison",sampleRate:t.sampleRate,frame:Math.max(0,Math.min(t.length,frame))}));};
+  const seekCommon=p=>call(engine.transport.seekCommon(p));
   const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly,onSeek:seekCommon});
   const comparisonName=()=>$("[data-comparison-series]").value;
   const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"&&state.transport.wet?state.transport.wet.frame:state.transport.position.frame;
@@ -319,8 +316,14 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-ir-wave] [data-detail]").setAttribute("aria-label",name==="wet"?"合成済みWet拡大波形":"IR拡大波形");
     sourceWave.refresh();irWave.refresh();updateSpectrogram();updateComparisonWave();
   }
-  $("[data-common-position]").onchange=e=>{const t=state.applied?.timeline,v=e.target.valueAsNumber;if(!t||!Number.isFinite(v))return;
-    void seekCommon({domain:"comparison",sampleRate:t.sampleRate,frame:Math.round(v*t.sampleRate)-t.start});};
+  const commonInput=$("[data-common-position]");
+  commonInput.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();commonInput.blur();}};
+  commonInput.onchange=()=>{const v=commonInput.valueAsNumber,entered=commonInput.value;
+    if(!Number.isFinite(v)){const s=engine.getState(),t=s.applied?.timeline;if(t)commonInput.value=frameSeconds(t.start+s.transport.position.frame,t.sampleRate);return;}
+    void seekCommon({domain:"comparison-time",seconds:v}).then(()=>{
+      const s=engine.getState(),t=s.applied?.timeline;
+      if(t&&commonInput.value===entered)commonInput.value=frameSeconds(t.start+s.transport.position.frame,t.sampleRate);
+    });};
   const editSourceLoop=()=>{
     const a=state.transport.source;if(!a)return;
     void call(engine.transport.setLoop({domain:"source",sampleRate:a.sampleRate,

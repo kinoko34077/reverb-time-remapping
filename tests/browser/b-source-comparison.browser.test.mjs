@@ -34,21 +34,22 @@ test("B A/B restores independent source settings and a frozen anchor on the same
     await page.waitForFunction(()=>{
       const s=e.getState();return s.transport.position.frame>0&&s.transport.wet.frame===s.transport.position.frame;
     },{timeout:10000});
-    await page.click("[data-common-position]");
-    await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");await page.keyboard.type("0.35");await page.keyboard.press("Enter");
-    await page.waitForFunction(()=>{
-      const s=e.getState();return s.transport.position.frame===16800&&s.transport.wet.frame===16800;
-    },{timeout:10000});
-    await page.click("[data-reference]");
-    await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");await page.keyboard.type("0.5");await page.keyboard.press("Enter");
-    await page.waitForFunction(()=>{
-      const s=e.getState();return s.transport.position.frame===16800&&s.transport.wet.frame===24000;
-    },{timeout:10000});
-    await page.click("[data-common-position]");
-    await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");await page.keyboard.type("0.4");await page.keyboard.press("Enter");
-    await page.waitForFunction(()=>{
-      const s=e.getState();return s.transport.position.frame===19200&&s.transport.wet.frame===19200;
-    },{timeout:10000});
+    const coords=await page.evaluate(()=>{const t=e.getState().applied.timeline;return {first:Math.round(.35*t.sampleRate)-t.start,second:Math.round(.4*t.sampleRate)-t.start,wet:Math.round(.5*t.sampleRate),origin:t.start};});
+    const typePosition=async(selector,value,commit="Enter")=>{
+      await page.click(selector);
+      await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");
+      await page.keyboard.type(value);await page.keyboard.press(commit);
+    };
+    const waitPositions=async(source,wet)=>{
+      try{await page.waitForFunction((source,wet)=>{const s=e.getState();return s.transport.position.frame===source&&s.transport.wet.frame===wet;},{timeout:10000},source,wet);}
+      catch(error){const observed=await page.evaluate(()=>({transport:e.getState().transport,timeline:e.getState().applied.timeline,common:document.querySelector("[data-common-position]").value,reference:document.querySelector("[data-reference]").value,status:document.querySelector("[data-status]").textContent}));throw Error("seek expected "+JSON.stringify({source,wet,coords})+" observed "+JSON.stringify(observed),{cause:error});}
+    };
+    await typePosition("[data-common-position]","0.35");
+    await waitPositions(coords.first,coords.first);
+    await typePosition("[data-reference]","0.5","Tab");
+    await waitPositions(coords.first,coords.wet);
+    await typePosition("[data-common-position]","0.4");
+    await waitPositions(coords.second,coords.second);
     const set=(selector,value)=>page.$eval(selector,(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},value);
     await set("[data-source-start]",.2);
     await page.waitForFunction(()=>e.getState().transport.source.start===9600);

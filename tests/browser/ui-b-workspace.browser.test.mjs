@@ -62,7 +62,7 @@ test("B real entry preserves audio and state across detail, errors, A/B and narr
     await page.waitForFunction(()=>Math.abs(e.getState().applied.mix.wet-.61)<1e-9);
     await page.click('[data-action="recall-a"]');
     await page.waitForFunction(()=>Math.abs(e.getState().applied.mix.wet-.375)<1e-9);
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=false);
+    if(await page.$eval("[data-source-params]",el=>el.open))await page.click("[data-source-params] > summary");
     for(const [width,height] of [[320,700],[390,844],[844,390],[1280,800]]){
       await page.setViewport({width,height});
       const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,

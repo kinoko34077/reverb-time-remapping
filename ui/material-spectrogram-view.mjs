@@ -11,10 +11,10 @@ export function spectrogramColumnFrame(column,columns,start,end){
 export function spectrogramRowBin(row,rows,maxHz,binHz,bins){
   return clamp(Math.round(spectrumFrequencyAt(1-(row+.5)/rows,maxHz)/binHz),1,bins-1);
 }
-export function createMaterialSpectrogramView({canvas,summary,measurement,details}){
+export function createMaterialSpectrogramView({canvas,summary,measurement,details,getOperation=()=>"measure",onTimeEdit=()=>{}}){
   const ctx=canvas.getContext("2d"),image=document.createElement("canvas"),imageCtx=image.getContext("2d");
   const margin={left:36,right:8,top:8,bottom:24};
-  let current=null,request=0,closed=false,selection=null;
+  let current=null,request=0,closed=false,selection=null,gesture=null;
   const visible=()=>!closed&&!document.hidden&&details.open&&canvas.clientWidth>0&&canvas.clientHeight>0;
   function geometry(){
     const rect=canvas.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
@@ -49,6 +49,10 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
       const f=i/2,x=left+f*(right-left),sec=timeAt(current.start+f*(current.end-current.start));
       ctx.textAlign=i===0?"left":i===2?"right":"center";
       ctx.fillText(sec.toFixed(2)+"s",x,bottom+4);
+    }
+    if(gesture?.mode==="range"&&gesture.job===current){
+      const x1=left+gesture.start*(right-left),x2=left+gesture.end*(right-left);
+      ctx.fillStyle="#76bdca45";ctx.fillRect(Math.min(x1,x2),top,Math.abs(x2-x1),bottom-top);
     }
     if(!selection)return;
     const col=clamp(Math.floor(selection.x*current.columns),0,current.columns-1),row=clamp(Math.floor(selection.y*ROWS),0,ROWS-1);
@@ -136,10 +140,42 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
       y:clamp((e.clientY-g.rect.top-g.top)/(g.bottom-g.top),0,1)};
     draw();
   }
-  canvas.addEventListener("pointerdown",e=>{canvas.setPointerCapture(e.pointerId);point(e);});
-  canvas.addEventListener("pointermove",e=>{if(canvas.hasPointerCapture(e.pointerId))point(e);});
+  const fraction=e=>{
+    const g=geometry();
+    return g&&g.right>g.left?clamp((e.clientX-g.rect.left-g.left)/(g.right-g.left),0,1):null;
+  };
+  const frameAt=(job,x)=>Math.min(job.end-1,job.start+Math.floor(x*(job.end-job.start)));
+  canvas.addEventListener("pointerdown",e=>{
+    if(!current?.pcm||gesture)return;
+    const x=fraction(e);if(x===null)return;
+    canvas.setPointerCapture(e.pointerId);
+    gesture={job:current,mode:getOperation(),pointerId:e.pointerId,start:x,end:x};
+    point(e);
+  });
+  canvas.addEventListener("pointermove",e=>{
+    if(gesture?.pointerId!==e.pointerId||gesture.job!==current)return;
+    const x=fraction(e);if(x!==null)gesture.end=x;
+    point(e);
+  });
+  canvas.addEventListener("pointerup",e=>{
+    if(gesture?.pointerId!==e.pointerId)return;
+    const g=gesture;gesture=null;
+    const x=fraction(e);
+    if(x===null||g.job!==current||g.mode!==getOperation()){draw();return;}
+    point(e);
+    const frame=frameAt(g.job,x),first=frameAt(g.job,g.start);
+    if(g.mode==="position")onTimeEdit({mode:g.mode,frame,series:g.job.pcm});
+    else if(g.mode==="range"&&first!==frame)onTimeEdit({mode:g.mode,start:Math.min(first,frame),end:Math.max(first,frame)+1,series:g.job.pcm});
+  });
+  const cancelGesture=()=>{gesture=null;draw();};
+  canvas.addEventListener("pointercancel",cancelGesture);
+  canvas.addEventListener("lostpointercapture",cancelGesture);
   canvas.addEventListener("keydown",e=>{
-    if(!current?.pcm||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
+    if(!current?.pcm)return;
+    if(e.key==="Enter"&&getOperation()==="position"&&selection){
+      e.preventDefault();onTimeEdit({mode:"position",frame:frameAt(current,selection.x),series:current.pcm});return;
+    }
+    if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
     e.preventDefault();selection??={x:.5,y:.5};
     if(e.key==="ArrowLeft"||e.key==="ArrowRight")selection.x=clamp(selection.x+(e.key==="ArrowLeft"?-1:1)/current.columns,0,1);
     else selection.y=clamp(selection.y+(e.key==="ArrowUp"?-1:1)/ROWS,0,1);
@@ -152,7 +188,7 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
   details.addEventListener("toggle",onVisibility);document.addEventListener("visibilitychange",onVisibility);
   const resize=new ResizeObserver(onVisibility);resize.observe(canvas);
   return {update,dispose(){
-    closed=true;if(request)cancelAnimationFrame(request);request=0;current=null;
+    closed=true;if(request)cancelAnimationFrame(request);request=0;current=null;gesture=null;
     resize.disconnect();details.removeEventListener("toggle",onVisibility);document.removeEventListener("visibilitychange",onVisibility);
   }};
 }

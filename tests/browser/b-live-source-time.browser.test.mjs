@@ -21,7 +21,8 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     await page.waitForFunction(()=>e.getState().transport.running,{timeout:30000});
     await page.click('[data-action="pause"]');
     await page.waitForFunction(()=>!e.getState().transport.running);
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
+    const legacyChooser=await page.$("details:has([data-source]) > summary");
+    if(legacyChooser)await legacyChooser.click();
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
     assert.equal(await page.evaluate(()=>e.getState().applied.materials.strategy),"normal");
@@ -31,6 +32,7 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     await page.waitForFunction(()=>e.getState().transport.source.start===9600);
     await set("[data-source-end]",.7);
     await page.waitForFunction(()=>e.getState().transport.source.end===33600);
+    assert.equal(await page.evaluate(()=>e.getState().transport.excitation.diverged),false,"non-repeating range edits must not alter normal source history");
     await page.select("[data-source-boundary]","repeat");
     await page.waitForFunction(()=>e.getState().transport.source.boundary==="repeat");
     await page.click('[data-action="play"]');

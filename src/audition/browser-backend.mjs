@@ -11,6 +11,7 @@ import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
+import {createAudioOutputRouter,bindAudioMediaSession} from "../../shared/atf/audio-route.mjs";
 
 const framesOf=pcm=>pcm?.sourceFrames??pcm?.channels?.[0]?.length??0;
 const meta=(pcm,domain,origin=0)=>({domain,origin,frames:framesOf(pcm),sampleRate:pcm.sampleRate,channels:pcm.channelCount??pcm.channels.length});
@@ -18,12 +19,46 @@ const abort=signal=>{if(signal.aborted)throw Error("preparation cancelled");};
 
 // Browser/audio dependencies live here, not in the presentation. Use the
 // accepted finite comparison and progressive reader/session contracts.
-export function createBrowserAuditionBackend({createContext=()=>new AudioContext()}={}){
-  let ctx=null,closed=false;
+export function createBrowserAuditionBackend({createContext=()=>new AudioContext(),
+  createMediaElement=typeof document==="undefined"?null:()=>{
+    const element=document.createElement("audio");element.hidden=true;element.playsInline=true;
+    document.body.append(element);return element;
+  },mediaSession=globalThis.navigator?.mediaSession??null,
+  isExternalPause=()=>!!globalThis.document?.hidden||mediaSession?.playbackState==="paused"}={}){
+  let ctx=null,closed=false,bus=null,router=null,mediaBinding=null,transport=null,lastMediaKey="",notificationQueued=false;
   const spectralWorker=createIRSpectralWorker();
+  const notify=()=>{
+    if(notificationQueued||closed)return;notificationQueued=true;
+    queueMicrotask(()=>{notificationQueued=false;if(!closed)transport?.changed?.();});
+  };
+  function bindTransport(commands){transport=commands;}
+  function ensureOutput(){
+    if(router)return;
+    bus=ctx.createGain();bus.gain.value=1;
+    router=createAudioOutputRouter({context:ctx,input:bus,createMediaElement,isExternalPause,
+      onExternalPause:()=>transport?.pause?.(),onState:notify});
+    mediaBinding=bindAudioMediaSession({session:mediaSession,commands:{
+      play:()=>transport?.play?.(),pause:()=>transport?.pause?.(),stop:()=>transport?.stop?.(),
+      seekto:seconds=>transport?.seekto?.(seconds)
+    },createMetadata:typeof globalThis.MediaMetadata==="function"?title=>new MediaMetadata({title}):undefined});
+  }
+  function updateOutput({intent,running,pending,title}){
+    if(closed||!router)return;
+    const playing=intent==="playing"&&(running||(pending&&router.state.playing));
+    const key=JSON.stringify([playing,title]);
+    if(key!==lastMediaKey){lastMediaKey=key;mediaBinding?.update({playing,title});}
+    if(playing&&!router.state.playing)void router.start().catch(notify);
+    else if(!playing&&router.state.playing)router.pause();
+  }
+  const outputState=()=>router?.state??{playing:false,route:"stopped",reason:null,mediaAvailable:false};
   async function activate(){
     if(closed)throw Error("audio backend disposed");
-    ctx??=createContext();await ctx.resume();return ctx;
+    if(!ctx){
+      ctx=createContext();
+      try{if(globalThis.navigator?.audioSession)navigator.audioSession.type="playback";}catch{}
+      ensureOutput();
+    }
+    await ctx.resume();return ctx;
   }
   async function prepare(settings,{signal,previous=null}){
     const {source,ir,placement}=settings;
@@ -182,7 +217,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
             await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
           if(alignedDry&&!independentWet)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
           const wetSignal=independentWet?(reader?{source:series.wet.pcm,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.normal):null;
-          const player=createPreviewPlayer(ctx,{onState});
+          const player=createPreviewPlayer(ctx,{onState,outputDestination:bus});
           try{
             player.setVolume(mix.gain);
             if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:wetSignal,mode,mix:mix.wet,solo,calibration:"natural"}}:{})}))
@@ -194,8 +229,11 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       };
     }catch(e){session?.dispose?.();reader?.dispose();throw e;}
   }
-  async function dispose(){closed=true;spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();}
-  return {activate,prepare,dispose,sampleRate:SAMPLE_RATE};
+  async function dispose(){
+    if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();bus?.disconnect();
+    spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();
+  }
+  return {activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
 }
 
 export function describeSeries(bundle,name){

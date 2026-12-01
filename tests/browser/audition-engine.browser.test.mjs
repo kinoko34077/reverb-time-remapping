@@ -17,13 +17,26 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
       const {createBrowserAuditionBackend}=await import("/src/audition/browser-backend.mjs");
       const old=AudioContext.prototype.createWaveShaper;let tap,routeCount=0;
       AudioContext.prototype.createWaveShaper=function(){routeCount++;const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
-      const e=createAuditionEngine({backend:createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000})})}),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
+      const mediaElements=[],handlers=new Map(),mediaSession={playbackState:"none",setActionHandler:(name,fn)=>handlers.set(name,fn)};
+      let external=false;
+      const e=createAuditionEngine({backend:createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000}),mediaSession,isExternalPause:()=>external,
+        createMediaElement:()=>{const node=document.createElement("audio");node.hidden=true;document.body.append(node);mediaElements.push(node);return node;}
+      })}),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
       try{
         await check(e.materials.selectSource({kind:"sine",params:{seconds:3,frequency:250}}));
         await check(e.materials.selectIR({kind:"delay",params:{seconds:.102}}));
         const t=e.getState().applied.timeline;
         await check(e.transport.seek({domain:"comparison",sampleRate:t.sampleRate,frame:12000}));
         await check(e.transport.play());await new Promise(r=>setTimeout(r,140));
+        const wait=async predicate=>{const end=performance.now()+5000;while(performance.now()<end){if(predicate())return;await new Promise(r=>setTimeout(r,40));}throw Error("background state timeout "+JSON.stringify(e.getState().transport));};
+        await wait(()=>e.getState().transport.output?.route==="media");
+        const firstMedia=mediaElements[0],firstTrack=firstMedia.srcObject.getAudioTracks()[0];
+        const resumeFrame=e.getState().transport.position.frame;
+        external=true;firstMedia.pause();await wait(()=>!e.getState().transport.running&&e.getState().transport.intent==="paused");
+        const backgroundPause={route:e.getState().transport.output.route,track:firstTrack.readyState,cleared:firstMedia.srcObject===null,removed:!firstMedia.isConnected};
+        external=false;handlers.get("play")();await wait(()=>e.getState().transport.output?.route==="media"&&e.getState().transport.running);
+        const background={pause:backgroundPause,resume:e.getState().transport.position.frame,prior:resumeFrame,newMedia:mediaElements.length===2,owned:!!mediaElements[1].srcObject,cap:e.capabilities().background};
+        await new Promise(r=>setTimeout(r,100));
         const pcm=new Float32Array(tap.fftSize);tap.getFloatTimeDomainData(pcm);
         const peak=Math.max(...pcm.map(Math.abs)),before=e.getState().transport.position.frame;
         const initialRoutes=routeCount,seriesRevision=e.analysis.describe("wet").seriesRevision,live=e.capabilities().liveWet;
@@ -49,7 +62,7 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         const failed=await e.materials.selectSource({kind:"sine",params:{frequency:-1}});
         const retained=e.getState().applied.materials.source.params.frequency;
         await check(e.transport.stop());
-        const baseline={peak,before,liveEvidence,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
+        const baseline={peak,before,liveEvidence,background,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
           spec:spec.data?.db.length,failed:failed.status,retained,running:e.getState().transport.running,frame:e.getState().transport.position.frame};
         const response=await fetch("/tests/fixtures/three-minute-stereo-44k.mp3");
         if(!response.ok)throw Error("long PCM fixture unavailable");
@@ -101,6 +114,8 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
           spectrum:spectrum.status==="accepted"?spectrum.data.results.length:0}};
       }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;}
     });
+    assert.deepEqual(result.background.pause,{route:"stopped",track:"ended",cleared:true,removed:true});
+    assert.ok(result.background.newMedia&&result.background.owned&&result.background.cap&&result.background.resume>=result.background.prior,JSON.stringify(result.background));
     assert.ok(result.peak>.01&&result.peak<=.901,JSON.stringify(result));
     assert.ok(result.before>12000,JSON.stringify(result));assert.equal(result.mix,.7);
     const live=result.liveEvidence;

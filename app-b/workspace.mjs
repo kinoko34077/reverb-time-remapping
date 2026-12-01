@@ -14,7 +14,7 @@ export function mountAuditionWorkspace(root,engine){
   <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label><label>ファイル<input data-source-file type="file" accept="audio/*"></label></details>
   <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/*"></label></details>
 </section>
-<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button></div>
+<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button></div>
 <div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div>
 <details data-source-detail><summary>原音拡大波形</summary><div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="原音拡大波形"></canvas><span data-edge-a class="edge" hidden></span><span data-edge-b class="edge" hidden></span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
 <div class="control-row"><button data-zoom-out aria-label="原音縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="原音拡大">＋</button><button data-action="source-here">再生位置へ</button><button data-action="source-view" aria-pressed="false">表示移動</button></div></details></div></section>
@@ -212,6 +212,9 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-source-name]").textContent=a?.materials.source.name??s.source.name;
     $("[data-ir-name]").textContent=a?.materials.ir.name??s.ir.name;
     $("[data-time]").textContent=a?((a.timeline.start+state.transport.position.frame)/a.timeline.sampleRate).toFixed(2)+" s":"0.00 s";
+    const route=state.transport.output;
+    $("[data-output-route]").textContent=route?.playing?(route.route==="media"?"背景出力":"直接出力"):"";
+    $("[data-output-route]").title=route?.reason??"";
     action("play").setAttribute("aria-pressed",String(state.transport.running));action("bypass").setAttribute("aria-pressed",String(m.bypass));
     const spectral=s.strategy==="ir-spectral";
     const caps=engine.capabilities(),limit=caps.rateLimit;

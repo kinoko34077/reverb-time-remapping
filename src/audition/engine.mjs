@@ -43,10 +43,13 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
         source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
-      transport:{intent,running:!!p?.running,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
   }
-  function publish(){const s=getState();for(const listener of [...listeners]){try{listener(s);}catch{}}}
+  function publish(){
+    backend.updateOutput?.({intent,running:!!active?.player.state.running,pending:!!(controller||pending),title:active?descriptorView(active.settings.source).name:undefined});
+    const s=getState();for(const listener of [...listeners]){try{listener(s);}catch{}}
+  }
   function subscribe(listener){if(typeof listener!=="function")throw TypeError("listener required");listeners.add(listener);listener(getState());return ()=>listeners.delete(listener);}
   function serialized(fn){
     const task=operations.then(fn);operations=task.catch(()=>{});return task;
@@ -417,7 +420,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function capabilities(){return Object.freeze({
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
     sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
-    integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:false,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
+    integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
     ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
@@ -461,6 +464,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
     await pumping;await operations;retire(active?.player,active?.bundle);active=null;listeners.clear();await backend.dispose();
   }
+  backend.bindTransport?.({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),
+    changed:()=>{if(!closed)publish();},seekto:seconds=>{
+      const t=active?.bundle.timeline;
+      if(!t||!Number.isFinite(seconds)||seconds<0)return;
+      return seek({domain:"comparison",sampleRate:t.sampleRate,frame:Math.min(t.length,Math.round(seconds*t.sampleRate))});
+    }});
   return Object.freeze({getState,subscribe,capabilities,retry:()=>enqueue(),cancel,dispose,
     materials:Object.freeze({describeParameters:which=>describeGeneratedParameters(which,requested[which]),selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),

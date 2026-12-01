@@ -9,7 +9,7 @@ import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuratio
 // Optional experiment calibration is applied on its route; the common
 // output stage protects the final mixed audition.
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
-  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser()}={}){
+  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false;
   const waveGestures=new Map();
@@ -35,7 +35,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   gain.connect(volume);volume.connect(protection.input);
   // Keep the stereo output route intact; the silent tap branch measures L/R separately.
-  ceiling.connect(ctx.destination);
+  ceiling.connect(outputDestination);
   const outputTap=stereoTap([ceiling]),outputAnalysers=outputTap.analysers;
   analysisMute.connect(ctx.destination);
   let branchObservation=null;

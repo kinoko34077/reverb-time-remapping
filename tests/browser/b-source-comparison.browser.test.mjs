@@ -35,17 +35,17 @@ test("B A/B restores independent source settings and a frozen anchor on the same
       const s=e.getState();return s.transport.position.frame>0&&s.transport.wet.frame===s.transport.position.frame;
     },{timeout:10000});
     await page.click("[data-common-position]");
-    await page.keyboard.press("Control+a");await page.keyboard.type("0.35");await page.keyboard.press("Enter");
+    await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");await page.keyboard.type("0.35");await page.keyboard.press("Enter");
     await page.waitForFunction(()=>{
       const s=e.getState();return s.transport.position.frame===16800&&s.transport.wet.frame===16800;
     },{timeout:10000});
     await page.click("[data-reference]");
-    await page.keyboard.press("Control+a");await page.keyboard.type("0.5");await page.keyboard.press("Enter");
+    await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");await page.keyboard.type("0.5");await page.keyboard.press("Enter");
     await page.waitForFunction(()=>{
       const s=e.getState();return s.transport.position.frame===16800&&s.transport.wet.frame===24000;
     },{timeout:10000});
     await page.click("[data-common-position]");
-    await page.keyboard.press("Control+a");await page.keyboard.type("0.4");await page.keyboard.press("Enter");
+    await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");await page.keyboard.type("0.4");await page.keyboard.press("Enter");
     await page.waitForFunction(()=>{
       const s=e.getState();return s.transport.position.frame===19200&&s.transport.wet.frame===19200;
     },{timeout:10000});

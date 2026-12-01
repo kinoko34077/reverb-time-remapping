@@ -6,7 +6,7 @@ import {buildWaveformOverview,drawOverviewPeaks} from "../shared/atf/waveform-ra
 export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeMoveDraft=()=>{},onRangeCommit=()=>{},onRangeCancel=()=>{},onSeek=()=>{},getFrame=()=>0,getViewOnly=()=>false}){
   const canvas=root.querySelector("[data-overview]"),position=root.querySelector("[data-position]"),
     range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]"),
-    overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]");
+    overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]"),overviewActions=root.querySelector("[data-overview-actions]");
   let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null,deferred=false;
   const setOverviewStatus=text=>{if(overviewStatus)overviewStatus.textContent=text;};
   const paint=(redraw=false)=>{
@@ -113,7 +113,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       onStart:()=>{paint(true);setOverviewStatus("全体波形を計算中");},
       onBins:(start,end,bin)=>{editor?.refreshOverview(start,end,bin);paint(true);},
       onComplete:()=>{paint(true);const complete=candidate.overviewPeaks?.every(Boolean);
-        setOverviewStatus(complete?"":"未取得区間あり");if(overviewAction)overviewAction.hidden=!!complete||!deferred;}
+        setOverviewStatus(complete?"":"未取得区間あり");if(overviewAction)overviewAction.hidden=!!complete||!deferred;if(overviewActions)overviewActions.hidden=!!complete||!deferred;}
     }).catch(()=>{if(reader===candidate){canvas.dataset.ready="unavailable";setOverviewStatus("全体波形を取得できません");}})
       .finally(()=>{if(work===job){work=null;if(overviewAction)overviewAction.disabled=false;}});
   }
@@ -131,7 +131,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       return result.data;
     }};
     reader=candidate;work=null;
-    if(overviewAction){overviewAction.hidden=!deferred;overviewAction.disabled=false;}
+    if(overviewAction){overviewAction.hidden=!deferred;overviewAction.disabled=false;}if(overviewActions)overviewActions.hidden=!deferred;
     setOverviewStatus(deferred?"全体未計算 · 拡大波形は局所読取":"");
     editor?.setSource(reader,next.sampleRate);paint(true);
     if(!deferred)startOverview(candidate);

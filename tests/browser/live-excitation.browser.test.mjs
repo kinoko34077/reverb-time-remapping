@@ -37,14 +37,14 @@ test("B actual live input stop leaves the existing Wet tail, then resumes withou
     });
     console.log("EXCITATION_NATIVE_OFFLINE "+JSON.stringify(offline));
     await page.evaluate(async()=>{const m=await import("/app-b/main.mjs");window.e=m.engine;});
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
+    await page.click("[data-source-params] > summary");
     await page.$eval("[data-source-duration]",el=>{el.value="8";el.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>e.getState().applied.source.frames===384000);
-    await page.$eval("[data-ir-file]",el=>el.closest("details").open=true);
     await page.select("[data-ir]","delay");
     await page.waitForFunction(()=>e.getState().applied?.materials.ir.kind==="delay");
+    await page.click("[data-ir-params] > summary");
     await page.$eval("[data-ir-duration]",el=>{el.value=".5";el.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>e.getState().applied.ir.frames===24000);
     await page.click('[data-action="play"]');

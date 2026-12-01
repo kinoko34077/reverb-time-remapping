@@ -11,11 +11,11 @@ export function mountAuditionWorkspace(root,engine){
   root.innerHTML=`<main class="rtr-workspace">
 <header><strong>Reverb Time Remapping</strong><button data-action="detail" aria-expanded="false">詳細</button></header>
 <section class="materials">
-  <div class="material-picker"><strong>原音 <span data-source-name>—</span></strong><label>ファイル<input data-source-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label><label>音源<select data-source><option value="" disabled>ファイル選択中</option><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><details data-source-params><summary>生成設定</summary><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label></details></div>
-  <div class="material-picker"><strong>IR <span data-ir-name>—</span></strong><label>ファイル<input data-ir-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label><label>IR<select data-ir><option value="" disabled>ファイル選択中</option><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><details data-ir-params><summary>生成設定</summary><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label></details></div>
+  <div class="material-picker"><strong>原音 <span data-source-name>—</span></strong><button type="button" data-action="choose-source" aria-label="原音ファイルを選択">ファイルを選択</button><input data-source-file type="file" hidden accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"><label>音源<select data-source><option value="" disabled>ファイル素材</option><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><details data-source-params><summary>生成設定</summary><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label></details></div>
+  <div class="material-picker"><strong>IR <span data-ir-name>—</span></strong><button type="button" data-action="choose-ir" aria-label="IRファイルを選択">ファイルを選択</button><input data-ir-file type="file" hidden accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"><label>IR<select data-ir><option value="" disabled>ファイル素材</option><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><details data-ir-params><summary>生成設定</summary><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label></details></div>
   <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></div>
 </section>
-<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><label class="transport-seek">位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
+<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
 <label>原音速度 <input data-source-speed type="number" step="any" inputmode="decimal" aria-label="原音速度"> ×</label>
 <button type="button" data-action="source-unit">1×</button><label>原音反復 <select data-source-boundary><option value="zero">なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
@@ -257,13 +257,13 @@ export function mountAuditionWorkspace(root,engine){
     };
     $("[data-source-name]").textContent=materialName("source");
     $("[data-ir-name]").textContent=materialName("ir");
-    $("[data-time]").textContent=a?((a.timeline.start+state.transport.position.frame)/a.timeline.sampleRate).toFixed(2)+" s":"0.00 s";
     const common=$("[data-common-position]");common.disabled=!a;
     if(a){common.min=String(a.timeline.start/a.timeline.sampleRate);common.max=String(a.timeline.end/a.timeline.sampleRate);setField(common,frameSeconds(a.timeline.start+state.transport.position.frame,a.timeline.sampleRate));}
     $("[data-common-end]").textContent=a?" / "+(a.timeline.end/a.timeline.sampleRate).toFixed(2)+" s":" / —";
     const route=state.transport.output;
     $("[data-output-route]").textContent=route?.playing?(route.route==="media"?"背景出力":"直接出力"):"";
     $("[data-output-route]").title=route?.reason??"";
+    $("[data-source-params]").hidden=!s.source.kind;$("[data-ir-params]").hidden=!s.ir.kind;
     action("play").setAttribute("aria-pressed",String(state.transport.running));action("bypass").setAttribute("aria-pressed",String(m.bypass));
     const spectral=s.strategy==="ir-spectral";
     const caps=engine.capabilities(),limit=caps.rateLimit,sourceAxis=state.transport.source;
@@ -362,6 +362,8 @@ export function mountAuditionWorkspace(root,engine){
   }
   $("[data-source]").onchange=e=>call(engine.materials.selectSource({kind:e.target.value}));
   $("[data-ir]").onchange=e=>call(engine.materials.selectIR({kind:e.target.value}));
+  action("choose-source").onclick=()=>$("[data-source-file]").click();
+  action("choose-ir").onclick=()=>$("[data-ir-file]").click();
   $("[data-source-file]").onchange=e=>{if(e.target.files[0])call(engine.materials.selectSource({file:e.target.files[0]}));e.target.value="";};
   $("[data-ir-file]").onchange=e=>{if(e.target.files[0])call(engine.materials.selectIR({file:e.target.files[0]}));e.target.value="";};
   $("[data-wet]").oninput=e=>{const v=Number(e.target.value)/100;$("[data-wet-value]").textContent=e.target.value+"%";if(engine.capabilities().liveWet)void call(engine.mix.setWetLive(v));};

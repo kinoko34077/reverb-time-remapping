@@ -27,7 +27,7 @@ export function mountAuditionWorkspace(root,engine){
 <div class="control-row"><button data-action="viewport" aria-pressed="false">表示移動</button><button data-zoom-out aria-label="縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="拡大">＋</button><span class="grow"></span><label class="compact">開始 <input data-start type="number" step="any" min="0"> s</label><button data-digit-for="start" type="button" aria-label="開始の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button><label class="compact">終了 <input data-end type="number" step="any" min="0"> s</label><button data-digit-for="end" type="button" aria-label="終了の桁入力" aria-haspopup="dialog" aria-expanded="false">桁</button></div></div>
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
 <section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output><small data-wet-mode></small></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label><div class="control-row" aria-label="保護後出力ピーク"><small>出力ピーク L/R</small><output data-output-level>—</output></div></section>
-<details class="analysis"><summary>スペクトラム</summary><label>計測対象 <select data-analysis-target><option value="material">Dry / Wet 素材</option><option value="output">保護後出力</option></select></label><small data-analysis-basis>出力の実測とは別</small><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
+<details class="analysis"><summary>スペクトラム</summary><label>計測対象 <select data-analysis-target><option value="material">Dry / Wet 素材</option><option value="branches">Dry / Wet 実分岐</option><option value="output">保護後出力</option></select></label><small data-analysis-basis>出力の実測とは別</small><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
 <details class="comparison-wave"><summary>比較波形</summary><div class="control-row"><label>素材 <select data-comparison-series><option value="dry">Dry</option><option value="wet">Wet</option><option value="reconstructed-ir">再合成IR</option></select></label><button data-action="comparison-here">現在位置へ</button><small data-comparison-basis></small></div><div data-comparison-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="比較素材全体波形"></canvas><span data-range hidden></span><i data-position></i></div><div class="control-row" data-overview-actions hidden><button type="button" data-build-overview hidden>全体波形を計算</button><small data-overview-status></small></div><div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="比較素材拡大波形"></canvas><span data-edge-a class="edge" hidden></span><span data-edge-b class="edge" hidden></span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div><div class="control-row"><button data-zoom-out aria-label="比較波形縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="比較波形拡大">＋</button></div></div></details>
 <details class="spectrogram"><summary>スペクトログラム</summary><label>分析対象 <select data-spectrogram-series><option value="ir">IR</option><option value="reconstructed-ir">再合成IR</option><option value="source">原音</option><option value="dry">Dry素材</option><option value="wet">Wet素材</option></select></label><button type="button" data-spectrogram-here hidden>現在位置周辺</button><small data-spectrogram-status></small><canvas data-spectrogram tabindex="0" aria-label="時刻・周波数・レベルの測定" style="display:block;width:100%;height:180px;touch-action:none"></canvas><output data-spectrogram-measure></output></details>
 <section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option><option value="wet-spectral">合成済みWet・位相再合成</option><option value="wet-buffer">合成済みWet・raw比較</option><option value="integrated-reference" disabled>有限寄与別参照</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div>
@@ -132,7 +132,20 @@ export function mountAuditionWorkspace(root,engine){
   }
   async function analyze(){
     if(dead||measuring||document.hidden||!$(".analysis").open||!state.applied)return;
-    if($("[data-analysis-target]").value==="output")return;
+    const target=$("[data-analysis-target]").value;
+    if(target==="output")return;
+    if(target==="branches"){
+      const r=engine.analysis.readBranches({spectrum:true});
+      $("[data-analysis-basis]").textContent="実Dry/Wet分岐 · Mix/Solo後・出力Gain/保護前 · 左右最大スペクトル";
+      if(r.status==="accepted"){
+        const {dry,wet,sampleRate}=r.data;
+        analysisResults={dry:dry.spectrum,wet:wet.spectrum,maxHz:Math.min(20000,sampleRate/2)};drawSpectrum();
+      }else{
+        analysisResults=null;plot.paint();
+        $("[data-measure]").textContent=r.status==="pending"?"実PCM窓を取得中":!engine.capabilities().liveBranches?"分離された実分岐がない経路":"再生中のみ計測";
+      }
+      return;
+    }
     const d=engine.analysis.describe("dry"),w=engine.analysis.describe("wet");
     if(!d||!w){analysisResults=null;plot.paint();$("[data-measure]").textContent="この経路の素材分析は未対応";return;}
     $("[data-analysis-basis]").textContent=state.transport.wet?"原音・Wet各参照位置の素材 · 実出力ではない":w.basis==="material-reference"?"長尺参照計算 · 実出力ではない":"準備済み素材 · 実出力ではない";
@@ -289,7 +302,9 @@ export function mountAuditionWorkspace(root,engine){
     applyEdit({range:{...r,start:result.rangeStartFrame,end:result.rangeEndFrame}});
   };
   $("[data-spectrum]").onpointerdown=e=>{if(analysisResults){selectedHz=plot.frequencyAt(e.clientX,analysisResults.maxHz);drawSpectrum();}};
-  $(".analysis").ontoggle=()=>{if($(".analysis").open){lastAnalysis=0;void analyze();}};
+  $(".analysis").ontoggle=()=>{if($(".analysis").open){lastAnalysis=0;void analyze();}else engine.analysis.releaseBranches();};
+  const onVisibility=()=>{if(document.hidden)engine.analysis.releaseBranches();};
+  document.addEventListener("visibilitychange",onVisibility);
   function observeOutput(){
     if(dead||document.hidden)return;
     const showSpectrum=$(".analysis").open&&$("[data-analysis-target]").value==="output";
@@ -306,11 +321,12 @@ export function mountAuditionWorkspace(root,engine){
   }
   $("[data-analysis-target]").onchange=()=>{
     analysisResults=null;plot.paint();lastAnalysis=0;
+    if($("[data-analysis-target]").value!=="branches")engine.analysis.releaseBranches();
     $(".legend").hidden=$("[data-analysis-target]").value==="output";
     if($("[data-analysis-target]").value==="output")observeOutput();else void analyze();
   };
   let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;observeOutput();void analyze();}raf=requestAnimationFrame(frame);}
   raf=requestAnimationFrame(frame);
   const unsubscribe=engine.subscribe(render);
-  return {dispose(){dead=true;wheel.close();digitDraft=null;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};
+  return {dispose(){dead=true;document.removeEventListener("visibilitychange",onVisibility);engine.analysis.releaseBranches();wheel.close();digitDraft=null;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};
 }

@@ -31,5 +31,5 @@ export function createLiveConvolutionGraph(ctx,{sourceChannels,ir,wet=.5,solo="m
     wetGain.gain.value=(solo==="dry"?0:solo==="wet"?1:value)*wetScale;
   };
   try{setMix(wet,solo);}catch(error){for(const node of nodes)node.disconnect();throw error;}
-  return {input,output,setMix,dispose(){for(const node of nodes)node.disconnect();}};
+  return {input,output,setMix,branches:Object.freeze({dry,wet:wetGain}),dispose(){for(const node of nodes)node.disconnect();}};
 }

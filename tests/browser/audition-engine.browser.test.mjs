@@ -29,11 +29,21 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         const initialRoutes=routeCount,seriesRevision=e.analysis.describe("wet").seriesRevision,live=e.capabilities().liveWet;
         const rms=()=>{const samples=new Float32Array(tap.fftSize);tap.getFloatTimeDomainData(samples);return Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length);};
         const stable=()=>new Promise(r=>setTimeout(r,160));
-        await check(e.mix.setWetLive(0));await stable();const dryRMS=rms();
-        await check(e.mix.setWetLive(1));await stable();const wetRMS=rms();
+        const readBranches=async()=>{
+          const until=performance.now()+1200;let result;
+          do{result=e.analysis.readBranches({spectrum:true});if(result.status==="accepted")return result.data;await new Promise(r=>setTimeout(r,60));}while(performance.now()<until);
+          throw Error("live branch PCM unavailable "+JSON.stringify(result));
+        };
+        await check(e.mix.setWetLive(0));await stable();const dryRMS=rms(),dryBranches=await readBranches();
+        await check(e.mix.setWetLive(1));await stable();const wetRMS=rms(),wetBranches=await readBranches();
+        const branchSummary=data=>({basis:data.basis,sampleRate:data.sampleRate,frames:data.frames,
+          dry:data.dry.levels,wet:data.wet.levels,carrier:data.dry.spectrum.db[Math.round(250/data.dry.spectrum.binHz)]});
+        const branches={dry:branchSummary(dryBranches),wet:branchSummary(wetBranches)};e.analysis.releaseBranches();
+        const reacquire=e.analysis.readBranches().status;
+        e.analysis.releaseBranches();
         const after=e.getState().transport.position.frame;
         await check(e.mix.setWet(.7));
-        const liveEvidence={live,initialRoutes,routeCount,dryRMS,wetRMS,after,seriesRetained:e.analysis.describe("wet").seriesRevision===seriesRevision};
+        const liveEvidence={live,initialRoutes,routeCount,dryRMS,wetRMS,branches,reacquire,after,seriesRetained:e.analysis.describe("wet").seriesRevision===seriesRevision};
         const wave=await e.analysis.readWave({series:"source",start:1000,frames:256});
         const spec=await e.analysis.readSpectrum({series:"source",centerFrame:12000,fftFrames:2048});
         const failed=await e.materials.selectSource({kind:"sine",params:{frequency:-1}});
@@ -99,6 +109,11 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     // A half-period delayed copy cancels the steady 250Hz input on the
     // actual wet path; the dry signal remains at its natural amplitude.
     assert.ok(live.dryRMS>.2&&live.wetRMS<.025,JSON.stringify(live));
+    assert.equal(live.branches.dry.basis,"post-branch-mix-pre-master-webaudio");
+    assert.equal(live.branches.dry.frames,2048);assert.equal(live.branches.dry.sampleRate,48000);
+    assert.ok(live.branches.dry.dry.some(c=>c.rms>.2)&&live.branches.dry.wet.every(c=>c.rms<.001),JSON.stringify(live.branches.dry));
+    assert.ok(live.branches.wet.dry.every(c=>c.rms<.001),JSON.stringify(live.branches.wet));
+    assert.equal(live.reacquire,"pending");
     assert.equal(result.wave,256);assert.equal(result.spec,1025);assert.equal(result.failed,"failed");
     assert.equal(result.retained,250);assert.equal(result.running,false);assert.equal(result.frame,0);
     const long=result.long;

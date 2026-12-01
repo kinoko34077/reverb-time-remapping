@@ -1,4 +1,4 @@
-import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram,measureAuditionOutput} from "./browser-backend.mjs";
+import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram,measureAuditionOutput,measureAuditionBranches} from "./browser-backend.mjs";
 import {SOURCE_TYPES,IR_TYPES,describeGeneratedParameters} from "../materials.mjs";
 import {validateContributionSchedule} from "../integrated-reference-session.mjs";
 import {secondsToFrames} from "../convolution.mjs";
@@ -382,6 +382,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       try{
         const prior=scrubOwner;
         if(prior&&(prior.owner!==job.owner||prior.gesture!==job.gesture)){
+          if(job.phase==="cancel")return receipt(job.id,"superseded");
           if(active===prior.owner)await prior.owner.player.waveScrub("wet",undefined,0,"cancel");
           scrubOwner=null;
         }
@@ -417,7 +418,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
     sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:false,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
-    ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),
+    ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
@@ -446,6 +447,15 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       return data?{status:"accepted",appliedRevision:revision,data}:{status:"unsupported",reason:"output taps unavailable"};
     }catch(e){return {status:"failed",reason:String(e?.message??e)};}
   }
+  function readBranches(options={}){
+    if(!active||closed||!active.player.hasBranchNodes?.())return {status:"unsupported",reason:"separate live branches unavailable"};
+    if(!active.player.state.running){active.player.releaseBranchObservation?.();return {status:"unsupported",reason:"branch observation requires playback"};}
+    try{
+      const data=measureAuditionBranches(active.player,options);
+      return data?{status:"accepted",appliedRevision:revision,data}:{status:"pending",reason:"waiting for branch PCM window"};
+    }catch(e){return {status:"failed",reason:String(e?.message??e)};}
+  }
+  function releaseBranches(){active?.player.releaseBranchObservation?.();}
   async function dispose(){
     if(closed)return;invalidateWetScrub();closed=true;++generation;++intentEpoch;intent="stopped";controller?.abort();
     if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
@@ -474,7 +484,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
       setCalibration:v=>["natural","compensated"].includes(v)?(requested.strategy==="integrated-reference"||isWetStrategy(requested.strategy))&&v!=="natural"?unsupported("selected reference supports natural Mix only"):updateMix({calibration:v}):rejected("invalid calibration"),
       setProtection:()=>unsupported("fixed safety boundary")}),
-    analysis:Object.freeze({describe,readOutput,readWave:r=>analysis(r.series,r,false),
+    analysis:Object.freeze({describe,readOutput,readBranches,releaseBranches,readWave:r=>analysis(r.series,r,false),
       readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),
     compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix},wet:v.wet?{...v.wet}:null}:null;}})
   });

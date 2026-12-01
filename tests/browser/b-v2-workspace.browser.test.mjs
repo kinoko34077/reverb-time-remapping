@@ -177,7 +177,14 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.$eval(".analysis",e=>e.open=true);
     await page.select("[data-analysis-target]","output");
     await page.waitForFunction(()=>document.querySelector("[data-analysis-basis]").textContent.includes("保護後WebAudio出力")&&document.querySelector("[data-output-level]").textContent.includes("dBFS"));
+    await page.select("[data-analysis-target]","branches");
+    await page.waitForFunction(()=>document.querySelector("[data-analysis-basis]").textContent.includes("実Dry/Wet分岐")&&fixtureEngine.analysis.readBranches().status==="accepted");
+    const liveBranches=await page.evaluate(()=>fixtureEngine.analysis.readBranches().data);
+    assert.equal(liveBranches.basis,"post-branch-mix-pre-master-webaudio");
+    assert.ok(liveBranches.dry.levels.every(c=>c.rms<.002)&&liveBranches.wet.levels.some(c=>c.rms>.001),JSON.stringify(liveBranches));
     await page.$eval(".analysis",e=>e.open=false);
+    await page.waitForFunction(()=>fixtureEngine.analysis.readBranches().status==="pending");
+    await page.evaluate(()=>fixtureEngine.analysis.releaseBranches());
     await page.$eval("[data-wet]",e=>{e.value="61";e.dispatchEvent(new Event("input"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.61);
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);

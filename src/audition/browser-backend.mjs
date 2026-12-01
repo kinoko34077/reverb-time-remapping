@@ -240,14 +240,26 @@ export async function measureSpectrogram(bundle,name,{start,end,columns=128,colu
 
 // Observe the existing post-protection L/R taps. This is an output-context
 // snapshot, not a source/IR/Wet material window or physical speaker capture.
-export function measureAuditionOutput(player,{spectrum=false}={}){
-  const taps=player?.getOutputAnalysers?.();
+function measureStereoTaps(taps,{spectrum=false}={}){
   if(!Array.isArray(taps)||taps.length!==2)return null;
   const sampleRate=taps[0].context.sampleRate,frames=taps[0].fftSize;
   if(taps.some(t=>t.context!==taps[0].context||t.fftSize!==frames))return null;
   const channels=taps.map(t=>{const c=new Float32Array(frames);t.getFloatTimeDomainData(c);return c;});
   if(channels.some(c=>c.some(v=>!Number.isFinite(v))))throw Error("nonfinite output measurement");
   const levels=channels.map(c=>{let peak=0,sum=0;for(const v of c){peak=Math.max(peak,Math.abs(v));sum+=v*v;}return {peak,rms:Math.sqrt(sum/c.length)};});
-  return {basis:"post-protection-webaudio",sampleRate,frames,contextTime:taps[0].context.currentTime,levels,
+  return {sampleRate,frames,contextTime:taps[0].context.currentTime,levels,
     spectrum:spectrum?createPCMSpectrum({sampleRate,fftFrames:frames}).measure({channels,centerFrame:frames/2}):null};
+}
+export function measureAuditionOutput(player,options={}){
+  const data=measureStereoTaps(player?.getOutputAnalysers?.(),options);
+  return data?{basis:"post-protection-webaudio",...data}:null;
+}
+// Actual branch gain output, before route/master/protection; not material
+// reconstruction or a separation of an already mixed PCM stream.
+export function measureAuditionBranches(player,options={}){
+  const taps=player?.getBranchAnalysers?.();
+  if(!taps)return null;
+  const dry=measureStereoTaps(taps.dry,options),wet=measureStereoTaps(taps.wet,options);
+  if(!dry||!wet||dry.sampleRate!==wet.sampleRate||dry.frames!==wet.frames)return null;
+  return {basis:"post-branch-mix-pre-master-webaudio",sampleRate:dry.sampleRate,frames:dry.frames,dry,wet};
 }

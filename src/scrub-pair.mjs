@@ -272,6 +272,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
       return configure(name,{frame,speed},{temporary:true});
     },
     setScrubAxisSpeed,endScrubAxis,
+    getBranchNodes(){return {dry:tracks.source.level??tracks.source.gain,wet:tracks.wet.level??tracks.wet.gain};},
     configure,dispose,get axes(){return state();},get calibration(){return calibrationState();},get wetSignal(){return wetSignal;},
     setCalibration(mode){ensure();wetCalibration=validateCalibration(mode);applyCalibration(true);report({type:"axis-accepted",axis:"wet"});return true;},
     setMix(mix,solo){const values=scrubGains(mix,solo);Object.values(tracks).forEach((t,i)=>t.gain.gain.setTargetAtTime(values[i],ctx.currentTime,.005));}

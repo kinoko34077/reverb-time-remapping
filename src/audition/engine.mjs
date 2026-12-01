@@ -1,17 +1,19 @@
 import {createBrowserAuditionBackend,describeSeries,readSeries,measureSeries,measureSpectrogram} from "./browser-backend.mjs";
 import {SOURCE_TYPES,IR_TYPES} from "../materials.mjs";
+import {validateContributionSchedule} from "../integrated-reference-session.mjs";
+import {secondsToFrames} from "../convolution.mjs";
 import {validatePlaybackSpeed,SPEED_LIMIT} from "../../shared/atf/source-timeline.mjs";
 
 // RTR application owner. No DOM, old controller, presentation lifecycle,
 // or DSP implementation. The backend owns PCM/session/route resources.
 // A candidate route remains paused until a serialized, latest-only commit.
 const defaults=()=>({source:{kind:"piano-like",params:{}},ir:{kind:"dense",params:{}},
-  placement:{frames:0,sampleRate:48000},strategy:"normal",range:null,
+  placement:{frames:0,sampleRate:48000},strategy:"normal",range:null,contribution:null,
   spectral:{rate:1,lastNonzero:1,reference:null,boundary:"zero",outputFrames:null,fftFrames:2048,hopFrames:256,phaseLock:true}});
 const defaultMix=()=>({wet:.5,bypass:false,solo:"mix",gain:1,calibration:"natural"});
 const cloneDescriptor=d=>({kind:d.kind,params:{...d.params},...(d.file?{file:d.file}:{})});
 const descriptorView=d=>({kind:d.kind,params:{...d.params},name:d.file?.name??d.kind});
-const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null,spectral:{...s.spectral}});
+const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null,spectral:{...s.spectral},contribution:s.contribution?{...s.contribution}:null});
 const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
 const sameMaterial=(a,b)=>a===b;
 
@@ -37,7 +39,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const t=active?.bundle.timeline,p=active?.player.state;
     return Object.freeze({requested:{materials:settingsView(requested),mix:{...mix}},
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
-        source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,seriesRevision,
+        source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
       transport:{intent,running:!!p?.running,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
       pending:controller||pending?["preparation"]:[],error:error?{...error}:null});
@@ -134,7 +136,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const allowed=which==="source"?SOURCE_TYPES:IR_TYPES;
     if(!d||(!d.file&&!allowed.includes(d.kind))||d.params&&typeof d.params!=="object")
       return rejected("invalid material descriptor");
-    return updateSettings({[which]:cloneDescriptor(d),...(which==="ir"?{range:null,spectral:{...requested.spectral,reference:null,outputFrames:null}}:{})});
+    return updateSettings({[which]:cloneDescriptor(d),...(requested.strategy==="integrated-reference"?{strategy:"normal",contribution:null}:{}),...(which==="ir"?{range:null,spectral:{...requested.spectral,reference:null,outputFrames:null}}:{})});
   }
   function updateParams(which,patch){
     if(!patch||typeof patch!=="object")return rejected("invalid material parameters");
@@ -231,6 +233,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       Object.keys(patch).some(k=>!["range","reference","rate","boundary","freeze"].includes(k)))
       return rejected("invalid IR edit");
     if(!active||active.settings.ir!==requested.ir)return rejected("IR material not applied");
+    if(requested.strategy==="integrated-reference")return unsupported("finite contribution reference uses an explicit schedule");
     if(requested.strategy==="reverse")return unsupported("reverse placement: select a current-input IR strategy in detail");
     const ir=active.bundle.ir,prior=requested.strategy,hasRange=Object.hasOwn(patch,"range");
     let range=prior==="normal"?null:requested.range??(prior==="ir-window"?active.bundle.irRange:null);
@@ -274,10 +277,21 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       return Promise.resolve(receipt(nextId(),"accepted"));
     return updateSettings({strategy,range,spectral:sp});
   }
+  function setContributionReference(value){
+    if(closed||!active||active.bundle.progressive||active.settings.source!==requested.source||active.settings.ir!==requested.ir)
+      return rejected("finite applied source and IR required");
+    if(mix.calibration!=="natural")return rejected("finite contribution reference supports natural Mix only");
+    try{
+      const {frames:sourceFrames,sampleRate}=active.bundle.source;
+      const delay=secondsToFrames(requested.placement.frames/requested.placement.sampleRate,sampleRate);
+      const contribution=validateContributionSchedule(value,{sourceFrames,sampleRate,delay});
+      return updateSettings({strategy:"integrated-reference",contribution});
+    }catch(e){return rejected(e.message);}
+  }
   function capabilities(){return Object.freeze({
     targets:["ir"],strategies:["normal","reverse","ir-window","ir-spectral"],positionDomain:"comparison",
     sourceSpeed:false,excitation:false,sourceLoop:false,reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
-    integrated:false,background:false,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&requested.strategy!=="reverse",
+    integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:false,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
@@ -311,7 +325,8 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setSpeed:()=>unsupported("pitch-preserving source speed pending"),setLoop:()=>unsupported("source loop pending"),
       setExcitation:()=>unsupported("independent excitation pending")}),
     reverb:Object.freeze({setTarget:t=>t==="ir"?Promise.resolve(receipt(nextId(),"accepted")):unsupported("target pending"),
-      setStrategy:s=>["normal","reverse","ir-window","ir-spectral"].includes(s)?updateSettings({strategy:s}):unsupported("strategy pending"),
+      setStrategy:s=>["normal","reverse","ir-window","ir-spectral"].includes(s)?updateSettings({strategy:s,contribution:null}):unsupported("strategy pending"),
+      setContributionReference,
       setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
       editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?setRate(on?0:requested.spectral.lastNonzero):rejected("invalid freeze state"),
       setReference,setBoundary,setExperiment:patch=>{
@@ -325,7 +340,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setBypass:v=>typeof v==="boolean"?updateMix({bypass:v}):rejected("invalid bypass"),
       setSolo:v=>["mix","dry","wet"].includes(v)?updateMix({solo:v}):rejected("invalid solo"),
       setOutputGain:v=>finite(v,0,1)?updateMix({gain:v}):rejected("invalid gain"),
-      setCalibration:v=>["natural","compensated"].includes(v)?updateMix({calibration:v}):rejected("invalid calibration"),
+      setCalibration:v=>["natural","compensated"].includes(v)?requested.strategy==="integrated-reference"&&v!=="natural"?unsupported("finite contribution reference supports natural Mix only"):updateMix({calibration:v}):rejected("invalid calibration"),
       setProtection:()=>unsupported("fixed safety boundary")}),
     analysis:Object.freeze({describe,readWave:r=>analysis(r.series,r,false),
       readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),

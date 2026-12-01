@@ -65,6 +65,38 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.$eval(".spectrogram",e=>e.open=false);
     const before=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
     await page.click('[data-action="detail"]');assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),before);
+    // The same reverb controls operate constructed Wet, independently
+    // of the source transport. No finite IR rerender or T3 claim.
+    await page.select("[data-source]","sine");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="sine",{timeout:30000});
+    await page.select("[data-reverb-target]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
+    await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-overview]").getAttribute("aria-label")==="合成済みWet全体波形");
+    await page.$eval("[data-reference]",e=>{e.value=".3";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().transport.wet?.frame-14400)<2);
+    await page.click('[data-action="freeze"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.wet?.speed===0);
+    await page.select("[data-solo]","wet");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="wet");
+    await page.click('[data-action="save-a"]');
+    await page.waitForFunction(()=>fixtureEngine.compare.describe("A")?.wet?.speed===0);
+    const held=await page.evaluate(()=>({frame:fixtureEngine.getState().transport.wet.frame,source:fixtureEngine.getState().transport.position.frame}));
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(p=>fixtureEngine.getState().transport.position.frame>p+3000,{},held.source);
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    await page.$eval("[data-wet]",e=>{e.value="61";e.dispatchEvent(new Event("input"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.61);
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    await page.$eval("[data-rate]",e=>{e.value="-.5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(p=>fixtureEngine.getState().transport.wet?.speed===-.5&&fixtureEngine.getState().transport.wet.frame<p-512,{},held.frame);
+    await page.click('[data-action="pause"]');
+    await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
+    await page.click('[data-action="recall-a"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.wet?.speed===0&&fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    await page.select("[data-reverb-target]","ir");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-spectral",{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
     // A distinct T3 finite experiment: new excitation stops while prior
     // contribution age is held; its actual carrier continues in Wet output.
     await page.evaluate(()=>{

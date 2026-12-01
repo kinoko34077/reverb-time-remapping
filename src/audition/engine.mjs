@@ -235,6 +235,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     return updateSettings({spectral:{...requested.spectral,...patch}});
   }
   function setRate(value){
+    if(requested.strategy==="integrated-live")return editIR({rate:value});
     try{const rate=validatePlaybackSpeed(value);return spectralPatch({rate,...(rate===0?{}:{lastNonzero:rate})});}
     catch(e){return rejected(e.message);}
   }
@@ -245,12 +246,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     return spectralPatch({reference:p.frame});
   }
   function setRange(p){
-    if(requested.strategy==="integrated-live"){
-      const owner=active,v=owner.player.state.integrated;
-      if(!v||owner.settings!==requested||Object.keys(patch).some(k=>!["rate","freeze"].includes(k))||Object.hasOwn(patch,"rate")&&Object.hasOwn(patch,"freeze"))return unsupported("T3 live currently supports age rate and freeze only");
-      let rate;try{rate=Object.hasOwn(patch,"freeze")?(typeof patch.freeze==="boolean"?(patch.freeze?0:v.lastNonzero):(()=>{throw Error("invalid freeze")})()):validatePlaybackSpeed(patch.rate);}catch(error){return rejected(error.message);}
-      return command(async()=>{if(active!==owner)throw Error("T3 route changed");await owner.player.setIntegratedRate(rate);++revision;error=null;});
-    }
+    if(requested.strategy==="integrated-live")return unsupported("T3 live range changes require retained-history mapping");
     if(isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference")return unsupported("select the IR target first");
     if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>active.bundle.ir.frames)return rejected("invalid IR range");
     const sp=requested.spectral,reference=sp.reference;
@@ -269,6 +265,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       Object.keys(patch).some(k=>!["range","reference","rate","boundary","freeze"].includes(k)))
       return rejected("invalid IR edit");
     if(!active||active.settings.ir!==requested.ir)return rejected("IR material not applied");
+    if(requested.strategy==="integrated-live"){
+      const owner=active,v=owner.player.state.integrated;
+      if(!v||owner.settings!==requested||Object.keys(patch).some(k=>!["rate","freeze"].includes(k))||Object.hasOwn(patch,"rate")&&Object.hasOwn(patch,"freeze"))return unsupported("T3 live currently supports age rate and freeze only");
+      let rate;try{rate=Object.hasOwn(patch,"freeze")?(typeof patch.freeze==="boolean"?(patch.freeze?0:v.lastNonzero):(()=>{throw Error("invalid freeze")})()):validatePlaybackSpeed(patch.rate);}catch(error){return rejected(error.message);}
+      return command(async()=>{if(active!==owner)throw Error("T3 route changed");await owner.player.setIntegratedRate(rate);++revision;error=null;});
+    }
     if(isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference")return unsupported("select the IR target first");
     if(requested.strategy==="reverse")return unsupported("reverse placement: select a current-input IR strategy in detail");
     const ir=active.bundle.ir,prior=requested.strategy,hasRange=Object.hasOwn(patch,"range");
@@ -553,7 +555,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
       setContributionReference,
       setPlacement:p=>requested.strategy==="integrated-live"&&p?.frames!==0?unsupported("T3 live placement requires zero"):Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
-      editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?setRate(on?0:requested.spectral.lastNonzero):rejected("invalid freeze state"),
+      editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?(requested.strategy==="integrated-live"?editIR({freeze:on}):setRate(on?0:requested.spectral.lastNonzero)):rejected("invalid freeze state"),
       setReference,setBoundary,setExperiment:patch=>{
         if(!patch||Object.keys(patch).some(k=>!["outputFrames","fftFrames","hopFrames","phaseLock"].includes(k)))return rejected("invalid experiment patch");
         const p={...requested.spectral,...patch};

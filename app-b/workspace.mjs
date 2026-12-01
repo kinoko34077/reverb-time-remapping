@@ -193,7 +193,7 @@ export function mountAuditionWorkspace(root,engine){
   }});
   for(const button of root.querySelectorAll("[data-digit-for]"))button.onclick=()=>{
     const key=button.dataset.digitFor,m=targetMaterial(),r=currentRange();
-    if(!m||!editable()||((key==="start"||key==="end")&&!r))return;
+    if(!m||(!editable()&&!(key==="rate"&&engine.capabilities().integrated))||((key==="start"||key==="end")&&!r))return;
     const sr=m.sampleRate,limit=engine.capabilities().rateLimit;
     const signed=key==="rate",max=signed?limit:(key==="reference"?m.frames-1:m.frames)/sr;
     const min=signed?-limit:0,precision=signed?3:timePrecision(sr);
@@ -209,7 +209,7 @@ export function mountAuditionWorkspace(root,engine){
   overlay.querySelector("[data-wheel-done]").addEventListener("click",()=>{
     if(wheel.isOpen()||!digitDraft)return;
     const draft=digitDraft;digitDraft=null;
-    if(!draft.changed||!editable()||draft.axis!==targetAxis()||draft.revision!==engine.analysis.describe(targetAxis())?.seriesRevision||draft.settings!==state.requested.materials.strategy)return;
+    if(!draft.changed||(!editable()&&!(draft.key==="rate"&&engine.capabilities().integrated))||draft.axis!==targetAxis()||draft.revision!==engine.analysis.describe(targetAxis())?.seriesRevision||draft.settings!==state.requested.materials.strategy)return;
     const el=$("[data-"+draft.key+"]");
     el.value=String(draft.value);el.dispatchEvent(new Event("change"));
   });

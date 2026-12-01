@@ -13,6 +13,7 @@ export function mountAuditionWorkspace(root,engine){
 <section class="materials">
   <details><summary>原音 <span data-source-name>—</span></summary><label>音源<select data-source><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label><label>ファイル<input data-source-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label></details>
   <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"></label></details>
+  <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></div>
 </section>
 <section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
@@ -39,7 +40,7 @@ export function mountAuditionWorkspace(root,engine){
 <small>インパルス等の疎な入力向け。励振終了後も保持済み寄与を再進行。実時間操作ではありません。</small>
 <div class="control-row"><label>固定開始 <input data-t3-hold-start type="number" min="0" step=".01" value=".1"> s</label><label>固定終了 <input data-t3-hold-end type="number" min="0" step=".01" value=".5"> s</label><label>再進行速度 <input data-t3-resume type="number" step=".1" value="1"> ×</label></div>
 <div class="control-row"><label>励振終了 <input data-t3-excitation type="number" min="0" step=".01" value=".1"> s</label><label>出力長 <input data-t3-output type="number" min="0" step=".01" value="1"> s</label><button data-action="t3-reference">有限試聴を準備</button><output data-t3-status></output></div></details></section>
-<footer><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></footer></main>`;
+</main>`;
   const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
   let state=engine.getState(),rangeDraft=null,dead=false,lastAnalysis=0,measuring=false,analysisResults=null,selectedHz=null,raf=0;
   const call=async promise=>{try{const r=await promise;if(!["accepted","superseded"].includes(r.status))$("[data-status]").textContent=r.reason??r.status;}catch(e){$("[data-status]").textContent=e.message;}};
@@ -279,7 +280,8 @@ export function mountAuditionWorkspace(root,engine){
     if(range){setField($("[data-start]"),frameSeconds(range.start,range.sampleRate));setField($("[data-end]"),frameSeconds(range.end,range.sampleRate));}
     $("[data-range-label]").textContent=range?((range.end-range.start)/range.sampleRate).toFixed(3)+" s":wetMode()?"全Wet":"全IR";
     const pending=state.pending.includes("preparation");
-    $("[data-status]").textContent=state.error?.reason??(pending?"準備中 · 現在の音を維持":a?(state.transport.running?"再生中":"準備済み"):"未準備");
+    const permission=state.pending.includes("playback-permission");
+    $("[data-status]").textContent=pending?(a?"素材準備中 · 適用中の音を維持":"素材準備中"):permission?"再生許可待ち · 素材の選択は可能":state.error?.reason??(a?(state.transport.running?"再生中":"準備済み"):"未準備");
     action("retry").hidden=!state.error;
     for(const slot of ["a","b"])action("recall-"+slot).disabled=!engine.compare.describe(slot.toUpperCase());
     if(analysisResults?.basis==="material"&&(engine.analysis.describe("dry")?.seriesRevision!==analysisResults.dryRevision||

@@ -12,10 +12,30 @@ test("B actual live input stop leaves the existing Wet tail, then resumes withou
     const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
     await page.evaluateOnNewDocument(()=>{
       const Native=window.AudioContext;
+      window.__liveConvolvers=[];
+      const create=Native.prototype.createConvolver;
+      Native.prototype.createConvolver=function(){const node=create.call(this);window.__liveConvolvers.push(node);return node;};
       window.AudioContext=class extends Native{constructor(options){super({...options,sampleRate:48000});}};
     });
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
+    // Separate the native graph's gate/tail contract from the browser
+    // transport and observation path. No lowering of the live assertions.
+    const offline=await page.evaluate(async()=>{
+      const {createLiveConvolutionGraph}=await import("/src/live-convolution.mjs");
+      const sr=48000,n=sr*2,ctx=new OfflineAudioContext(2,n,sr);
+      const h=new Float32Array(sr/2);h[0]=h[h.length-1]=.5;
+      const g=createLiveConvolutionGraph(ctx,{sourceChannels:1,ir:{origin:0,sampleRate:sr,channels:[h]},wet:.5});
+      const x=ctx.createBuffer(1,n,sr);
+      x.copyToChannel(Float32Array.from({length:n},(_,i)=>.4*Math.sin(2*Math.PI*440*i/sr)),0);
+      const node=ctx.createBufferSource();node.buffer=x;node.connect(g.input);
+      const split=ctx.createChannelMerger(2);g.branches.dry.connect(split,0,0);g.branches.wet.connect(split,0,1);split.connect(ctx.destination);
+      const held=ctx.suspend(.75).then(()=>{g.setExcitation(false);return ctx.resume();});
+      node.start();const rendered=await ctx.startRendering();await held;
+      const rms=(ch,a,b)=>{const x=rendered.getChannelData(ch).subarray(Math.round(sr*a),Math.round(sr*b));return Math.sqrt(x.reduce((v,y)=>v+y*y,0)/x.length);};
+      return {before:[rms(0,.65,.72),rms(1,.65,.72)],tail:[rms(0,.85,1),rms(1,.85,1)],drained:[rms(0,1.4,1.55),rms(1,1.4,1.55)]};
+    });
+    console.log("EXCITATION_NATIVE_OFFLINE "+JSON.stringify(offline));
     await page.evaluate(async()=>{const m=await import("/app-b/main.mjs");window.e=m.engine;});
     await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");
@@ -33,16 +53,20 @@ test("B actual live input stop leaves the existing Wet tail, then resumes withou
     const capture=()=>page.evaluate(()=>{
       const s=e.getState(),r=e.analysis.readBranches();
       return {frame:s.transport.position.frame,gate:s.transport.excitation,revision:s.applied.revision,
-        series:e.analysis.describe("wet").seriesRevision,dry:r.data?.dry.levels.map(c=>c.rms),wet:r.data?.wet.levels.map(c=>c.rms)};
+        series:e.analysis.describe("wet").seriesRevision,dry:r.data?.dry.levels.map(c=>c.rms),wet:r.data?.wet.levels.map(c=>c.rms),
+        contextTime:r.data?.wet.contextTime,contextRate:r.data?.sampleRate,
+        kernels:window.__liveConvolvers.slice(-2).map(c=>({frames:c.buffer?.length,first:c.buffer?.getChannelData(0)[0],last:c.buffer?.getChannelData(0).at(-1)}))};
     });
-    const before=await capture();assert.ok(before.dry?.some(v=>v>.05));
+    const before=await capture();assert.ok(before.dry?.some(v=>v>.05)&&before.wet?.some(v=>v>.01),JSON.stringify(before));
     // Use the actual UI action, and take an early snapshot before the .5s delay elapses.
     await page.click('[data-action="excitation"]');
     await page.waitForFunction(()=>e.getState().transport.excitation?.enabled===false);
     await new Promise(r=>setTimeout(r,95));
     const tail=await capture();
+    console.log("EXCITATION_LIVE "+JSON.stringify({before,tail,offline}));
     assert.equal(tail.gate.history,"actual-only");
-    assert.ok(tail.dry?.every(v=>v<.002)&&tail.wet?.some(v=>v>.01),JSON.stringify(tail));
+    assert.ok(tail.dry?.every(v=>v<.002)&&tail.wet?.some(v=>v>.01),JSON.stringify({before,tail,offline}));
+    assert.ok(offline.tail[0]<.002&&offline.tail[1]>.01&&offline.drained.every(v=>v<.002),JSON.stringify(offline));
     assert.ok(tail.frame>before.frame);assert.equal(tail.series,before.series);
     await new Promise(r=>setTimeout(r,580));const drained=await capture();
     assert.ok(drained.dry?.every(v=>v<.002)&&drained.wet?.every(v=>v<.002),JSON.stringify(drained));

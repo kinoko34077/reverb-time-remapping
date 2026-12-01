@@ -14,7 +14,9 @@ export function mountAuditionWorkspace(root,engine){
   <details><summary>IR <span data-ir-name>—</span></summary><label>IR<select data-ir><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label><label>ファイル<input data-ir-file type="file" accept="audio/*"></label></details>
 </section>
 <section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><output data-time>0.00 s</output><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button></div>
-<div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div></div></section>
+<div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div>
+<details data-source-detail><summary>原音拡大波形</summary><div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="原音拡大波形"></canvas><span data-edge-a class="edge" hidden></span><span data-edge-b class="edge" hidden></span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
+<div class="control-row"><button data-zoom-out aria-label="原音縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="原音拡大">＋</button><button data-action="source-here">再生位置へ</button><button data-action="source-view" aria-pressed="false">表示移動</button></div></details></div></section>
 <section class="reverb"><div class="control-row"><strong>残響時間</strong><label>対象 <select data-reverb-target aria-label="残響操作対象"><option value="ir">IR</option><option value="wet">合成済みWet</option><option value="contribution" disabled>発生済み寄与</option></select></label><span class="grow"></span><output data-target>現在入力へのIR</output></div>
 <div class="control-row"><button data-action="full-range">全範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
 <div class="control-row" data-time-controls><button data-action="reverse" aria-label="逆行">◀</button><button data-action="freeze" aria-pressed="false">固定</button><button data-action="forward" aria-label="順行">▶</button><button data-action="unit-rate">1×</button><label>速度 <input data-rate type="number" step=".01"> ×</label><label>境界<select data-boundary><option value="zero">反復なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label><label>位置 <input data-reference type="number" min="0" step=".001"> s</label></div>
@@ -25,6 +27,7 @@ export function mountAuditionWorkspace(root,engine){
 <div class="control-row"><small data-capability>発生済み残響のFreezeは未接続</small><span class="grow"></span><button data-action="recall-a" disabled>A</button><button data-action="recall-b" disabled>B</button></div></section>
 <section class="mix"><label>Wet <input data-wet type="range" min="0" max="100" step=".1" value="50"><output data-wet-value>50%</output><small data-wet-mode></small></label><label>出力 <input data-gain type="range" min="0" max="100" step="1" value="100"><output data-gain-value>100%</output></label><div class="control-row" aria-label="保護後出力ピーク"><small>出力ピーク L/R</small><output data-output-level>—</output></div></section>
 <details class="analysis"><summary>スペクトラム</summary><label>計測対象 <select data-analysis-target><option value="material">Dry / Wet 素材</option><option value="output">保護後出力</option></select></label><small data-analysis-basis>出力の実測とは別</small><div class="legend"><span>Dry</span><span>Wet</span></div><canvas data-spectrum tabindex="0" aria-label="Dry Wet 周波数測定"></canvas><output data-measure>—</output></details>
+<details class="comparison-wave"><summary>比較波形</summary><div class="control-row"><label>素材 <select data-comparison-series><option value="dry">Dry</option><option value="wet">Wet</option><option value="reconstructed-ir">再合成IR</option></select></label><button data-action="comparison-here">現在位置へ</button><small data-comparison-basis></small></div><div data-comparison-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="比較素材全体波形"></canvas><span data-range hidden></span><i data-position></i></div><div class="control-row" data-overview-actions hidden><button type="button" data-build-overview hidden>全体波形を計算</button><small data-overview-status></small></div><div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="比較素材拡大波形"></canvas><span data-edge-a class="edge" hidden></span><span data-edge-b class="edge" hidden></span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div><div class="control-row"><button data-zoom-out aria-label="比較波形縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="比較波形拡大">＋</button></div></div></details>
 <details class="spectrogram"><summary>スペクトログラム</summary><label>分析対象 <select data-spectrogram-series><option value="ir">IR</option><option value="reconstructed-ir">再合成IR</option><option value="source">原音</option><option value="dry">Dry素材</option><option value="wet">Wet素材</option></select></label><button type="button" data-spectrogram-here hidden>現在位置周辺</button><small data-spectrogram-status></small><canvas data-spectrogram tabindex="0" aria-label="時刻・周波数・レベルの測定" style="display:block;width:100%;height:180px;touch-action:none"></canvas><output data-spectrogram-measure></output></details>
 <section class="experiment" hidden><div class="control-row"><label>処理戦略<select data-strategy><option value="normal">通常畳み込み</option><option value="reverse">逆配置畳み込み</option><option value="ir-window">IR範囲</option><option value="ir-spectral">有限IR再合成</option><option value="wet-spectral">合成済みWet・位相再合成</option><option value="wet-buffer">合成済みWet・raw比較</option><option value="integrated-reference" disabled>有限寄与別参照</option></select></label><label>配置(ms)<input data-placement type="number" step="1" value="0"></label></div><div class="control-row"><label>試聴<select data-solo><option value="mix">Mix</option><option value="dry">Dry</option><option value="wet">Wet</option></select></label><label>比較音量<select data-calibration><option value="natural">自然</option><option value="compensated">補正</option></select></label></div>
 <details class="contribution-experiment"><summary>T3 有限寄与別試聴（事前計算）</summary>
@@ -35,7 +38,7 @@ export function mountAuditionWorkspace(root,engine){
   const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
   let state=engine.getState(),rangeDraft=null,dead=false,lastAnalysis=0,measuring=false,analysisResults=null,selectedHz=null,raf=0;
   const call=async promise=>{try{const r=await promise;if(!["accepted","superseded"].includes(r.status))$("[data-status]").textContent=r.reason??r.status;}catch(e){$("[data-status]").textContent=e.message;}};
-  let viewOnly=false;
+  let viewOnly=false,sourceViewOnly=false;
   const wetMode=()=>["wet-buffer","wet-spectral"].includes(state.applied?.materials.strategy);
   const targetAxis=()=>wetMode()?"wet":"ir";
   const targetMaterial=()=>wetMode()?engine.analysis.describe("wet"):state.applied?.ir;
@@ -51,7 +54,23 @@ export function mountAuditionWorkspace(root,engine){
   const applyEdit=patch=>call(editTarget(patch));
   const sourceFrame=()=>{const p=state.transport.position,t=state.applied?.timeline,s=state.applied?.source;
     return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
-  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",getFrame:sourceFrame,onSeek:p=>call(engine.transport.seek(p))});
+  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly,onSeek:p=>call(engine.transport.seek(p))});
+  const comparisonName=()=>$("[data-comparison-series]").value;
+  const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"&&state.transport.wet?state.transport.wet.frame:state.transport.position.frame;
+  const comparisonWave=createWorkspaceWave({root:$("[data-comparison-wave]"),engine,series:"dry",detail:true,getFrame:comparisonFrame,getViewOnly:()=>true});
+  function updateComparisonWave(){
+    if(!$(".comparison-wave").open)return;
+    const name=comparisonName(),m=engine.analysis.describe(name);
+    comparisonWave.setSeries(m,name);comparisonWave.refresh();
+    $("[data-comparison-basis]").textContent=!m?"現在の経路では取得不可":m.basis==="material-reference"?"素材参照計算 · 実出力ではない":m.basis==="constructed-wet"?"再生用合成素材 · 実出力ではない":"準備済み素材 · 実出力ではない";
+    action("comparison-here").disabled=!m;
+  }
+  $(".comparison-wave").ontoggle=()=>{if($(".comparison-wave").open){updateComparisonWave();comparisonWave.centerAtFrame(comparisonFrame());}else comparisonWave.setSeries(null);};
+  $("[data-comparison-series]").onchange=()=>{updateComparisonWave();comparisonWave.centerAtFrame(comparisonFrame());};
+  action("comparison-here").onclick=()=>comparisonWave.centerAtFrame(comparisonFrame());
+  action("source-here").onclick=()=>sourceWave.centerAtFrame(sourceFrame());
+  action("source-view").onclick=()=>{sourceViewOnly=!sourceViewOnly;action("source-view").setAttribute("aria-pressed",String(sourceViewOnly));sourceWave.refresh();};
+  $("[data-source-detail]").ontoggle=()=>{if($("[data-source-detail]").open)sourceWave.centerAtFrame(sourceFrame());};
   const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,series:"ir",detail:true,getRange:currentRange,
     getFrame:()=>wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0,
     getViewOnly:()=>viewOnly||!editable(),
@@ -180,7 +199,7 @@ export function mountAuditionWorkspace(root,engine){
     if(sd)sourceWave.setSeries(sd);if(id)irWave.setSeries(id,name);
     $("[data-ir-wave] [data-overview]").setAttribute("aria-label",name==="wet"?"合成済みWet全体波形":"IR全体波形");
     $("[data-ir-wave] [data-detail]").setAttribute("aria-label",name==="wet"?"合成済みWet拡大波形":"IR拡大波形");
-    sourceWave.refresh();irWave.refresh();updateSpectrogram();
+    sourceWave.refresh();irWave.refresh();updateSpectrogram();updateComparisonWave();
   }
   const handlers={play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
     bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),
@@ -257,5 +276,5 @@ export function mountAuditionWorkspace(root,engine){
   let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;observeOutput();void analyze();}raf=requestAnimationFrame(frame);}
   raf=requestAnimationFrame(frame);
   const unsubscribe=engine.subscribe(render);
-  return {dispose(){dead=true;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();spectrogram.dispose();root.replaceChildren();}};
+  return {dispose(){dead=true;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};
 }

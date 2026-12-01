@@ -5,8 +5,10 @@ import {buildWaveformOverview,drawOverviewPeaks} from "../shared/atf/waveform-ra
 // ATF editor and overview own waveform sampling, drawing and gesture geometry.
 export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeMoveDraft=()=>{},onRangeCommit=()=>{},onRangeCancel=()=>{},onSeek=()=>{},getFrame=()=>0,getViewOnly=()=>false}){
   const canvas=root.querySelector("[data-overview]"),position=root.querySelector("[data-position]"),
-    range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]");
-  let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null;
+    range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]"),
+    overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]");
+  let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null,deferred=false;
+  const setOverviewStatus=text=>{if(overviewStatus)overviewStatus.textContent=text;};
   const paint=(redraw=false)=>{
     if(!reader||disposed||!canvas.clientWidth)return;
     if(redraw)drawOverviewPeaks(canvas,reader.overviewPeaks,{source:reader,cssHeight:canvas.clientHeight,minWidth:1});
@@ -103,20 +105,36 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       const draft=onRangeMoveDraft(delta,r);if(draft)onRangeCommit(draft);
     });
   }
+  function startOverview(candidate=reader){
+    if(!candidate||disposed||work?.reader===candidate)return;
+    if(overviewAction)overviewAction.disabled=true;
+    const job={reader:candidate};work=job;
+    job.promise=buildWaveformOverview(candidate,{isSourceCurrent:()=>!disposed&&reader===candidate,
+      onStart:()=>{paint(true);setOverviewStatus("全体波形を計算中");},
+      onBins:(start,end,bin)=>{editor?.refreshOverview(start,end,bin);paint(true);},
+      onComplete:()=>{paint(true);const complete=candidate.overviewPeaks?.every(Boolean);
+        setOverviewStatus(complete?"":"未取得区間あり");if(overviewAction)overviewAction.hidden=!!complete||!deferred;}
+    }).catch(()=>{if(reader===candidate){canvas.dataset.ready="unavailable";setOverviewStatus("全体波形を取得できません");}})
+      .finally(()=>{if(work===job){work=null;if(overviewAction)overviewAction.disabled=false;}});
+  }
+  if(overviewAction)overviewAction.onclick=()=>startOverview();
   function setSeries(next,name=series){
     if(!next||next.seriesRevision===revision)return;
     finishMove(false);
     if(dragRange){dragRange=null;onRangeCancel();}
-    revision=next.seriesRevision;metadata=next;center=Math.floor(next.frames/2);
+    revision=next.seriesRevision;metadata=next;
+    deferred=!!overviewAction&&next.bounded&&name==="wet";
+    center=deferred?Math.max(0,Math.min(next.frames-1,Math.round(getFrame()))):Math.floor(next.frames/2);
     const candidate={sourceFrames:next.frames,windowFrames:65536,maxReadFrames:65536,async read(start,count){
       const result=await engine.analysis.readWave({series:name,start,frames:count});
       if(result.status!=="accepted"||reader!==candidate)throw Error("stale PCM");
       return result.data;
     }};
-    reader=candidate;editor?.setSource(reader,next.sampleRate);
-    work=buildWaveformOverview(candidate,{isSourceCurrent:()=>!disposed&&reader===candidate,
-      onStart:()=>paint(true),onBins:(start,end,bin)=>{editor?.refreshOverview(start,end,bin);paint(true);},onComplete:()=>paint(true)})
-      .catch(()=>{if(reader===candidate)canvas.dataset.ready="unavailable";});
+    reader=candidate;work=null;
+    if(overviewAction){overviewAction.hidden=!deferred;overviewAction.disabled=false;}
+    setOverviewStatus(deferred?"全体未計算 · 拡大波形は局所読取":"");
+    editor?.setSource(reader,next.sampleRate);paint(true);
+    if(!deferred)startOverview(candidate);
   }
   const seek=frame=>{
     if(!metadata)return;frame=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));

@@ -20,17 +20,43 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
     const range=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
     assert.ok(range.end>range.start);
+    // Transfer the actual endpoint gesture guarantee to the new B. Draft
+    // movement must not prepare audio, and one release commits the range.
+    const detail=await page.$("[data-ir-wave] [data-detail]");
+    await detail.evaluate(e=>e.scrollIntoView({block:"center"}));
+    await page.waitForFunction(()=>!document.querySelector("[data-ir-wave] [data-edge-b]").hidden);
+    const box=await detail.boundingBox(),edge=await page.$eval("[data-ir-wave] [data-edge-b]",e=>e.getBoundingClientRect().left+e.getBoundingClientRect().width/2);
+    const revision=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
+    await page.mouse.move(edge,box.y+box.height/2);await page.mouse.down();
+    assert.equal(await page.$eval("[data-ir-wave] .detail-wave",e=>e.dataset.interaction),"b");
+    await page.mouse.move(Math.min(box.x+box.width-10,edge+24),box.y+box.height/2,{steps:4});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),revision);
+    await page.mouse.up();
+    await page.waitForFunction(end=>fixtureEngine.getState().applied.irRange.end>end,{timeout:30000},range.end);
+    const editedRange=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
+    assert.equal(editedRange.start,range.start);
     const handle=await page.waitForSelector("[data-range-move]:not([hidden])",{visible:true});
     await handle.evaluate(e=>e.scrollIntoView({block:"center"}));
     const rect=await handle.boundingBox();
     assert.ok(rect);
     await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
     await page.mouse.down();await page.mouse.move(rect.x+rect.width/2+35,rect.y+rect.height/2,{steps:5});await page.mouse.up();
-    await page.waitForFunction(start=>fixtureEngine.getState().applied.irRange.start>start,{timeout:30000},range.start);
+    await page.waitForFunction(start=>fixtureEngine.getState().applied.irRange.start>start,{timeout:30000},editedRange.start);
     const moved=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
-    assert.equal(moved.end-moved.start,range.end-range.start);
+    assert.equal(moved.end-moved.start,editedRange.end-editedRange.start);
     await page.$eval("[data-wet]",e=>{e.value="70";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
+    // Source detail is a view of the same source, not another transport.
+    await page.$eval("[data-source-detail]",e=>e.open=true);
+    await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-detail]").dataset.spanFrames)>0);
+    await page.click('[data-action="source-view"]');
+    const sourceBefore=await page.evaluate(()=>fixtureEngine.getState().transport.position.frame);
+    await page.$eval("[data-source-wave] [data-overview]",e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true})));
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.position.frame),sourceBefore);
+    await page.click('[data-action="source-view"]');
+    await page.$eval("[data-source-wave] [data-overview]",e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true})));
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+    await page.$eval("[data-source-detail]",e=>e.open=false);
     // Use a short real kernel to verify finite IR time rendering, not a
     // simulated rate flag or the unrelated contribution-age Freeze.
     await page.$eval("[data-ir-duration]",e=>{e.value=".08";e.dispatchEvent(new Event("change"));});
@@ -39,6 +65,25 @@ test("v2 independent workspace fixture uses engine state, actual source and IR w
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
     const spectral=await page.evaluate(()=>({applied:fixtureEngine.getState().applied.spectral,ir:fixtureEngine.analysis.describe("reconstructed-ir")}));
     assert.equal(spectral.applied.outputFrames,spectral.ir.frames);assert.equal(spectral.applied.outputFrames,7680);
+    // Shared digit wheel is a draft; cancel does not change audio settings.
+    await page.click('[data-digit-for="rate"]');
+    await page.waitForFunction(()=>!document.querySelector("#vr-wheel-overlay").hidden);
+    await page.$eval('[data-wheel-place="-1"]',e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true})));
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
+    await page.click("#vr-wheel-overlay .vr-wheel-header [data-wheel-cancel]");
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
+    await page.click('[data-digit-for="rate"]');
+    await page.waitForFunction(()=>!document.querySelector("#vr-wheel-overlay").hidden);
+    await page.$eval('[data-wheel-place="-1"]',e=>e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true})));
+    await page.click("[data-wheel-done]");
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.6,{timeout:30000});
+    await page.$eval("[data-rate]",e=>{e.value=".5";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
+    await page.$eval(".comparison-wave",e=>e.open=true);
+    await page.select("[data-comparison-series]","reconstructed-ir");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-comparison-wave] [data-overview]").dataset.ready)>0);
+    assert.match(await page.$eval("[data-comparison-basis]",e=>e.textContent),/準備済み素材/);
+    await page.$eval(".comparison-wave",e=>e.open=false);
     await page.click('[data-action="freeze"]');
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===0,{timeout:30000});
     await page.click('[data-action="freeze"]');

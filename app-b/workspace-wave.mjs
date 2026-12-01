@@ -103,13 +103,13 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       const draft=onRangeMoveDraft(delta,r);if(draft)onRangeCommit(draft);
     });
   }
-  function setSeries(next){
+  function setSeries(next,name=series){
     if(!next||next.seriesRevision===revision)return;
     finishMove(false);
     if(dragRange){dragRange=null;onRangeCancel();}
     revision=next.seriesRevision;metadata=next;center=Math.floor(next.frames/2);
     const candidate={sourceFrames:next.frames,windowFrames:65536,maxReadFrames:65536,async read(start,count){
-      const result=await engine.analysis.readWave({series,start,frames:count});
+      const result=await engine.analysis.readWave({series:name,start,frames:count});
       if(result.status!=="accepted"||reader!==candidate)throw Error("stale PCM");
       return result.data;
     }};

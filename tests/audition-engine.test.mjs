@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createAuditionEngine} from "../src/audition/engine.mjs";
 import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 
-function harness({progressive=false}={}){
+function harness({progressive=false,activate=async()=>{}}={}){
   const routes=[],bundles=[],gates=[];
   const makeBundle=settings=>{
     const bundle={timeline:createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000}),
@@ -20,7 +20,7 @@ function harness({progressive=false}={}){
     bundles.push(bundle);return bundle;
   };
   const outputIntents=[];
-  const backend={updateOutput:value=>outputIntents.push({...value}),async activate(){},async prepare(settings,{signal}){
+  const backend={updateOutput:value=>outputIntents.push({...value}),activate,async prepare(settings,{signal}){
     if(settings.source.kind==="noise")throw Error("fixture failure");
     if(settings.source.kind==="saw")await new Promise(resolve=>gates.push(resolve));
     if(signal.aborted)throw Error("cancelled");
@@ -138,4 +138,24 @@ test("engine disposal mutes the output owner before blocked preparation finishes
   assert.deepEqual(outputIntents.at(-1),{intent:"stopped",running:false,pending:false});
   gates.shift()();
   assert.equal((await pending).status,"superseded");await disposed;
+});
+
+test("material preparation and Stop do not wait for playback permission",async()=>{
+  const unlock=[];
+  const {engine:e}=harness({activate:()=>new Promise(resolve=>unlock.push(resolve))});
+  try{
+    const play=e.transport.play();
+    assert.equal(unlock.length,1);
+    assert.ok(e.getState().pending.includes("playback-permission"));
+    assert.equal((await e.materials.selectSource({kind:"sine"})).status,"accepted");
+    assert.equal(e.getState().applied.materials.source.kind,"sine");
+    assert.equal(e.getState().transport.running,false);
+    assert.equal((await e.transport.stop()).status,"accepted");
+    assert.equal((await play).status,"superseded");
+    unlock.shift()();await tick();
+    assert.equal(e.getState().transport.running,false);
+    const retry=e.transport.play();unlock.shift()();
+    assert.equal((await retry).status,"accepted");
+    assert.equal(e.getState().transport.running,true);
+  }finally{await e.dispose();}
 });

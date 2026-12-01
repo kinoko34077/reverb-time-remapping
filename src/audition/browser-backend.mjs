@@ -51,14 +51,21 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
     else if(!playing&&router.state.playing)router.pause();
   }
   const outputState=()=>router?.state??{playing:false,route:"stopped",reason:null,mediaAvailable:false};
-  async function activate(){
+  // Context creation supplies the processing rate and graph, not permission
+  // to produce audio. A file selection never waits for resume().
+  function initialize(){
     if(closed)throw Error("audio backend disposed");
     if(!ctx){
       ctx=createContext();
       try{if(globalThis.navigator?.audioSession)navigator.audioSession.type="playback";}catch{}
       ensureOutput();
     }
-    await ctx.resume();return ctx;
+    return ctx;
+  }
+  async function activate(){
+    const context=initialize();
+    if(context.state!=="running")await context.resume();
+    return context;
   }
   async function prepare(settings,{signal,previous=null}){
     const {source,ir,placement}=settings;
@@ -79,7 +86,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         if(estimate.withinBudget){
           sourcePCM=await resamplePCM(await readLocalAudio(source.file,{signal}),kernel.sampleRate);
           reader.dispose();reader=null;
-        }else if(reader.canReadPCM===false)throw Error("This browser cannot decode this long source progressively");
+        }else if(reader.canReadPCM===false)throw Error("原音: 長尺素材の逐次デコードが利用できません（"+reader.progressiveError+"）。全長の一括準備はPCM予算を超えます。");
       }else sourcePCM=await resamplePCM(makeSource(source.kind,source.params),kernel.sampleRate);
       abort(signal);
       const range=settings.range;
@@ -235,7 +242,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
     if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();bus?.disconnect();
     spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();
   }
-  return {activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
+  return {initialize,activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
 }
 
 export function describeSeries(bundle,name){

@@ -80,3 +80,28 @@ test("finite progressive source is read in bounded windows and materialized with
   assert.deepEqual(Array.from(material.channels[0]),[0,1,2,3,4,5,6,7,8,9]);
   assert.deepEqual(Array.from(material.channels[1]),[-0,-1,-2,-3,-4,-5,-6,-7,-8,-9]);
 });
+
+test("validated metadata survives a throwing progressive capability check",async()=>{
+  const {api,inputs}=mediaFor(2);
+  const getTrack=api.Input.prototype.getPrimaryAudioTrack;
+  api.Input.prototype.getPrimaryAudioTrack=async function(){
+    return {...await getTrack.call(this),canDecode:async()=>{throw Error("codec unavailable");}};
+  };
+  const source=await openProgressiveMaterial({name:"codec.mp3"},{media:api});
+  assert.equal(source.canReadPCM,false);
+  assert.equal(source.sourceFrames,8640000);
+  assert.match(source.progressiveError,/codec unavailable/);
+  assert.ok(inputs.every(input=>input.disposed));
+});
+
+test("validated metadata survives shared reader initialization failure",async()=>{
+  const {api,inputs}=mediaFor(2);
+  api.AudioSampleSink=class{constructor(){throw Error("sink initialization failed");}};
+  const source=await openProgressiveMaterial({name:"reader.mp3"},{media:api});
+  assert.equal(source.canReadPCM,false);
+  assert.equal(source.channelCount,2);
+  assert.equal(source.duration,180);
+  assert.match(source.progressiveError,/sink initialization failed/);
+  assert.equal(inputs.length,2);
+  assert.ok(inputs.every(input=>input.disposed));
+});

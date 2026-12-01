@@ -88,7 +88,7 @@ export async function openProgressiveMaterial(file,{media, ...options}={}){
   if(!file||typeof file!=="object")throw new TypeError("音源ファイルがありません");
   const api=media??await import("../shared/atf/vendor/mediabunny-1.66.1.mjs");
   const probe=new api.Input({formats:api.ALL_FORMATS,source:new api.BlobSource(file)});
-  let progressiveReadable=false,metadata;
+  let progressiveReadable=false,metadata,progressiveError;
   try{
     if(!await probe.canRead())throw Error("対応していない音声形式です");
     const track=await probe.getPrimaryAudioTrack();
@@ -103,14 +103,20 @@ export async function openProgressiveMaterial(file,{media, ...options}={}){
     if(!Number.isFinite(sampleRate)||sampleRate<=0||!Number.isFinite(duration)||duration<=0||
        !Number.isSafeInteger(sourceFrames)||sourceFrames<1)
       throw Error("音声の長さ・チャンネル情報を読み取れません");
-    progressiveReadable=await track.canDecode();
     metadata={fileName:file.name||"audio",duration,sourceStartTime,sourceFrames,
       sampleRate,channelCount:count,windowFrames:65_536,maxReadFrames:1_048_576};
+    try{progressiveReadable=await track.canDecode();}
+    catch(error){progressiveError=String(error?.message??error);}
   }finally{probe.dispose();}
-  if(!progressiveReadable){
-    return {...metadata,file,canReadPCM:false,stats:()=>({cachedFrames:0,windows:0}),
-      read:async()=>{throw Error("このブラウザは逐次音声デコードに対応していません");},dispose(){}};
+  if(progressiveReadable){
+    try{
+      const source=await createProgressiveAudioSource(file,{...options,media:api});
+      return {...source,file,canReadPCM:true};
+    }catch(error){progressiveError=String(error?.message??error);}
   }
-  const source=await createProgressiveAudioSource(file,{...options,media:api});
-  return {...source,file,canReadPCM:true};
+  // Valid metadata is still useful for the consumer's bounded native-decode
+  // decision. Invalid metadata/channel counts above must never fall back.
+  return {...metadata,file,canReadPCM:false,progressiveError:progressiveError??"逐次デコード非対応",
+    stats:()=>({cachedFrames:0,windows:0}),
+    read:async()=>{throw Error("このブラウザは逐次音声デコードに対応していません: "+(progressiveError??"非対応"));},dispose(){}};
 }

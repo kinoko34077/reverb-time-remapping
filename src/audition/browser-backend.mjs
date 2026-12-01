@@ -99,6 +99,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       abort(signal);
       let disposed=false;
       const mode=settings.strategy;
+      const independentWet=["wet-buffer","wet-spectral"].includes(mode);
+      if(independentWet&&reader)throw Error("independent Wet time currently requires a finite decoded comparison");
       // A window's range and original IR are material properties. The
       // actual rendered comparison timeline may have a signed origin.
       const timeline=session.progressive?session.outputFor(mode).timeline:session.timeline;
@@ -108,7 +110,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       };
       if(!session.progressive){
         series.dry={pcm:session.signals.dry,domain:"comparison",origin:timeline.start};
-        series.wet={pcm:session.signals[mode],domain:"comparison",origin:timeline.start};
+        series.wet={pcm:session.signals[independentWet?"normal":mode],domain:"comparison",origin:timeline.start};
       }
       if(reconstructed)series["reconstructed-ir"]={pcm:reconstructed,domain:"reconstructed-ir",origin:0};
       // The finite comparison already owns an aligned Dry series, including
@@ -151,8 +153,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         maxReadFrames:SOURCE_WINDOW_FRAMES,windowFrames:SOURCE_WINDOW_FRAMES,
         async read(start,frames){return readSeries({series},"dry",{start,frames});}
       }):null;
-      const liveMix=liveFinite||liveProgressive;
-      return {timeline,progressive:!!reader,liveMix,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
+      const liveMix=liveFinite||liveProgressive||independentWet;
+      return {timeline,progressive:!!reader,liveMix,independentWet,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
         series,mode,settings,kernel,sourcePCM,baseSession:reusableBase,
         spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
         contribution:session.contribution??null,
@@ -161,7 +163,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         async createRoute(mix,onState){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
-          let selected=liveFinite&&mix.calibration==="natural"?
+          if(independentWet&&mix.calibration!=="natural")throw Error("independent Wet time currently uses natural Mix");
+          let selected=independentWet?session.signals.dry:liveFinite&&mix.calibration==="natural"?
             {source:dryReader,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
               mode:"normal",ir:liveKernel,mix:mix.wet,solo,
               predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
@@ -170,7 +173,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           const player=createPreviewPlayer(ctx,{onState});
           try{
             player.setVolume(mix.gain);
-            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true}))
+            if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:session.signals.normal,mode,mix:mix.wet,solo,calibration:"natural"}}:{})}))
               throw Error("audio route was not accepted");
             return player;
           }catch(e){player.dispose();throw e;}

@@ -298,7 +298,9 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function setStrategy(strategy){
     if(!["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"].includes(strategy))return unsupported("strategy pending");
     if(isWetStrategy(strategy)&&mix.calibration!=="natural")return rejected("independent Wet time uses natural Mix");
-    return updateSettings({strategy,contribution:null,...(isWetStrategy(strategy)?{}:{irReturnStrategy:strategy})});
+    const irReturnStrategy=isWetStrategy(strategy)?
+      (isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference"?requested.irReturnStrategy:requested.strategy):strategy;
+    return updateSettings({strategy,contribution:null,irReturnStrategy});
   }
   function setTarget(target){
     if(target==="wet")return isWetStrategy(requested.strategy)?Promise.resolve(receipt(nextId(),"accepted")):setStrategy("wet-spectral");

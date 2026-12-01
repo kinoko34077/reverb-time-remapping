@@ -157,8 +157,9 @@ export function mountAuditionWorkspace(root,engine){
   const digitFields={rate:"速度 (×)",reference:"位置 (s)",start:"開始 (s)",end:"終了 (s)"};
   const wheel=createDigitWheelPicker({document:root.ownerDocument,root,onValue:(key,value)=>{
     if(!digitDraft||digitDraft.key!==key||!Number.isFinite(value))return false;
-    if(value<digitDraft.min||value>digitDraft.max)return false;
-    digitDraft.value=value;return true;
+    const coordinate=digitDraft.key==="rate"?value:Math.round(value*digitDraft.sr);
+    if(coordinate<digitDraft.min||coordinate>digitDraft.max)return false;
+    digitDraft.value=value;digitDraft.changed=value!==digitDraft.original;return true;
   }});
   for(const button of root.querySelectorAll("[data-digit-for]"))button.onclick=()=>{
     const key=button.dataset.digitFor,m=targetMaterial(),r=currentRange();
@@ -171,14 +172,14 @@ export function mountAuditionWorkspace(root,engine){
     const highest=Math.max(0,Math.floor(Math.log10(Math.max(1,max))));
     const places=Array.from({length:highest+precision+1},(_,i)=>highest-i);
     const rounded=Number(value.toFixed(precision));
-    digitDraft={key,value:rounded,min,max,axis:targetAxis(),revision:engine.analysis.describe(targetAxis())?.seriesRevision,settings:state.requested.materials.strategy,changed:false};
+    digitDraft={key,value:rounded,original:rounded,min,max:signed?max:key==="reference"?m.frames-1:m.frames,sr,axis:targetAxis(),revision:engine.analysis.describe(targetAxis())?.seriesRevision,settings:state.requested.materials.strategy,changed:false};
     wheel.open({key,label:digitFields[key],value:rounded,places,signed,trigger:button});
   };
   const overlay=root.querySelector("#vr-wheel-overlay");
   overlay.querySelector("[data-wheel-done]").addEventListener("click",()=>{
     if(wheel.isOpen()||!digitDraft)return;
     const draft=digitDraft;digitDraft=null;
-    if(!editable()||draft.axis!==targetAxis()||draft.revision!==engine.analysis.describe(targetAxis())?.seriesRevision||draft.settings!==state.requested.materials.strategy)return;
+    if(!draft.changed||!editable()||draft.axis!==targetAxis()||draft.revision!==engine.analysis.describe(targetAxis())?.seriesRevision||draft.settings!==state.requested.materials.strategy)return;
     const el=$("[data-"+draft.key+"]");
     el.value=String(draft.value);el.dispatchEvent(new Event("change"));
   });

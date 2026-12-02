@@ -12,6 +12,8 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
     await page.evaluateOnNewDocument(()=>{
       const create=AudioContext.prototype.createConvolver;window.convolvers=0;
+      const offline=OfflineAudioContext.prototype.createConvolver;window.offlineConvolvers=0;
+      OfflineAudioContext.prototype.createConvolver=function(){window.offlineConvolvers++;return offline.call(this);};
       AudioContext.prototype.createConvolver=function(){window.convolvers++;return create.call(this);};
     });
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
@@ -21,11 +23,26 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     await page.select("[data-source]","saw");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="saw"&&convolvers>0,{timeout:30000});
     const preparedCount=await page.evaluate(()=>convolvers);
+    assert.equal(await page.evaluate(()=>offlineConvolvers),0,"normal preparation does not precompute Wet PCM");
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.running,{timeout:30000});
     assert.equal(await page.evaluate(()=>convolvers),preparedCount,"first Play reuses the prepared live graph");
     await page.click('[data-action="pause"]');
     await page.waitForFunction(()=>!e.getState().transport.running);
+    const reference=await page.evaluate(async()=>{
+      const m=e.analysis.describe("wet"),frames=1024,start=-m.origin;
+      const x=(await e.analysis.readWave({series:"source",start:0,frames})).data.channels;
+      const h=(await e.analysis.readWave({series:"ir",start:0,frames})).data.channels;
+      const y=(await e.analysis.readWave({series:"wet",start,frames})).data.channels;
+      let error=0,peak=0;
+      for(let c=0;c<y.length;c++)for(let n=0;n<frames;n++){
+        let expected=0;for(let k=0;k<=n;k++)expected+=x[Math.min(c,x.length-1)][k]*h[Math.min(c,h.length-1)][n-k];
+        error=Math.max(error,Math.abs(y[c][n]-expected));peak=Math.max(peak,Math.abs(expected));
+      }
+      return {error,peak,basis:m.basis,offlineConvolvers};
+    });
+    assert.equal(reference.basis,"material-reference");assert.ok(reference.offlineConvolvers>0);
+    assert.ok(reference.error<=1e-6*Math.max(1,reference.peak),JSON.stringify(reference));
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
     assert.equal(await page.evaluate(()=>e.getState().applied.materials.strategy),"normal");

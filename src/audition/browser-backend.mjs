@@ -6,7 +6,7 @@ import {extractIRWindow} from "../ir-window.mjs";
 import {secondsToFrames} from "../convolution.mjs";
 import {SOURCE_WINDOW_FRAMES} from "../../shared/atf/source-pcm-renderer.mjs";
 import {createProgressiveSession} from "../progressive-session.mjs";
-import {createProgressiveShiftedSourceReader,createProgressivePaddedReader} from "../progressive-signed-reader.mjs";
+import {createProgressiveShiftedSourceReader,createProgressivePaddedReader,createFiniteAlignedReader} from "../progressive-signed-reader.mjs";
 import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
 import {createIntegratedLiveBundle} from "../integrated-live-bundle.mjs";
 import {matchKernelSampleRate} from "../progressive-convolution.mjs";
@@ -71,7 +71,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
   }
   async function prepare(settings,{signal,previous=null}){
     const {source,ir,placement}=settings;
-    let reader=null,session=null,sourcePCM=null;
+    let reader=null,session=null,sourcePCM=null,lazyNormal=null;
     try{
       const sameIR=previous?.settings.ir===ir;
       const kernel=sameIR?previous.kernel:ir.file?await readLocalAudio(ir.file,{signal}):makeIR(ir.kind,ir.params);
@@ -106,7 +106,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       const range=settings.range;
       if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
       const irWindow=range?{start:range.start/kernel.sampleRate,duration:(range.end-range.start)/kernel.sampleRate,calibration:"natural"}:undefined;
-      const reuseFinite=previous?.baseSession&&!previous.progressive&&cached&&sameIR&&
+      const deferNormal=!!sourcePCM&&settings.strategy==="normal"&&predelay>=0&&predelay<=60;
+      const reuseFinite=previous?.baseSession&&!previous.baseSession.lazyNormal&&!deferNormal&&!previous.progressive&&cached&&sameIR&&
         previous.settings.placement.frames===placement.frames&&previous.settings.placement.sampleRate===placement.sampleRate;
       // Reuse actual accepted finite comparison and its immutable convolution
       // assets. Do not share mutable progressive output readers.
@@ -131,7 +132,11 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         const requiredMode=["wet-buffer","wet-spectral"].includes(settings.strategy)?"normal":settings.strategy;
         const baseSession=reuseFinite?previous.baseSession:reader?
           createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
-          await prepareComparison(sourcePCM,kernel,{predelay,irWindow,requiredMode,boundedAlignment:true});
+          await prepareComparison(sourcePCM,kernel,{predelay,irWindow,requiredMode,boundedAlignment:true,
+            prepareNormalWet:deferNormal?({interval,delay,channelCount})=>{
+              lazyNormal=createLazyFiniteNormalWet(sourcePCM,kernel,{interval,delay,channelCount});
+              return lazyNormal;
+            }:null});
         session=baseSession;
         if(reuseFinite&&baseSession.requiredMode!==requiredMode)
           session=await baseSession.withMode(requiredMode,irWindow);
@@ -172,7 +177,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       };
       if(!session.progressive){
         series.dry={pcm:session.signals.dry,domain:"comparison",origin:timeline.start};
-        series.wet={pcm:session.signals[independentWet?"normal":mode],domain:"comparison",origin:timeline.start};
+        series.wet={pcm:session.signals[independentWet?"normal":mode],domain:"comparison",origin:timeline.start,
+          ...(lazyNormal?{basis:"material-reference"}:{})};
       }
       if(reconstructed)series["reconstructed-ir"]={pcm:reconstructed,domain:"reconstructed-ir",origin:0};
       // The finite comparison exposes the same signed Dry/Wet timeline
@@ -252,15 +258,47 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
             return player;
           }catch(e){player.dispose();throw e;}
         },
-        dispose(){if(disposed)return;disposed=true;wetReference?.dispose();session.dispose?.();reader?.dispose();}
+        dispose(){if(disposed)return;disposed=true;wetReference?.dispose();lazyNormal?.dispose();session.dispose?.();reader?.dispose();}
       };
-    }catch(e){session?.dispose?.();reader?.dispose();throw e;}
+    }catch(e){lazyNormal?.dispose();session?.dispose?.();reader?.dispose();throw e;}
   }
   async function dispose(){
     if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();bus?.disconnect();
     spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();
   }
   return {initialize,activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
+}
+
+// One bundle owns its finite material reference. The immutable input is
+// borrowed, while the existing bounded Wet cache is opened only on read.
+function createLazyFiniteNormalWet(input,kernel,{interval,delay,channelCount}){
+  const source=createFiniteAlignedReader(input,{start:0,end:framesOf(input),
+    channelCount:input.channels.length});
+  let pending=null,owned=null,disposed=false;
+  const sourceFrames=framesOf(input)+framesOf(kernel)-1+delay;
+  async function getReader(){
+    if(disposed)throw Error("session disposed");
+    if(!pending)pending=createProgressiveWetPCMReader(source,kernel,{
+      predelaySeconds:delay/input.sampleRate,processingRate:input.sampleRate,maxCachedWindows:2
+    }).then(value=>{
+      if(disposed){value.dispose();throw Error("session disposed");}
+      if(value.sourceFrames!==sourceFrames){value.dispose();throw Error("Wet reference coordinate mismatch");}
+      owned=value;return value;
+    }).catch(error=>{pending=null;throw error;});
+    return pending;
+  }
+  const raw={sourceFrames,channelCount,sampleRate:input.sampleRate,maxReadFrames:source.maxReadFrames,
+    async read(start,frames,options){
+      const reader=await getReader();
+      if(disposed)throw Error("session disposed");
+      const block=await reader.read(start,frames,options);
+      if(disposed)throw Error("session disposed");
+      return block;
+    }};
+  const shifted=createProgressiveShiftedSourceReader(raw,{originFrame:interval.start,
+    outputFrames:interval.end-interval.start,channelCount});
+  return Object.freeze({...shifted,source:shifted,origin:interval.start,
+    dispose(){if(disposed)return;disposed=true;owned?.dispose();}});
 }
 
 export function describeSeries(bundle,name){

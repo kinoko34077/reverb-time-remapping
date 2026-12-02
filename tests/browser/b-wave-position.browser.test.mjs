@@ -43,6 +43,18 @@ test("B source overview and detail distinguish applied position from viewport an
     assert.equal(await page.$eval("[data-source-wave] [data-detail-position]",el=>Number(el.dataset.frame)),0);
     await page.click('[data-action="source-here"]');
     await page.waitForFunction(()=>!document.querySelector("[data-source-wave] [data-detail-position]").hidden);
+    await page.click(".spectrogram > summary");
+    await page.select("[data-spectrogram-series]","source");
+    await page.waitForFunction(()=>{
+      const g=document.querySelector("[data-spectrogram]"),w=document.querySelector("[data-source-wave] [data-overview-viewport]");
+      const n=e.getState().applied.source.frames;
+      return Math.abs(Number(g.dataset.windowStart)-parseFloat(w.style.left)*n/100)<=1&&Math.abs(Number(g.dataset.windowEnd)-(parseFloat(w.style.left)+parseFloat(w.style.width))*n/100)<=1;
+    },{timeout:10000});
+    const old=await page.$eval("[data-spectrogram]",g=>Number(g.dataset.windowEnd)-Number(g.dataset.windowStart));
+    await page.click("[data-source-wave] [data-zoom-in]");
+    await page.waitForFunction(old=>{const g=document.querySelector("[data-spectrogram]");return Number(g.dataset.windowEnd)-Number(g.dataset.windowStart)<old;},{timeout:10000},old);
+    assert.equal(await page.evaluate(()=>e.getState().transport.position.frame),applied);
+    assert.equal(await page.$eval("[data-spectrogram]",g=>Number(g.dataset.appliedFrame)),0);
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

@@ -127,8 +127,16 @@ export function mountAuditionWorkspace(root,engine){
     const local=!!m?.bounded&&m.frames>m.sampleRate*4;
     $("[data-spectrogram-here]").hidden=!local;
     if(!m){spectrogramWindow=null;spectrogram.update({reason:"この分析対象は現在の経路では取得不可"});return;}
+    const linked=name==="source"?sourceWave:name===targetAxis()?irWave:name===comparisonName()&&$(".comparison-wave").open?comparisonWave:null;
+    const viewport=linked?.viewport();
+    const sameView=viewport?.series===name&&viewport.seriesRevision===m.seriesRevision;
     const key=name+":"+m.seriesRevision;
-    if(!spectrogramWindow||spectrogramWindow.key!==key||recenter){
+    if(recenter&&sameView)linked.centerAtFrame(name==="source"?sourceFrame():name===targetAxis()?(wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0):comparisonFrame());
+    const actual=linked?.viewport();
+    // Keep a pointer gesture on the same analysis window until it commits.
+    if(sameView&&actual&&actual.end>actual.start&&!spectrogram.interacting)
+      spectrogramWindow={key,start:actual.start,end:actual.end};
+    else if(!spectrogramWindow||spectrogramWindow.key!==key||recenter){
       const length=local?Math.min(m.frames,Math.round(m.sampleRate*4)):m.frames;
       const center=name==="source"?sourceFrame():name==="wet"&&state.transport.wet?Math.round(state.transport.wet.frame):Math.round(state.transport.position.frame);
       const start=local?Math.max(0,Math.min(m.frames-length,center-Math.floor(length/2))):0;
@@ -137,6 +145,8 @@ export function mountAuditionWorkspace(root,engine){
     const {start,end}=spectrogramWindow;
     const label=select.selectedOptions[0].textContent+(m.basis==="material-reference"?"（参照計算）":m.basis==="constructed-wet"?"（再生用合成素材）":"");
     spectrogram.update({series:m,origin:m.origin,start,end,label,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})});
+    const frame=name==="source"?sourceFrame():name===targetAxis()?(wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0):name==="dry"||name==="wet"?comparisonFrame():null;
+    spectrogram.setMarkers(frame,name===targetAxis()?currentRange():null);
   }
   $("[data-spectrogram-series]").onchange=()=>updateSpectrogram(true);
   $("[data-spectrogram-here]").onclick=()=>updateSpectrogram(true);
@@ -417,7 +427,7 @@ export function mountAuditionWorkspace(root,engine){
     $(".legend").hidden=$("[data-analysis-target]").value==="output";
     if($("[data-analysis-target]").value==="output")observeOutput();else void analyze();
   };
-  let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;observeOutput();void analyze();}raf=requestAnimationFrame(frame);}
+  let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;observeOutput();void analyze();if($(".spectrogram").open)updateSpectrogram();}raf=requestAnimationFrame(frame);}
   raf=requestAnimationFrame(frame);
   const unsubscribe=engine.subscribe(render);
   return {dispose(){dead=true;document.removeEventListener("visibilitychange",onVisibility);engine.analysis.releaseBranches();wheel.close();digitDraft=null;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};

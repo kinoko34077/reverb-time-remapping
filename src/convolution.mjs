@@ -44,6 +44,12 @@ export async function nativeConvolveMono(x,h,sampleRate,Context=globalThis.Offli
   const result=await ctx.startRendering();
   return Float32Array.from(result.getChannelData(0));
 }
+// Explicit finite PCM estimate shared by material selection and rendering.
+export function estimateConvolutionPCMBytes({inputFrames,inputChannels,kernelFrames,kernelChannels}){
+  const length=inputFrames+kernelFrames-1,count=Math.max(inputChannels,kernelChannels);
+  return 4*(inputFrames*inputChannels+kernelFrames*kernelChannels+count*length+
+    3*(inputFrames+kernelFrames+length));
+}
 export async function renderConvolution(input,ir,{delay=0,reverse=false,renderMono=nativeConvolveMono,maxBytes=DEFAULT_PCM_BUDGET_BYTES}={}){
   const x=pcm(input),h=pcm(ir);
   if(x.sampleRate!==h.sampleRate)throw new RangeError("prepare source and IR at the same sample rate");
@@ -55,7 +61,8 @@ export async function renderConvolution(input,ir,{delay=0,reverse=false,renderMo
   integer(origin+length,"Wet end");
   // Conservative estimate of simultaneously retained PCM, working copies and
   // returned channels; native engine internal FFT memory is not guaranteed.
-  budget(4*(x.length*x.channels.length+h.length*h.channels.length+count*length+3*(x.length+h.length+length)),maxBytes);
+  budget(estimateConvolutionPCMBytes({inputFrames:x.length,inputChannels:x.channels.length,
+    kernelFrames:h.length,kernelChannels:h.channels.length}),maxBytes);
   const channels=[];
   for(let c=0;c<count;c++){
     const source=x.channels[x.channels.length===1?0:c];

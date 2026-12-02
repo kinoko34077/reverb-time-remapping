@@ -1,5 +1,5 @@
 import {createProgressiveAudioSource} from "../shared/atf/progressive-audio-source.mjs";
-import {DEFAULT_PCM_BUDGET_BYTES} from "./convolution.mjs";
+import {DEFAULT_PCM_BUDGET_BYTES,estimateConvolutionPCMBytes} from "./convolution.mjs";
 
 const COMPARISON_RESERVE_FACTOR=10;
 
@@ -20,9 +20,8 @@ export function estimatePreparedComparisonBytes({sourceFrames,sourceSampleRate,s
   const end=Math.max(inputFrames,inputFrames+kernelFrames-1+delay);
   const length=end-start,count=Math.max(sourceChannels,irChannels);
   const comparisonBytes=4*count*length*COMPARISON_RESERVE_FACTOR;
-  const convolutionFrames=inputFrames+kernelFrames-1;
-  const convolutionWorkingBytes=4*(inputFrames*sourceChannels+kernelFrames*irChannels+
-    count*convolutionFrames+3*(inputFrames+kernelFrames+convolutionFrames));
+  const convolutionWorkingBytes=estimateConvolutionPCMBytes({inputFrames,inputChannels:sourceChannels,
+    kernelFrames,kernelChannels:irChannels});
   const decodedSourceBytes=4*sourceFrames*sourceChannels;
   const bytes=comparisonBytes+convolutionWorkingBytes+decodedSourceBytes;
   return {bytes,length,channelCount:count,comparisonBytes,convolutionWorkingBytes,decodedSourceBytes,

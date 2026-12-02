@@ -13,7 +13,7 @@ export function mountAuditionWorkspace(root,engine){
 <section class="materials">
   <div class="material-picker"><strong>原音 <span data-source-name>—</span></strong><button type="button" data-action="choose-source" aria-label="原音ファイルを選択">ファイルを選択</button><input data-source-file type="file" hidden accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"><label>音源<select data-source><option value="" disabled>ファイル素材</option><option value="piano-like">ピアノ</option><option value="sine">サイン波</option><option value="chord">和音</option><option value="impulse">インパルス</option><option value="noise">ノイズ</option><option value="drums-like">ドラム</option><option value="square">矩形波</option><option value="saw">鋸歯状波</option></select></label><details data-source-params><summary>生成設定</summary><label data-source-duration-row>長さ <input data-source-duration type="number" step="any" inputmode="decimal"> s</label><label data-source-frequency-row>周波数 <input data-source-frequency type="number" step="any" inputmode="decimal"> Hz</label></details></div>
   <div class="material-picker"><strong>IR <span data-ir-name>—</span></strong><button type="button" data-action="choose-ir" aria-label="IRファイルを選択">ファイルを選択</button><input data-ir-file type="file" hidden accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"><label>IR<select data-ir><option value="" disabled>ファイル素材</option><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><details data-ir-params><summary>生成設定</summary><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label></details></div>
-  <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></div>
+  <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button><button data-action="cancel-preparation" hidden>取消</button><output data-operation-status role="status" hidden></output></div>
 </section>
 <section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">共通位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button><button data-action="trigger-impulse" hidden disabled>再励振</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
@@ -43,7 +43,18 @@ export function mountAuditionWorkspace(root,engine){
 </main>`;
   const $=selector=>root.querySelector(selector),action=name=>$('[data-action="'+name+'"]');
   let state=engine.getState(),rangeDraft=null,dead=false,lastAnalysis=0,measuring=false,analysisResults=null,selectedHz=null,raf=0;
-  const call=async promise=>{try{const r=await promise;if(!["accepted","superseded"].includes(r.status))$("[data-status]").textContent=r.reason??r.status;}catch(e){$("[data-status]").textContent=e.message;}};
+  let operationSequence=0;
+  function operationStatus(reason=""){
+    const el=$("[data-operation-status]");el.textContent=reason;el.hidden=!reason;
+  }
+  const call=async promise=>{
+    const id=++operationSequence;
+    try{
+      const r=await promise;
+      if(id===operationSequence&&r.status!=="superseded")
+        operationStatus(r.status==="accepted"?"":r.reason??r.status);
+    }catch(e){if(id===operationSequence)operationStatus(e.message);}
+  };
   let viewOnly=false,sourceViewOnly=false;
   const wetMode=()=>["wet-buffer","wet-spectral"].includes(state.applied?.materials.strategy);
   const targetAxis=()=>wetMode()?"wet":"ir";
@@ -345,7 +356,8 @@ export function mountAuditionWorkspace(root,engine){
     const pending=state.pending.includes("preparation");
     const permission=state.pending.includes("playback-permission");
     $("[data-status]").textContent=pending?(a?"素材準備中 · 適用中の音を維持":"素材準備中"):permission?"再生許可待ち · 素材の選択は可能":state.error?.reason??(a?(state.transport.running?"再生中":"準備済み"):"未準備");
-    action("retry").hidden=!state.error;
+    action("retry").hidden=pending||state.error?.scope!=="preparation";
+    action("cancel-preparation").hidden=!pending&&!(a&&state.error?.scope==="preparation");
     for(const slot of ["a","b"])action("recall-"+slot).disabled=!engine.compare.describe(slot.toUpperCase());
     if(analysisResults?.basis==="material"&&(engine.analysis.describe("dry")?.seriesRevision!==analysisResults.dryRevision||
       engine.analysis.describe("wet")?.seriesRevision!==analysisResults.wetRevision)){clearSpectrum("素材変更 · 分析窓未取得");lastAnalysis=0;}
@@ -384,7 +396,7 @@ export function mountAuditionWorkspace(root,engine){
     forward:()=>editTarget({rate:Math.abs(lastRate())}),
     freeze:()=>editTarget({freeze:rate()!==0}),
     "unit-rate":()=>editTarget({rate:1}),
-    retry:()=>engine.retry(),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
+    retry:()=>engine.retry(),"cancel-preparation":()=>engine.cancel("preparation"),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
     "recall-a":()=>engine.compare.recall("A"),"recall-b":()=>engine.compare.recall("B")};
   for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn()).then(()=>render(engine.getState()));};
   action("t3-reference").onclick=()=>{
@@ -402,7 +414,7 @@ export function mountAuditionWorkspace(root,engine){
       const v=el.valueAsNumber,spec=engine.materials.describeParameters(which)?.[key];
       if(!spec||!Number.isFinite(v)||v<(spec.min??-Infinity)||v>(spec.max??Infinity)||v<=(spec.minExclusive??-Infinity)||v>=(spec.maxExclusive??Infinity)){
         if(spec)el.value=String(spec.value);
-        $("[data-status]").textContent="生成素材の値が範囲外";return;
+        operationStatus("生成素材の値が範囲外");return;
       }
       const set=which==="source"?engine.materials.setSourceParams:engine.materials.setIRParams;
       void call(set({[key]:v}));

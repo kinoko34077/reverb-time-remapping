@@ -261,6 +261,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const id=nextId();if(scope!=="preparation")return receipt(id,"unsupported","scope unavailable");
     ++generation;controller?.abort();if(pending){pending.resolve(receipt(pending.id,"superseded"));pending=null;}
     if(active){requested=active.settings;mix={...active.mix};}
+    if(error?.scope==="preparation")error=null;
     publish();return receipt(id,"accepted");
   }
   function spectralPatch(patch){

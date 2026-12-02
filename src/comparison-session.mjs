@@ -44,7 +44,7 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
     if(mode===null||mode==="reverse")
       base.reverse=align(await renderConvolution(input,ir,{...opts,reverse:true}),interval);
     const window=await prepareWindow(settings,interval,opts,mode===null||mode==="ir-window");
-    return session(window,initialSpectral(base.normal),interval,base,mode);
+    return session(window,initialSpectral(mode===null?base.normal:undefined),interval,base,mode);
   }
   function session(window,spectral,interval,base,mode){
     const signals={...base,...(window.signal?{"ir-window":window.signal}:{}),

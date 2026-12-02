@@ -6,7 +6,9 @@ import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs"
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
 export const MODES=["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"];
 const AVAILABLE_MODES=Object.freeze([...MODES]);
-export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PCM_BUDGET_BYTES,renderMono,irWindow}={}){
+export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PCM_BUDGET_BYTES,renderMono,irWindow,requiredMode=null}={}){
+  const selectedModes=["normal","reverse","ir-window","ir-spectral"];
+  if(requiredMode!==null&&!selectedModes.includes(requiredMode))throw RangeError("invalid required comparison mode");
   const delay=secondsToFrames(predelay,input.sampleRate);
   const initialInterval=comparisonInterval(input,ir,delay),count=Math.max(input.channels.length,ir.channels.length);
   const irFrames=ir.channels[0].length,sourceEnd=(input.origin??0)+input.channels[0].length;
@@ -19,24 +21,34 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
       throw RangeError("比較区間がPCM予算を超えています");
     return {delay,maxBytes:maxBytes-reserve,...(renderMono?{renderMono}:{})};
   }
-  const options=optionsFor(initialInterval);
+  optionsFor(initialInterval);
   const align=(signal,interval)=>alignPCM(signal,{...interval,channelCount:count,maxBytes});
-  const initial={
-    dry:align(input,initialInterval),
-    normal:align(await renderConvolution(input,ir,options),initialInterval),
-    reverse:align(await renderConvolution(input,ir,{...options,reverse:true}),initialInterval)
-  };
+  const initialDry=align(input,initialInterval);
   const aligned=async(kernel,interval,opts)=>align(await renderConvolution(input,kernel,opts),interval);
-  async function prepareWindow(settings,interval,opts){
+  async function prepareWindow(settings,interval,opts,render=true){
     const kernel=extractIRWindow(ir,settings);
-    return {signal:await aligned(kernel,interval,opts),range:kernel.range,calibration:kernel.calibration,scale:kernel.scale};
+    return {signal:render?await aligned(kernel,interval,opts):undefined,
+      range:kernel.range,calibration:kernel.calibration,scale:kernel.scale};
   }
-  const initialSpectral={signal:initial.normal,calibration:"natural",scale:1,trajectory:{
+  const initialSpectral=normal=>({signal:normal,calibration:"natural",scale:1,trajectory:{
     startFrame:0,speed:1,boundary:"zero",loopStartFrame:0,loopEndFrame:irFrames,
     outputFrames:irFrames,renderedFrames:irFrames,endFrame:irFrames,
-    algorithm:"exact-raw",fftFrames:2048,hopFrames:256,phaseLock:true}};
-  function session(window,spectral,interval,base){
-    const signals={...base,"ir-window":window.signal,"ir-spectral":spectral.signal};
+    algorithm:"exact-raw",fftFrames:2048,hopFrames:256,phaseLock:true}});
+  // B requests only the selected reference. The historical all-mode caller
+  // keeps its existing eager contract. Switching B modes reuses aligned Dry,
+  // and never retains an unselected full-length Wet merely for a future edit.
+  async function prepareSelected(mode,settings,interval,dry){
+    const opts=optionsFor(interval),base={dry};
+    if(mode===null||mode==="normal")
+      base.normal=await aligned(ir,interval,opts);
+    if(mode===null||mode==="reverse")
+      base.reverse=align(await renderConvolution(input,ir,{...opts,reverse:true}),interval);
+    const window=await prepareWindow(settings,interval,opts,mode===null||mode==="ir-window");
+    return session(window,initialSpectral(mode===null?base.normal:undefined),interval,base,mode);
+  }
+  function session(window,spectral,interval,base,mode){
+    const signals={...base,...(window.signal?{"ir-window":window.signal}:{}),
+      ...(spectral.signal?{"ir-spectral":spectral.signal}:{})};
     const gain=PREVIEW_LEVEL,length=interval.end-interval.start;
     const sourceStart=(input.origin??0)-interval.start;
     const sourceTimelineEnd=Math.min(length,sourceStart+input.channels[0].length);
@@ -58,12 +70,16 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
         sourceSampleRate:input.sampleRate,irFrames:selectedKernel,
         delayFrames:delay,sourceRevision,irRevision,mixRevision});
     }
-    return Object.freeze({signals,availableModes:AVAILABLE_MODES,interval,sampleRate:input.sampleRate,length,
+    return Object.freeze({signals,requiredMode:mode,availableModes:AVAILABLE_MODES,interval,sampleRate:input.sampleRate,length,
       timeline:createComparisonTimeline({interval,sampleRate:input.sampleRate}),outputFor,gain,irWindow:window.range,
       irFrames,irCalibration:window.calibration,irScale:window.scale,
       irSpectral:spectral.trajectory,irSpectralCalibration:spectral.calibration,irSpectralScale:spectral.scale,
+      async withMode(next,settings){
+        if(mode===null||!selectedModes.includes(next))throw RangeError("invalid selected comparison mode transition");
+        return prepareSelected(next,settings,interval,base.dry);
+      },
       async withIRWindow(settings){
-        return session(await prepareWindow(settings,interval,optionsFor(interval)),spectral,interval,base);
+        return session(await prepareWindow(settings,interval,optionsFor(interval),mode===null||mode==="ir-window"),spectral,interval,base,mode);
       },
       async withIRSpectral(settings={},renderKernel=renderIRSpectral){
         const outputFrames=settings.outputFrames??irFrames;
@@ -84,14 +100,15 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
         const signal=await aligned(calibrated,target,opts);
         // Pad accepted cached signals only; do not rerun normal/reverse/IR Window.
         const expanded=target===interval?base:Object.fromEntries(Object.entries(base).map(([name,pcm])=>[name,align(pcm,target)]));
-        const nextWindow=target===interval?window:{...window,signal:align(window.signal,target)};
-        return session(nextWindow,{signal,calibration,scale,trajectory:kernel.trajectory},target,expanded);
+        const nextWindow=target===interval||!window.signal?window:{...window,signal:align(window.signal,target)};
+        return session(nextWindow,{signal,calibration,scale,trajectory:kernel.trajectory},target,expanded,mode);
       },
       select(mode,wet=.5,solo="mix",{normalCalibration="natural",normalCalibrationFrame=0}={}){
         if(!MODES.includes(mode)||!["mix","dry","wet"].includes(solo))throw RangeError("未知の比較方式");
         validateCalibration(normalCalibration);
         if(mode==="wet-buffer"||mode==="wet-spectral")throw Error("独立Wet再生経路が必要です");
         if(mode==="dry"||solo==="dry")return base.dry;
+        if(!signals[mode])throw Error("比較方式のWetが未準備です");
         const normalWetCalibration=mode==="normal"&&normalCalibration==="compensated"?
           normalWetCalibrationAt(normalCalibrationFrame):null;
         const wetScale=normalWetCalibration?.scale??1;
@@ -101,5 +118,5 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
         return mode==="normal"?{...selected,wetCalibrationScale:wetScale,normalWetCalibration}:selected;
       }});
   }
-  return session(await prepareWindow(irWindow,initialInterval,options),initialSpectral,initialInterval,initial);
+  return prepareSelected(requiredMode,irWindow,initialInterval,initialDry);
 }

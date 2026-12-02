@@ -31,7 +31,14 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
   const matched={...resampled,channels:resampled.channels.map(channel=>
     amplitudeScale===1?channel:Float32Array.from(channel,sample=>sample*amplitudeScale))};
   const channels=Math.max(source.channelCount,matched.channels.length);
-  const delayFrames=Math.round(predelaySeconds*source.sampleRate);
+  const exactDelay=predelaySeconds*source.sampleRate;
+  const delayFrames=Math.round(exactDelay);
+  // T2 integer placement is a coordinate translation, not extra PCM.
+  // Keep the existing fractional-delay DSP when the caller actually
+  // requests a noninteger value; tolerate only floating representation error.
+  const virtualDelay=Math.abs(exactDelay-delayFrames)<=Number.EPSILON*Math.max(1,exactDelay)*4?delayFrames:0;
+  const renderedDelayFrames=delayFrames-virtualDelay;
+  const renderedDelaySeconds=virtualDelay?0:predelaySeconds;
   const outputFrames=source.sourceFrames+matched.channels[0].length-1+delayFrames;
   if(!Number.isSafeInteger(outputFrames)||outputFrames<source.sourceFrames)
     throw new RangeError("Wet参照の出力範囲が不正です");
@@ -57,22 +64,23 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
       offset+=count;
     }
     throwIfAborted(abortSignal);
-    const renderFrames=inputChannels[0].length+matched.channels[0].length-1+delayFrames;
+    const renderFrames=inputChannels[0].length+matched.channels[0].length-1+renderedDelayFrames;
     if(!Number.isSafeInteger(renderFrames)||renderFrames<1)throw RangeError("Wet参照の計算範囲が不正です");
     const offline=new Context(channels,renderFrames,source.sampleRate);
     const input=offline.createBuffer(source.channelCount,inputChannels[0].length,source.sampleRate);
     inputChannels.forEach((channel,index)=>input.copyToChannel(channel,index));
     const graph=createLiveConvolutionGraph(offline,{sourceChannels:source.channelCount,ir:matched,
-      wet:1,solo:"wet",predelaySeconds});
+      wet:1,solo:"wet",predelaySeconds:renderedDelaySeconds});
     const node=offline.createBufferSource();node.buffer=input;node.connect(graph.input);graph.output.connect(offline.destination);node.start();
     try{
       const rendered=await offline.startRendering();
       throwIfAborted(abortSignal);
-      const offset=start-inputStart;
+      const offset=start-inputStart-virtualDelay;
       for(let channel=0;channel<channels;channel++){
         const data=rendered.getChannelData(channel);
         for(let frame=0;frame<length;frame++){
-          const value=offset+frame<data.length?data[offset+frame]:0;
+          const index=offset+frame;
+          const value=index>=0&&index<data.length?data[index]:0;
           if(!Number.isFinite(value))throw RangeError("Wet参照に無効なPCMがあります");
           result[channel][frame]=value;
         }

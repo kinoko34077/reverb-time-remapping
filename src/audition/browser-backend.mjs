@@ -53,14 +53,21 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
     else if(!playing&&router.state.playing)router.pause();
   }
   const outputState=()=>router?.state??{playing:false,route:"stopped",reason:null,mediaAvailable:false};
-  async function activate(){
+  // Context creation supplies the processing rate and graph, not permission
+  // to produce audio. A file selection never waits for resume().
+  function initialize(){
     if(closed)throw Error("audio backend disposed");
     if(!ctx){
       ctx=createContext();
       try{if(globalThis.navigator?.audioSession)navigator.audioSession.type="playback";}catch{}
       ensureOutput();
     }
-    await ctx.resume();return ctx;
+    return ctx;
+  }
+  async function activate(){
+    const context=initialize();
+    if(context.state!=="running")await context.resume();
+    return context;
   }
   async function prepare(settings,{signal,previous=null}){
     const {source,ir,placement}=settings;
@@ -81,13 +88,11 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         if(estimate.withinBudget){
           sourcePCM=await resamplePCM(await readLocalAudio(source.file,{signal}),kernel.sampleRate);
           reader.dispose();reader=null;
-        }else if(reader.canReadPCM===false)throw Error("This browser cannot decode this long source progressively");
+        }else if(reader.canReadPCM===false)throw Error("原音: 長尺素材の逐次デコードが利用できません（"+reader.progressiveError+"）。全長の一括準備はPCM予算を超えます。");
       }else sourcePCM=await resamplePCM(makeSource(source.kind,source.params),kernel.sampleRate);
       abort(signal);
       if(settings.strategy==="integrated-live"){
         if(!sourcePCM||reader||predelay!==0)throw Error("T3 live requires finite sparse input and zero placement");
-        // The generated impulse is defined directly on the processing
-        // clock; arbitrary recorded PCM must not be silently sparsified.
         if(sourcePCM.sampleRate!==ctx.sampleRate){
           if(source.kind!=="impulse"||source.file)throw Error("T3 sparse recorded input must match output sample rate");
           sourcePCM=makeSource("impulse",{...source.params,sampleRate:ctx.sampleRate});
@@ -231,6 +236,9 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
               predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
             await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
           if(alignedDry&&!independentWet)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
+           // Actual current-input graph only; not signed or precomputed PCM.
+           if(positiveIR&&mix.calibration==="natural"&&selected.source&&["normal","ir-window"].includes(selected.mode))
+             selected={...selected,sourceTime:true};
           const wetSignal=independentWet?(reader?{source:series.wet.pcm,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.normal):null;
           const player=createPreviewPlayer(ctx,{onState,outputDestination:bus});
           try{
@@ -248,7 +256,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
     if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();bus?.disconnect();
     spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();
   }
-  return {activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
+  return {initialize,activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
 }
 
 export function describeSeries(bundle,name){
@@ -268,13 +276,21 @@ export async function readSeries(bundle,name,{start,frames}){
     throw Error("PCM window unavailable");
   return {...describeSeries(bundle,name),startFrame:start,channels:result.channels.map(c=>c.slice())};
 }
+// The existing analyzer owns Hann coefficients and FFT scratch. All measure
+// calls below are synchronous; each result owns its own dB array. Keep one
+// bounded configuration, not a cache of PCM or stale measurement results.
+let spectrumAnalyzer=null;
+function spectrumFor(sampleRate,fftFrames){
+  if(spectrumAnalyzer?.sampleRate!==sampleRate||spectrumAnalyzer.fftFrames!==fftFrames)
+    spectrumAnalyzer=createPCMSpectrum({sampleRate,fftFrames});
+  return spectrumAnalyzer;
+}
 export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
   const m=describeSeries(bundle,name);
   if(!m||!Number.isSafeInteger(centerFrame)||centerFrame<0||centerFrame>=m.frames)throw RangeError("invalid analysis position");
-  const analyzer=createPCMSpectrum({sampleRate:m.sampleRate,fftFrames});
   const start=Math.max(0,centerFrame-fftFrames/2),end=Math.min(m.frames,centerFrame+fftFrames/2);
   const window=await readSeries(bundle,name,{start,frames:end-start});
-  return analyzer.measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
+  return spectrumFor(m.sampleRate,fftFrames).measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
 }
 
 // Bounded slices of the applied PCM series; no full-file STFT or simulated output.
@@ -301,7 +317,7 @@ function measureStereoTaps(taps,{spectrum=false}={}){
   if(channels.some(c=>c.some(v=>!Number.isFinite(v))))throw Error("nonfinite output measurement");
   const levels=channels.map(c=>{let peak=0,sum=0;for(const v of c){peak=Math.max(peak,Math.abs(v));sum+=v*v;}return {peak,rms:Math.sqrt(sum/c.length)};});
   return {sampleRate,frames,contextTime:taps[0].context.currentTime,levels,
-    spectrum:spectrum?createPCMSpectrum({sampleRate,fftFrames:frames}).measure({channels,centerFrame:frames/2}):null};
+    spectrum:spectrum?spectrumFor(sampleRate,frames).measure({channels,centerFrame:frames/2}):null};
 }
 export function measureAuditionOutput(player,options={}){
   const data=measureStereoTaps(player?.getOutputAnalysers?.(),options);

@@ -23,6 +23,12 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.click('[data-action="pause"]');await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
     await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0&&Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
     assert.equal(await page.$('[data-action="window"]'),null);
+    await page.click('[data-action="reverse"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="reverse",{timeout:30000});
+    assert.ok(await page.evaluate(()=>fixtureEngine.getState().applied.timeline.start<0));
+    assert.equal(await page.$eval("[data-rate]",el=>el.valueAsNumber),-1);
+    await page.click('[data-action="forward"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="normal",{timeout:30000});
     await page.$eval("[data-end]",e=>{e.value=".1";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
     const range=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
@@ -121,6 +127,29 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
       return {frame,hz,time:Number(d.measureTime),db:Number(d.measureDb),expected:r.data.db[Math.round(hz/r.data.binHz)],rate:r.data.sampleRate};
     });
     assert.ok(Number.isFinite(measured.hz)&&measured.hz>0);assert.equal(measured.db,measured.expected);assert.equal(measured.time,measured.frame/measured.rate);
+    // Existing measurement remains independent. The original requirement
+    // also allows direct time edits on the same actual spectrogram.
+    await page.select("[data-spectrogram-series]","ir");
+    await page.select("[data-spectrogram-operation]","position");
+    const sg=await page.$("[data-spectrogram]");
+    await sg.evaluate(el=>el.scrollIntoView({block:"center"}));
+    const sgBox=await sg.boundingBox(),left=sgBox.x+36,width=sgBox.width-44,y=sgBox.y+50;
+    const windowAt=()=>page.$eval("[data-spectrogram]",el=>({start:Number(el.dataset.windowStart),end:Number(el.dataset.windowEnd)}));
+    const firstWindow=await windowAt();
+    assert.ok(firstWindow.end>firstWindow.start);
+    const expectedRef=firstWindow.start+Math.floor(.25*(firstWindow.end-firstWindow.start));
+    await page.mouse.click(left+width*.25,y);
+    await page.waitForFunction(expected=>Math.abs(fixtureEngine.getState().applied.spectral.startFrame-expected)<40,{timeout:30000},expectedRef);
+    await page.select("[data-spectrogram-operation]","range");
+    const rangeWindow=await windowAt();
+    const expectedStart=rangeWindow.start+Math.floor(.2*(rangeWindow.end-rangeWindow.start));
+    const expectedEnd=rangeWindow.start+Math.floor(.6*(rangeWindow.end-rangeWindow.start))+1;
+    await page.mouse.move(left+width*.2,y);await page.mouse.down();
+    await page.mouse.move(left+width*.6,y,{steps:4});await page.mouse.up();
+    await page.waitForFunction((a,b)=>{const r=fixtureEngine.getState().applied.irRange;return Math.abs(r.start-a)<40&&Math.abs(r.end-b)<40;},{timeout:30000},expectedStart,expectedEnd);
+    await page.select("[data-spectrogram-series]","reconstructed-ir");
+    assert.equal(await page.$eval("[data-spectrogram-operation]",el=>el.value),"measure");
+    assert.equal(await page.$eval('[data-spectrogram-operation] [value="position"]',el=>el.disabled),true);
     await page.$eval(".spectrogram",e=>e.open=false);
     const before=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
     await page.click('[data-action="detail"]');assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),before);
@@ -286,11 +315,9 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
       await page.setViewport({width,height,isMobile:true,hasTouch:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     }
     await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
-    await page.$eval("[data-source-file]",e=>e.closest("details").open=true);
     const sourceFile=await page.$("[data-source-file]");
     await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
-    await page.$eval("[data-source-file]",e=>e.closest("details").open=false);
     await page.waitForFunction(()=>document.querySelector("[data-source-duration-row]").hidden);
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});

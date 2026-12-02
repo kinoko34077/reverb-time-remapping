@@ -13,7 +13,6 @@ test("B actual entry T3 live retains a contribution across hold, reverse, pause 
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
     await page.evaluate(async()=>{window.e=(await import("/app-b/main.mjs")).engine;});
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
     await page.select("[data-reverb-target]","contribution");
     await page.waitForFunction(()=>e.getState().error?.scope==="preparation");
@@ -21,7 +20,6 @@ test("B actual entry T3 live retains a contribution across hold, reverse, pause 
     assert.equal(await page.evaluate(()=>e.getState().applied.materials.strategy),"normal");
     await page.select("[data-source]","impulse");await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="impulse"&&!e.getState().error);
     await page.$eval("[data-ir-file]",el=>{
-      el.closest("details").open=true;
       const sr=48000,n=sr*2,b=new ArrayBuffer(44+n*4),d=new DataView(b);
       const str=(at,s)=>{for(let i=0;i<s.length;i++)d.setUint8(at+i,s.charCodeAt(i));};
       str(0,"RIFF");d.setUint32(4,b.byteLength-8,true);str(8,"WAVE");str(12,"fmt ");

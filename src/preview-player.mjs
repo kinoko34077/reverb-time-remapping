@@ -12,6 +12,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false;
+  // Only a newly prepared, never-started graph may skip history reconstruction.
+  let preparedForPlay=false;
   // Only B's current-input convolution routes opt in. Raw +1 is the default.
   let liveSourceConfig=null,liveSourceMapping=null,liveSourceInput=null;
   const mappedFrame=(mapping,frame)=>mapping?.reader?.toSourceFrame?mapping.reader.toSourceFrame(frame):frame;
@@ -315,8 +317,9 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
         if(current!==next)return;
         if(event.type==="progress"||event.type==="render-applied"||event.type==="axis-accepted"||event.type==="pair-accepted"){
           position=mappedFrame(live?.mapping,event.sourceFrame);running=event.running&&!event.ended;
+          if(event.running)preparedForPlay=false;
           report({event,axes:event.axes,calibration:event.calibration});
-        }else if(event.type==="fatal-error"){if(!event.axis)running=false;report({error:event.message,event});}
+        }else if(event.type==="fatal-error"){preparedForPlay=false;if(!event.axis)running=false;report({error:event.message,event});}
       };
       next=scrub?await createScrubPair({ctx,dry:signal,wet:scrub.wet,mode:scrub.mode,mix:scrub.mix,solo:scrub.solo,calibration:scrub.calibration,sourceProcessingMode:scrub.sourceProcessingMode,onEvent,
         positions:{source:{frame:initial,...positions.source},wet:{frame:initial,...positions.wet}}}):
@@ -395,7 +398,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
           position=handoff?.running&&!handoff.ended&&Number.isFinite(handoff.outputTime)?
             handoff.sourceFrame+Math.max(0,ctx.currentTime-handoff.outputTime)*signal.sampleRate:
             readyEvent.sourceFrame;
-          currentSignal=signal;currentGain=appliedGain;running=true;
+          currentSignal=signal;currentGain=appliedGain;running=true;preparedForPlay=false;
           historyReset=!!nextGraph&&historyDiverged&&alignedStart>0;
           report({phase:"crossfade",event:readyEvent});
           await new Promise(resolve=>setTimeout(resolve,40));
@@ -421,6 +424,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       liveSourceConfig=live?.settings??null;liveSourceMapping=live?.mapping??null;
       historyReset=!!nextGraph&&historyDiverged&&appliedFrame>0;
       position=appliedFrame;running=false;route.gain.value=appliedGain;
+      preparedForPlay=!!nextGraph&&!resume&&appliedFrame<length;
       if(resume&&(scrub||appliedFrame<length)){
         const active=current;
         await active.play();
@@ -439,10 +443,11 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   async function play(){
     ensure();if(!current)return false;
-    if(!running&&currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode))
+    if(!running&&!preparedForPlay&&currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode))
       return load(currentSignal,currentGain,{frame:position,resume:true,reset:true,
         preserveWaveGestures:armedWaveGestures.size>0,sourceConfig:liveSourceResumeConfig()});
     const token=revision,target=current;
+    preparedForPlay=false;
     await target.play();
     if(disposed||current!==target||token!==revision){try{await target.pause();}catch{}return false;}
     running=true;
@@ -453,6 +458,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     await cancelWaveGestures();
     ensure();if(!current)return;
     const token=revision,target=current;
+    preparedForPlay=false;
     const rebuildOnResume=currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode);
     stopHistory(currentHistory);
     if(rebuildOnResume)route?.gain.setTargetAtTime(0,ctx.currentTime,.003);
@@ -463,6 +469,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   async function stop(){
     await cancelWaveGestures();releaseBranchObservation();
     ensure();const token=invalidateCandidates(),target=current;
+    preparedForPlay=false;
     if(!target){position=0;running=false;report({phase:"stopped"});return;}
     if(currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode)){
       stopHistory(currentHistory);
@@ -561,7 +568,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       if(stale())return {stale:true};
       releaseBranchObservation();
       old.dispose();disconnectLiveInput();liveSourceInput=input;
-      current=candidate;liveSourceConfig=settings;liveSourceMapping=mapping;
+      current=candidate;liveSourceConfig=settings;liveSourceMapping=mapping;preparedForPlay=false;
       position=mappedFrame(mapping,candidate.latest?.sourceFrame??readyEvent?.sourceFrame??mapping.frame);
       running=wasRunning;historyDiverged=historyDiverged||wasRunning||settings.speed!==1||settings.repeat||position!==frame;
       input.gain.value=1;
@@ -583,6 +590,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   function setExcitation(enabled,{diverged=false}={}){
     if(typeof enabled!=="boolean")return false;
     if(!currentGraph)return current?.setExcitation?.(enabled)??false;
+    if(excitationEnabled!==enabled||diverged||!enabled)preparedForPlay=false;
     if(excitationEnabled!==enabled){
       currentGraph.setExcitation(enabled,{immediate:!running});
       excitationEnabled=enabled;

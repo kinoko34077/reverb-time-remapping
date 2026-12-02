@@ -55,6 +55,31 @@ test("B source overview and detail distinguish applied position from viewport an
     await page.waitForFunction(old=>{const g=document.querySelector("[data-spectrogram]");return Number(g.dataset.windowEnd)-Number(g.dataset.windowStart)<old;},{timeout:10000},old);
     assert.equal(await page.evaluate(()=>e.getState().transport.position.frame),applied);
     assert.equal(await page.$eval("[data-spectrogram]",g=>Number(g.dataset.appliedFrame)),0);
+    await page.click('[data-action="source-view"]');
+    await page.click(".spectrogram > summary");
+    const rects=()=>page.evaluate(()=>["play","pause","stop","bypass"].map(n=>{const r=document.querySelector('[data-action="'+n+'"]').getBoundingClientRect();return [r.x,r.y,r.width,r.height];}));
+    const beforePlay=await rects();
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.position.frame>4096);
+    const observed=await page.evaluate(async()=>{
+      const samples=[];
+      for(let i=0;i<12;i++){await new Promise(requestAnimationFrame);const el=document.querySelector("[data-source-wave] [data-detail-position]");samples.push({frame:Number(el.dataset.frame),left:parseFloat(el.style.left)});}
+      return samples;
+    });
+    assert.ok(new Set(observed.map(x=>x.frame)).size>=3,"playhead should advance during consecutive frames");
+    assert.ok(observed.every(x=>Math.abs(x.left-50)<1),"follow must keep the actual head centered "+JSON.stringify(observed));
+    assert.deepEqual(await rects(),beforePlay,"output status must not move transport buttons");
+    await page.click('[data-action="pause"]');await page.waitForFunction(()=>!e.getState().transport.running);
+    assert.deepEqual(await rects(),beforePlay);
+    const beforeWheel=await page.evaluate(()=>e.getState().transport.position.frame);
+    const detail=await page.$("[data-source-wave] [data-detail]");await detail.evaluate(el=>el.scrollIntoView({block:"center"}));const d=await detail.boundingBox();
+    await page.mouse.move(d.x+d.width/2,d.y+d.height/2);await page.mouse.wheel({deltaY:80});
+    await page.waitForFunction(f=>e.getState().transport.position.frame!==f,{},beforeWheel);
+    const beforeZoom=await page.evaluate(()=>e.getState().transport.position.frame);
+    await page.keyboard.down("Control");await page.mouse.wheel({deltaY:-80});await page.keyboard.up("Control");
+    assert.equal(await page.evaluate(()=>e.getState().transport.position.frame),beforeZoom,"zoom must not seek");
+    const text=await page.$eval("[data-common-position]",el=>el.value);
+    assert.ok((text.split(".")[1]??"").length<=3,"ordinary time display must not show sample precision");
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

@@ -362,7 +362,7 @@ export function mountAuditionWorkspace(root,engine){
     setField($("[data-rate]"),rate());setField($("[data-boundary]"),wetMode()?(w?.repeat?w.loopStyle:"zero"):spectral?s.spectral.boundary:"zero");
     action("freeze").setAttribute("aria-pressed",String(rate()===0));
     if(a)setField($("[data-reference]"),wetMode()?frameSeconds(w?.frame??0,a.timeline.sampleRate):frameSeconds(spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0),a.ir.sampleRate));
-    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.bounded?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-live"?"疎入力・実時間寄与別操作":s.strategy==="integrated-reference"?"有限スケジュールの事前計算":s.strategy==="reverse"?"原音方向維持 · 原音に向かう逆残響":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
+    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.basis==="constructed-wet"?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-live"?"疎入力・実時間寄与別操作":s.strategy==="integrated-reference"?"有限スケジュールの事前計算":s.strategy==="reverse"?"原音方向維持 · 原音に向かう逆残響":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
     setField($("[data-source]"),s.source.kind??"");setField($("[data-ir]"),s.ir.kind??"");setField($("[data-strategy]"),s.strategy);renderGeneratedParameters();

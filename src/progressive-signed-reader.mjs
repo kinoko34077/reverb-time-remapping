@@ -85,7 +85,7 @@ export function createFiniteAlignedReader(signal,{start,end,channelCount,maxRead
       throw RangeError("interval must cover PCM");
     const reader=createProgressiveShiftedSourceReader(source,{
       originFrame:start-pcm.origin,outputFrames:end-start,channelCount,maxReadFrames});
-    return Object.freeze({...reader,origin:start,withInterval});
+    return Object.freeze({...reader,source:reader,origin:start,withInterval});
   }
   return withInterval({start,end});
 }

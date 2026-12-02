@@ -128,7 +128,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         const requiredMode=["wet-buffer","wet-spectral"].includes(settings.strategy)?"normal":settings.strategy;
         const baseSession=reuseFinite?previous.baseSession:reader?
           createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
-          await prepareComparison(sourcePCM,kernel,{predelay,irWindow,requiredMode});
+          await prepareComparison(sourcePCM,kernel,{predelay,irWindow,requiredMode,boundedAlignment:true});
         session=baseSession;
         if(reuseFinite&&baseSession.requiredMode!==requiredMode)
           session=await baseSession.withMode(requiredMode,irWindow);
@@ -172,10 +172,9 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         series.wet={pcm:session.signals[independentWet?"normal":mode],domain:"comparison",origin:timeline.start};
       }
       if(reconstructed)series["reconstructed-ir"]={pcm:reconstructed,domain:"reconstructed-ir",origin:0};
-      // The finite comparison already owns an aligned Dry series, including
-      // signed leading silence and the entire Wet tail. Feed that same clock
-      // through the existing single-reader live graph rather than start two
-      // independently acknowledged transports. Keep the prepared Wet oracle.
+      // The finite comparison exposes the same signed Dry/Wet timeline
+      // through bounded readers. Feed that clock through the existing
+      // single-reader live graph; keep the prepared Wet support as oracle.
       const positiveIR=predelay>=0&&predelay<=60&&["normal","ir-window","ir-spectral"].includes(mode);
       // The existing bridge/history and kernel-rate adapter own conversion.
       // Keep the comparison coordinate at the material rate.
@@ -220,11 +219,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           maxReadFrames:reader.maxReadFrames??SOURCE_WINDOW_FRAMES,read:readWet}),
           domain:"comparison",origin:timeline.start,basis:independentWet?"constructed-wet":"material-reference"};
       }
-      const dryReader=liveFinite?Object.freeze({
-        sourceFrames:timeline.length,channelCount:series.dry.pcm.channels.length,sampleRate:timeline.sampleRate,
-        maxReadFrames:SOURCE_WINDOW_FRAMES,windowFrames:SOURCE_WINDOW_FRAMES,
-        async read(start,frames){return readSeries({series},"dry",{start,frames});}
-      }):null;
+      const dryReader=liveFinite?series.dry.pcm:null;
       const liveMix=liveFinite||liveProgressive||independentWet;
       return {timeline,progressive:!!reader,liveMix,independentWet,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
         series,mode,settings,kernel,sourcePCM,baseSession:reusableBase,
@@ -275,7 +270,9 @@ export async function readSeries(bundle,name,{start,frames}){
   const pcm=series.pcm;
   if(!Number.isSafeInteger(start)||!Number.isSafeInteger(frames)||start<0||frames<1||frames>65536||start+frames>framesOf(pcm))
     throw RangeError("invalid bounded PCM window");
-  const result=pcm.channels?{startFrame:start,channels:pcm.channels.map(c=>c.slice(start,start+frames))}:
+  // Borrow the finite view only inside this function. The final owned copy
+  // protects both decoded material and any bounded reader's cached window.
+  const result=pcm.channels?{startFrame:start,channels:pcm.channels.map(c=>c.subarray(start,start+frames))}:
     await pcm.read(start,frames,{priority:"waveform"});
   if(result?.startFrame!==start||result.channels?.length!==(pcm.channelCount??pcm.channels.length)||
     !result.channels.every(c=>c instanceof Float32Array&&c.length===frames))

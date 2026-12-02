@@ -4,11 +4,13 @@ import {PREVIEW_LEVEL} from "./output-protection.mjs";
 import {renderIRSpectral} from "./ir-spectral.mjs";
 import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
+import {createFiniteAlignedReader,createProgressiveSignedComparisonReader} from "./progressive-signed-reader.mjs";
 export const MODES=["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"];
 const AVAILABLE_MODES=Object.freeze([...MODES]);
-export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PCM_BUDGET_BYTES,renderMono,irWindow,requiredMode=null}={}){
+export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PCM_BUDGET_BYTES,renderMono,irWindow,requiredMode=null,boundedAlignment=false}={}){
   const selectedModes=["normal","reverse","ir-window","ir-spectral"];
   if(requiredMode!==null&&!selectedModes.includes(requiredMode))throw RangeError("invalid required comparison mode");
+  if(boundedAlignment&&requiredMode===null)throw RangeError("bounded alignment requires a selected mode");
   const delay=secondsToFrames(predelay,input.sampleRate);
   const initialInterval=comparisonInterval(input,ir,delay),count=Math.max(input.channels.length,ir.channels.length);
   const irFrames=ir.channels[0].length,sourceEnd=(input.origin??0)+input.channels[0].length;
@@ -22,7 +24,9 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
     return {delay,maxBytes:maxBytes-reserve,...(renderMono?{renderMono}:{})};
   }
   optionsFor(initialInterval);
-  const align=(signal,interval)=>alignPCM(signal,{...interval,channelCount:count,maxBytes});
+  const align=(signal,interval)=>boundedAlignment?
+    (signal.withInterval?signal.withInterval(interval):createFiniteAlignedReader(signal,{...interval,channelCount:count})):
+    alignPCM(signal,{...interval,channelCount:count,maxBytes});
   const initialDry=align(input,initialInterval);
   const aligned=async(kernel,interval,opts)=>align(await renderConvolution(input,kernel,opts),interval);
   async function prepareWindow(settings,interval,opts,render=true){
@@ -56,10 +60,11 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
       const frames=Math.min(input.sampleRate,input.channels[0].length,sourceTimelineEnd-sourceStart);
       const center=Math.max(sourceStart,Math.min(sourceTimelineEnd-1,Math.round(frame)));
       const start=Math.max(sourceStart,Math.min(sourceTimelineEnd-frames,center-Math.floor(frames/2)));
-      const referenceRMS=pcmRMS(base.dry.channels,start,start+frames);
-      const wetRMS=pcmRMS(base.normal.channels,start,start+frames);
-      return Object.freeze({scale:rmsCorrection(referenceRMS,wetRMS),referenceRMS,wetRMS,
+      const result=(referenceRMS,wetRMS)=>Object.freeze({scale:rmsCorrection(referenceRMS,wetRMS),referenceRMS,wetRMS,
         windowStartFrame:start-sourceStart,windowFrames:frames});
+      if(boundedAlignment)return Promise.all([base.dry.read(start,frames),base.normal.read(start,frames)])
+        .then(([dry,wet])=>result(pcmRMS(dry.channels),pcmRMS(wet.channels)));
+      return result(pcmRMS(base.dry.channels,start,start+frames),pcmRMS(base.normal.channels,start,start+frames));
     }
     function outputFor(mode,{sourceRevision=0,irRevision=0,mixRevision=0}={}){
       if(!["dry","normal","reverse","ir-window"].includes(mode))
@@ -111,11 +116,19 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
         if(!signals[mode])throw Error("比較方式のWetが未準備です");
         const normalWetCalibration=mode==="normal"&&normalCalibration==="compensated"?
           normalWetCalibrationAt(normalCalibrationFrame):null;
-        const wetScale=normalWetCalibration?.scale??1;
-        if(solo==="wet")return wetScale===1?signals[mode]:{...signals[mode],wetCalibrationScale:wetScale,
-          playbackGainScale:wetScale,normalWetCalibration};
-        const selected=mixAligned(base.dry,signals[mode],wet,{maxBytes,wetScale});
-        return mode==="normal"?{...selected,wetCalibrationScale:wetScale,normalWetCalibration}:selected;
+        const selection=normalWetCalibration=>{
+          const wetScale=normalWetCalibration?.scale??1;
+          if(solo==="wet")return wetScale===1?signals[mode]:{...signals[mode],wetCalibrationScale:wetScale,
+            playbackGainScale:wetScale,normalWetCalibration};
+          let selected;
+          if(boundedAlignment){
+            const reader=createProgressiveSignedComparisonReader(base.dry,signals[mode],{
+              originFrame:0,mix:wet,solo,wetScale,roundScaledWet:true});
+            selected={...reader,source:reader,origin:interval.start};
+          }else selected=mixAligned(base.dry,signals[mode],wet,{maxBytes,wetScale});
+          return mode==="normal"?{...selected,wetCalibrationScale:wetScale,normalWetCalibration}:selected;
+        };
+        return boundedAlignment&&normalWetCalibration?normalWetCalibration.then(selection):selection(normalWetCalibration);
       }});
   }
   return prepareSelected(requiredMode,irWindow,initialInterval,initialDry);

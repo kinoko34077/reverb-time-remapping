@@ -17,11 +17,39 @@ test("B A/B restores independent source settings and a frozen anchor on the same
     await page.waitForFunction(()=>e.getState().transport.running,{timeout:30000});
     await page.click('[data-action="pause"]');
     await page.waitForFunction(()=>!e.getState().transport.running);
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>e.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
+    // Use only visible controls for the common transport path.
+    const visible=await page.evaluate(()=>["choose-source","choose-ir"].every(n=>{
+      const el=document.querySelector('[data-action="'+n+'"]');return el.getBoundingClientRect().width>0&&!el.closest("details");
+    }));
+    assert.equal(visible,true);
+    await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0);
+    const sourceOverview=await page.$("[data-source-wave] [data-overview]");
+    const box=await sourceOverview.boundingBox();
+    assert.ok(box&&box.width>0);
+    await page.mouse.click(box.x+box.width*.2,box.y+box.height/2);
+    await page.waitForFunction(()=>{
+      const s=e.getState();return s.transport.position.frame>0&&s.transport.wet.frame===s.transport.position.frame;
+    },{timeout:10000});
+    const coords=await page.evaluate(()=>{const t=e.getState().applied.timeline;return {first:Math.round(.35*t.sampleRate)-t.start,second:Math.round(.4*t.sampleRate)-t.start,wet:Math.round(.5*t.sampleRate),origin:t.start};});
+    const typePosition=async(selector,value,commit="Enter")=>{
+      await page.click(selector);
+      await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");
+      await page.keyboard.type(value);await page.keyboard.press(commit);
+    };
+    const waitPositions=async(source,wet)=>{
+      try{await page.waitForFunction((source,wet)=>{const s=e.getState();return s.transport.position.frame===source&&s.transport.wet.frame===wet;},{timeout:10000},source,wet);}
+      catch(error){const observed=await page.evaluate(()=>({transport:e.getState().transport,timeline:e.getState().applied.timeline,common:document.querySelector("[data-common-position]").value,reference:document.querySelector("[data-reference]").value,status:document.querySelector("[data-status]").textContent}));throw Error("seek expected "+JSON.stringify({source,wet,coords})+" observed "+JSON.stringify(observed),{cause:error});}
+    };
+    await typePosition("[data-common-position]","0.35");
+    await waitPositions(coords.first,coords.first);
+    await typePosition("[data-reference]","0.5","Tab");
+    await waitPositions(coords.first,coords.wet);
+    await typePosition("[data-common-position]","0.4");
+    await waitPositions(coords.second,coords.second);
     const set=(selector,value)=>page.$eval(selector,(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},value);
     await set("[data-source-start]",.2);
     await page.waitForFunction(()=>e.getState().transport.source.start===9600);

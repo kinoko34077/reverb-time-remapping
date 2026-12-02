@@ -222,17 +222,19 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       });
     });
   }
-  function seek(position){
+  function seek(position,{linked=false}={}){
     const t=active?.bundle.timeline;
-    if(!t||!Number.isSafeInteger(position?.frame)||position.frame<0)return rejected("invalid seek coordinate");
+    const absolute=linked&&position?.domain==="comparison-time";
+    if(!t||(absolute?!Number.isFinite(position.seconds):!Number.isSafeInteger(position?.frame)||position.frame<0))return rejected("invalid seek coordinate");
     const owner=active,source=owner.bundle.source;
     let frame;
-    if(position.domain==="comparison"&&position.sampleRate===t.sampleRate&&position.frame<=t.length)frame=position.frame;
+    if(absolute)frame=t.clampFrame(t.frameAtTime(position.seconds));
+    else if(position.domain==="comparison"&&position.sampleRate===t.sampleRate&&position.frame<=t.length)frame=position.frame;
     else if(position.domain==="source"&&position.sampleRate===source.sampleRate&&position.frame<=source.frames)
       frame=t.clampFrame(t.frameAtTime(position.frame/source.sampleRate));
     else return rejected("seek coordinate does not match applied source or comparison");
     invalidateWetScrub();
-    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");if(owner.bundle.independentWet&&position.domain==="source")await owner.player.configureAxis("source",{frame});else await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
+    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");if(!linked&&owner.bundle.independentWet&&position.domain==="source")await owner.player.configureAxis("source",{frame});else await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
   function canLiveMix(next=mix){
     return !!(active&&!pending&&!controller&&active.settings===requested&&
@@ -568,7 +570,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   return Object.freeze({getState,subscribe,capabilities,retry:()=>enqueue(),cancel,dispose,
     materials:Object.freeze({describeParameters:which=>describeGeneratedParameters(which,requested[which]),selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
-    transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
+    transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,seekCommon:p=>seek(p,{linked:true}),
       setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
       setExcitation}),
     reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,

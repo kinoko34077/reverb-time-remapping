@@ -20,12 +20,11 @@ test("B finite Dry/Wet spectrum uses same real PCM window and touch measurement"
     assert.ok(ready);
     await page.evaluate(async()=>{const m=await import("/app-b/main.mjs");window.e=m.engine;});
     const field=(selector,value)=>page.$eval(selector,(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},value);
-    await page.$eval("[data-source-file]",el=>el.closest("details").open=true);
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
+    await page.click("[data-source-params] > summary");
     await field("[data-source-frequency]",468.75);
     await page.waitForFunction(()=>e.getState().applied.materials.source.params.frequency===468.75);
-    await page.$eval("[data-ir-file]",el=>el.closest("details").open=true);
     await page.select("[data-ir]","delay");
     await page.waitForFunction(()=>e.getState().applied.materials.ir.kind==="delay");
     await field("[data-ir-duration]",.1);

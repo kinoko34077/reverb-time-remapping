@@ -302,11 +302,9 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
       await page.setViewport({width,height,isMobile:true,hasTouch:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     }
     await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
-    await page.$eval("[data-source-file]",e=>e.closest("details").open=true);
     const sourceFile=await page.$("[data-source-file]");
     await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
-    await page.$eval("[data-source-file]",e=>e.closest("details").open=false);
     await page.waitForFunction(()=>document.querySelector("[data-source-duration-row]").hidden);
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});

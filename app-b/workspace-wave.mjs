@@ -1,6 +1,5 @@
 import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
 import {buildWaveformOverview,drawOverviewPeaks} from "../shared/atf/waveform-range-peaks.mjs";
-import {keyboardSourceFrame} from "../shared/atf/source-timeline.mjs";
 
 // Thin presentation adapter. The API supplies bounded PCM; the shared
 // ATF editor and overview own waveform sampling, drawing and gesture geometry.
@@ -12,13 +11,18 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   let detailCanvas=null,detailPosition=null,overviewViewport=null,spanObserver=null,lastAppliedFrame=null;
   const pointers=new Set();
   const appliedFrame=()=>metadata?Math.max(0,Math.min(metadata.frames,Number(getFrame())||0)):0;
-  const navigationKey=e=>!e.ctrlKey&&!e.metaKey&&!e.altKey&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(e.key);
+  const navigationKey=e=>!e.ctrlKey&&!e.metaKey&&!e.altKey&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key);
   function paintDetailPosition(){
     if(!detailPosition||!editor||!metadata)return;
     const frame=appliedFrame(),fraction=.5+(frame-center)/editor.spanFrames;
     detailPosition.dataset.frame=String(frame);
     detailPosition.hidden=!detailCanvas.clientWidth||fraction<0||fraction>1;
     detailPosition.style.left=100*fraction+"%";
+    // The pinned shared editor exposes its actual span; project that
+    // existing geometry without installing a second viewport state.
+    const a=Math.max(0,center-editor.spanFrames/2),b=Math.min(metadata.frames,center+editor.spanFrames/2);
+    overviewViewport.style.left=100*a/metadata.frames+"%";
+    overviewViewport.style.width=100*Math.max(0,b-a)/metadata.frames+"%";
     overviewViewport.hidden=!detailCanvas.clientWidth;
     if(!getViewOnly()){
       detailCanvas.setAttribute("aria-valuenow",String(Math.min(metadata.frames-1,Math.round(frame))));
@@ -59,7 +63,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     detailCanvas=root.querySelector("[data-detail]");const wrap=detailCanvas.parentElement,doc=root.ownerDocument;
     overviewViewport=doc.createElement("i");overviewViewport.dataset.overviewViewport="";overviewViewport.hidden=true;overviewViewport.setAttribute("aria-hidden","true");canvas.parentElement.insertBefore(overviewViewport,position);
     detailPosition=doc.createElement("i");detailPosition.dataset.detailPosition="";detailPosition.hidden=true;detailPosition.setAttribute("aria-hidden","true");wrap.append(detailPosition);
-    editor=createPlayerWaveEditor({canvas:detailCanvas,wrap,overviewSelection:range,overviewViewport,
+    editor=createPlayerWaveEditor({canvas:detailCanvas,wrap,overviewSelection:range,
       markerA:root.querySelector("[data-edge-a]"),markerB:root.querySelector("[data-edge-b]"),
       zoomIn:root.querySelector("[data-zoom-in]"),zoomOut:root.querySelector("[data-zoom-out]"),
       zoomLabel:root.querySelector("[data-zoom-label]"),rulerTicks:[...root.querySelectorAll("[data-ruler-tick]")],
@@ -208,8 +212,9 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   };
   canvas.addEventListener("pointerdown",e=>{if(!metadata)return;const rect=canvas.getBoundingClientRect();seek((e.clientX-rect.left)/rect.width*metadata.frames);});
   canvas.addEventListener("keydown",e=>{if(!metadata||!navigationKey(e))return;
-    const frame=keyboardSourceFrame(e.key,detail&&getViewOnly()?center:appliedFrame(),metadata.frames,e.shiftKey?1:Math.max(1,Math.round(metadata.frames/100)));
-    if(frame===null)return;e.preventDefault();seek(frame);});
+    const step=e.shiftKey?1:Math.max(1,Math.round(metadata.frames/100));
+    const frame=e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail&&getViewOnly()?center:appliedFrame())+(e.key==="ArrowLeft"?-step:step);
+    e.preventDefault();seek(frame);});
   const observer=new ResizeObserver(()=>{paint(true);refreshDetail(true);});observer.observe(root);
   return {setSeries,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));refreshDetail(true);paint();},refresh(){
     if(getViewOnly()||!canLiveScrub())cancelLive();
@@ -218,6 +223,6 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     // tick. Explicit view-only and active gestures retain the viewport.
     if(metadata&&editor&&frame!==lastAppliedFrame&&!getViewOnly()&&!pointers.size&&!moveGesture&&!dragRange&&!liveGesture&&Math.abs(frame-center)>editor.spanFrames*.5)
       center=Math.min(metadata.frames-1,Math.round(frame));
-    lastAppliedFrame=frame;paint();refreshDetail();
+    lastAppliedFrame=frame;refreshDetail();paint();
   },dispose(){cancelLive();finishMove(false);disposed=true;reader=null;observer.disconnect();spanObserver?.disconnect();editor?.setSource(null,48000);}};
 }

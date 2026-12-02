@@ -14,6 +14,10 @@ test("B source overview and detail distinguish applied position from viewport an
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
     await page.evaluate(async()=>{window.e=(await import("/app-b/main.mjs")).engine;});
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>e.getState().transport.running,{timeout:30000});
+    await page.click('[data-action="pause"]');
+    await page.waitForFunction(()=>!e.getState().transport.running);
     await page.waitForFunction(()=>e.getState().applied&&Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0,{timeout:30000});
     await page.click("[data-source-detail] > summary");
     await page.waitForFunction(()=>!document.querySelector("[data-source-wave] [data-overview-viewport]").hidden);

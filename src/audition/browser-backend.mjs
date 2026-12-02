@@ -262,13 +262,21 @@ export async function readSeries(bundle,name,{start,frames}){
     throw Error("PCM window unavailable");
   return {...describeSeries(bundle,name),startFrame:start,channels:result.channels.map(c=>c.slice())};
 }
+// The existing analyzer owns Hann coefficients and FFT scratch. All measure
+// calls below are synchronous; each result owns its own dB array. Keep one
+// bounded configuration, not a cache of PCM or stale measurement results.
+let spectrumAnalyzer=null;
+function spectrumFor(sampleRate,fftFrames){
+  if(spectrumAnalyzer?.sampleRate!==sampleRate||spectrumAnalyzer.fftFrames!==fftFrames)
+    spectrumAnalyzer=createPCMSpectrum({sampleRate,fftFrames});
+  return spectrumAnalyzer;
+}
 export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
   const m=describeSeries(bundle,name);
   if(!m||!Number.isSafeInteger(centerFrame)||centerFrame<0||centerFrame>=m.frames)throw RangeError("invalid analysis position");
-  const analyzer=createPCMSpectrum({sampleRate:m.sampleRate,fftFrames});
   const start=Math.max(0,centerFrame-fftFrames/2),end=Math.min(m.frames,centerFrame+fftFrames/2);
   const window=await readSeries(bundle,name,{start,frames:end-start});
-  return analyzer.measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
+  return spectrumFor(m.sampleRate,fftFrames).measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
 }
 
 // Bounded slices of the applied PCM series; no full-file STFT or simulated output.
@@ -295,7 +303,7 @@ function measureStereoTaps(taps,{spectrum=false}={}){
   if(channels.some(c=>c.some(v=>!Number.isFinite(v))))throw Error("nonfinite output measurement");
   const levels=channels.map(c=>{let peak=0,sum=0;for(const v of c){peak=Math.max(peak,Math.abs(v));sum+=v*v;}return {peak,rms:Math.sqrt(sum/c.length)};});
   return {sampleRate,frames,contextTime:taps[0].context.currentTime,levels,
-    spectrum:spectrum?createPCMSpectrum({sampleRate,fftFrames:frames}).measure({channels,centerFrame:frames/2}):null};
+    spectrum:spectrum?spectrumFor(sampleRate,frames).measure({channels,centerFrame:frames/2}):null};
 }
 export function measureAuditionOutput(player,options={}){
   const data=measureStereoTaps(player?.getOutputAnalysers?.(),options);

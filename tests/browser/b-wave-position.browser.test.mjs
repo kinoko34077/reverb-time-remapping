@@ -31,6 +31,19 @@ test("B source overview and detail distinguish applied position from viewport an
     await page.focus("[data-source-wave] [data-detail]");
     await page.keyboard.press("Home");
     await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-detail-position]").dataset.frame)===0&&Number(document.querySelector("[data-source-wave] [data-overview]").getAttribute("aria-valuenow"))===0);
+    // With the applied position and viewport stable, the RTR adapter must
+    // not repeatedly mutate its own overlay DOM on the paused paint path.
+    const overlayWrites=await page.evaluate(async()=>{
+      for(let i=0;i<3;i++)await new Promise(requestAnimationFrame);
+      let writes=0;
+      const observer=new MutationObserver(records=>{writes+=records.length;});
+      for(const el of document.querySelectorAll("[data-source-wave] [data-detail-position], [data-source-wave] [data-overview-viewport]"))
+        observer.observe(el,{attributes:true});
+      for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);
+      writes+=observer.takeRecords().length;observer.disconnect();
+      return writes;
+    });
+    assert.equal(overlayWrites,0,"unchanged paused overlay should not write attributes");
     const applied=await page.evaluate(()=>e.getState().transport.position.frame);
     const width=await page.$eval("[data-source-wave] [data-overview-viewport]",el=>parseFloat(el.style.width));
     await page.click("[data-source-wave] [data-zoom-in]");
@@ -55,6 +68,38 @@ test("B source overview and detail distinguish applied position from viewport an
     await page.waitForFunction(old=>{const g=document.querySelector("[data-spectrogram]");return Number(g.dataset.windowEnd)-Number(g.dataset.windowStart)<old;},{timeout:10000},old);
     assert.equal(await page.evaluate(()=>e.getState().transport.position.frame),applied);
     assert.equal(await page.$eval("[data-spectrogram]",g=>Number(g.dataset.appliedFrame)),0);
+    await page.click('[data-action="source-view"]');
+    await page.click(".spectrogram > summary");
+    const rects=()=>page.evaluate(()=>["play","pause","stop","bypass"].map(n=>{const r=document.querySelector('[data-action="'+n+'"]').getBoundingClientRect();return [r.x+scrollX,r.y+scrollY,r.width,r.height];}));
+    await page.click(".analysis > summary");
+    assert.equal(await page.$eval("[data-analysis-target]",el=>el.value),"output");
+    await page.$eval('[data-action="play"]',el=>el.scrollIntoView({block:"center"}));
+    const beforePlay=await rects(),scrollBefore=await page.evaluate(()=>scrollY);
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.position.frame>4096);
+    const observed=await page.evaluate(async()=>{
+      const samples=[];let spectrumPaints=0;
+      const spectrum=document.querySelector("[data-spectrum]"),ctx=spectrum.getContext("2d"),original=ctx.clearRect;
+      ctx.clearRect=function(...args){spectrumPaints++;return original.apply(this,args);};
+      for(let i=0;i<12;i++){await new Promise(requestAnimationFrame);const el=document.querySelector("[data-source-wave] [data-detail-position]");samples.push({frame:Number(el.dataset.frame),left:parseFloat(el.style.left)});}
+      ctx.clearRect=original;return {samples,spectrumPaints};
+    });
+    assert.ok(observed.spectrumPaints>=6,"actual spectrum should repaint at display cadence "+JSON.stringify(observed));
+    assert.ok(new Set(observed.samples.map(x=>x.frame)).size>=3,"playhead should advance during consecutive frames");
+    assert.ok(observed.samples.every(x=>Math.abs(x.left-50)<1),"follow must keep the actual head centered "+JSON.stringify(observed));
+    assert.deepEqual(await rects(),beforePlay,"output status must not move transport buttons");
+    assert.equal(await page.evaluate(()=>scrollY),scrollBefore,"status must not scroll the page");
+    await page.click('[data-action="pause"]');await page.waitForFunction(()=>!e.getState().transport.running);
+    assert.deepEqual(await rects(),beforePlay);
+    const beforeWheel=await page.evaluate(()=>e.getState().transport.position.frame);
+    const detail=await page.$("[data-source-wave] [data-detail]");await detail.evaluate(el=>el.scrollIntoView({block:"center"}));const d=await detail.boundingBox();
+    await page.mouse.move(d.x+d.width/2,d.y+d.height/2);await page.mouse.wheel({deltaY:80});
+    await page.waitForFunction(f=>e.getState().transport.position.frame!==f,{},beforeWheel);
+    const beforeZoom=await page.evaluate(()=>e.getState().transport.position.frame);
+    await page.keyboard.down("Control");await page.mouse.wheel({deltaY:-80});await page.keyboard.up("Control");
+    assert.equal(await page.evaluate(()=>e.getState().transport.position.frame),beforeZoom,"zoom must not seek");
+    const text=await page.$eval("[data-common-position]",el=>el.value);
+    assert.ok((text.split(".")[1]??"").length<=3,"ordinary time display must not show sample precision");
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

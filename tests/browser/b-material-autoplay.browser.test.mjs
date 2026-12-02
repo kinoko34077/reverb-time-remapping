@@ -36,6 +36,27 @@ test("B can apply actual source and IR files before Play under normal autoplay p
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="original.wav",{timeout:30000});
     await page.evaluate(()=>selectWav("[data-ir-file]","response.wav",4800));
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.ir.name==="response.wav",{timeout:30000});
+    // Hold one real WAV metadata read, so the visible Cancel operation can
+    // be tested deterministically without relying on runner speed.
+    const appliedBefore=await page.evaluate(()=>({state:fixtureEngine.getState(),series:fixtureEngine.analysis.describe("source")}));
+    await page.evaluate(()=>{
+      const read=Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer=function(){
+        if(this.size!==12)return read.call(this);
+        Blob.prototype.arrayBuffer=read;
+        return new Promise(resolve=>{window.releaseMetadata=()=>resolve(read.call(this));});
+      };
+      selectWav("[data-source-file]","cancelled.wav",48000);
+    });
+    await page.waitForFunction(()=>window.releaseMetadata&&fixtureEngine.getState().pending.includes("preparation"));
+    await page.click('[data-action="cancel-preparation"]');
+    await page.evaluate(()=>window.releaseMetadata());
+    await page.waitForFunction(()=>!fixtureEngine.getState().pending.includes("preparation"));
+    const restored=await page.evaluate(()=>({state:fixtureEngine.getState(),series:fixtureEngine.analysis.describe("source")}));
+    assert.equal(restored.state.requested.materials.source.name,"original.wav");
+    assert.equal(restored.state.applied.revision,appliedBefore.state.applied.revision);
+    assert.equal(restored.series.seriesRevision,appliedBefore.series.seriesRevision);
+    assert.equal(restored.state.applied.materials.ir.name,"response.wav");
     const before=await page.evaluate(()=>({resumes:resumeCalls,state:fixtureEngine.getState(),series:fixtureEngine.analysis.describe("source")}));
     assert.equal(before.resumes,0);
     assert.equal(before.state.transport.running,false);

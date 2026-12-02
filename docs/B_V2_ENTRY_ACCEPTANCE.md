@@ -18,3 +18,6 @@
 候補のB公開前には必要CI・正式Review・実入口の受入を満たす。T3実時間・通常IRの独立原音/励振・物理端末・聴感等の親受入は別。旧UI固有の検証と共通音響の検証を混同しない。
 
 旧 material-spectrum.browser の精密周波数・実PCM参照・スペクトログラム時刻/Hz/dB測定は新B実入口へ移管。素材分析はBypass後も取得できる独立参照であり、実Wet分岐の消音を別途測る。旧DOMでのunavailable表示は仕様ではない。計測値は丸め前のbin/centerFrameと同じデータをcanvas metadataに保持し、画面の丸め表示と照合する。
+
+
+旧 `ir-window-wave.browser.test.mjs` はB実入口へ移管。B端点・ドラッグ中適用revision不変・範囲幅を保つ移動は `b-v2-workspace`、A端点の静止pointer非漂移・再描画後のhit・通常wheelのIR参照操作・Ctrl+wheelの音響非変更・素材終端範囲は移管後の `ir-window-wave` が検証する。旧画面の窓start/length欄をwheelで移動する固有挙動はSPEC 11.1/11.2のBの参照時刻操作・独立範囲handleに置換し、同一DOM/数値欄の挙動を受入条件としない。共有ATFの端点交差・幅維持・境界試験は保持。旧app/コードと公開URLは変更しない。

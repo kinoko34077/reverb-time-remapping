@@ -72,7 +72,15 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       const {observeStereoInterval}=await import("/tests/helpers/pcm-observation.mjs");
       const {PREVIEW_PROTECTION}=await import("/src/output-protection.mjs");
       const ceiling=window.__levelCeiling,ctx=ceiling.context;
-      await ctx.audioWorklet.addModule("/shared/atf/test-pcm-capture.worklet.js");
+      // Temporary diagnosis only: instrument the pinned capture module's
+      // message metadata, without changing PCM, render calls or its graph.
+      const original=await (await fetch("/shared/atf/test-pcm-capture.worklet.js")).text();
+      const marker="this.port.postMessage({startFrame:currentFrame,channels},";
+      if(original.split(marker).length!==2)throw Error("capture diagnostic source changed");
+      const traced=original.replace(marker,
+        "this.port.postMessage({startFrame:currentFrame,channels,sequence:(this.captureSequence=(this.captureSequence??0)+1),workletTime:currentTime},");
+      const url=URL.createObjectURL(new Blob([traced],{type:"text/javascript"}));
+      try{await ctx.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
       const capture=new AudioWorkletNode(ctx,"audio-lab-test-pcm-capture",
         {channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});
       const mute=ctx.createGain();mute.gain.value=0;
@@ -84,7 +92,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
         // The two MessagePorts have independent delivery order. Correlate by
         // output frame, then finalize exactly once, without reprocessing a
         // partial result or overwriting its first failure.
-        m.blocks.push(data);
+        m.blocks.push({...data,receivedAt:performance.now(),contextTime:ctx.currentTime,contextState:ctx.state});
         if(m.blocks.length>4096){m.error="capture observation budget exceeded";return;}
         if(m.start===null)return;
         const last=m.blocks.at(-1);
@@ -92,8 +100,26 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
         try{
           Object.assign(m,observeStereoInterval(m.blocks,m.start,m.rate),{done:true});
         }catch(error){
+          const seen=new Map(),duplicates=[],sequenceDiscontinuities=[];
+          const summarize=b=>({frame:b.startFrame,sequence:b.sequence,workletTime:b.workletTime,
+            receivedAt:b.receivedAt,contextTime:b.contextTime,contextState:b.contextState,
+            frames:b.channels[0]?.length??0});
+          for(let i=0;i<m.blocks.length;i++){
+            const b=m.blocks[i],p=m.blocks[i-1],prior=seen.get(b.startFrame);
+            if(p&&b.sequence!==p.sequence+1&&sequenceDiscontinuities.length<8)
+              sequenceDiscontinuities.push([summarize(p),summarize(b)]);
+            if(prior&&duplicates.length<8){
+              const samePCM=prior.channels.length===b.channels.length&&prior.channels.every((c,ch)=>
+                c.length===b.channels[ch].length&&c.every((v,j)=>Object.is(v,b.channels[ch][j])));
+              const neighbors=m.blocks.slice(Math.max(0,i-2),i+3).map(summarize);
+              duplicates.push({first:summarize(prior),second:summarize(b),samePCM,neighbors});
+            }
+            seen.set(b.startFrame,b);
+          }
           m.error=error.message+"; receipt="+JSON.stringify(m.receipt)+
-            "; sourceMissingFrames="+m.sourceMissingFrames;
+            "; sourceMissingFrames="+m.sourceMissingFrames+"; captureTrace="+
+            JSON.stringify({duplicates,sequenceDiscontinuities,first:summarize(m.blocks[0]),
+              last:summarize(m.blocks.at(-1)),rate:ctx.sampleRate,contextState:ctx.state});
         }
       };
     });
@@ -128,7 +154,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       const observation=await page.evaluate(()=>{
         const m=window.__levelMeasurement;
         if(m.error)throw Error(m.error);
-        return {rms:Math.sqrt(m.sum/(m.frames*2)),peak:m.peak,frames:m.frames,rate:m.rate};
+        return {rms:Math.sqrt(m.sum/(m.frames*2)),peak:m.peak,frames:m.frames,rate:m.rate,firstSequence:m.blocks[0]?.sequence,lastSequence:m.blocks.at(-1)?.sequence};
       });
       assert.equal(observation.frames,observation.rate);
       await page.click("#pause");
@@ -160,6 +186,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
     }
 
     const levels={dense:await measurePreset("dense"),bandDecay:await measurePreset("band-decay")};
+    console.log("RTR_PCM_CAPTURE_TRACE_SUCCESS",JSON.stringify(levels));
     for(const [kind,level] of Object.entries(levels)){
       const naturalError=Math.abs(Math.log(Math.max(1e-9,level.natural.rms)/Math.max(1e-9,level.dry.rms)));
       const compensatedError=Math.abs(Math.log(Math.max(1e-9,level.compensated.rms)/Math.max(1e-9,level.dry.rms)));

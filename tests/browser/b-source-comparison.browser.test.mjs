@@ -51,10 +51,21 @@ test("B A/B restores independent source settings and a frozen anchor on the same
     await typePosition("[data-common-position]","0.4");
     await waitPositions(coords.second,coords.second);
     const set=(selector,value)=>page.$eval(selector,(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},value);
-    await set("[data-source-start]",.2);
+    // Current-position markers are real source coordinates, independent of
+    // the signed comparison origin. Waveform and numeric bounds share them.
+    await typePosition("[data-common-position]","0.2");
+    await page.waitForFunction(()=>e.getState().transport.source.frame===9600);
+    await page.click('[data-action="source-start-here"]');
     await page.waitForFunction(()=>e.getState().transport.source.start===9600);
-    await set("[data-source-end]",.7);
+    await typePosition("[data-common-position]","0.7");
+    await page.waitForFunction(()=>e.getState().transport.source.frame===33600);
+    await page.click('[data-action="source-end-here"]');
     await page.waitForFunction(()=>e.getState().transport.source.end===33600);
+    assert.equal(await page.$eval("[data-source-start]",el=>el.valueAsNumber),.2);
+    assert.equal(await page.$eval("[data-source-end]",el=>el.valueAsNumber),.7);
+    await page.waitForFunction(()=>!document.querySelector("[data-source-wave] [data-range]").hidden&&!document.querySelector("[data-source-wave] [data-range-move]").hidden);
+    await typePosition("[data-common-position]","0.4");
+    await waitPositions(coords.second,coords.second);
     await page.select("[data-source-boundary]","repeat");
     await page.waitForFunction(()=>e.getState().transport.source.boundary==="repeat");
     await set("[data-source-speed]",0);

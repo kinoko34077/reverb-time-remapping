@@ -31,6 +31,19 @@ test("B source overview and detail distinguish applied position from viewport an
     await page.focus("[data-source-wave] [data-detail]");
     await page.keyboard.press("Home");
     await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-detail-position]").dataset.frame)===0&&Number(document.querySelector("[data-source-wave] [data-overview]").getAttribute("aria-valuenow"))===0);
+    // With the applied position and viewport stable, the RTR adapter must
+    // not repeatedly mutate its own overlay DOM on the paused paint path.
+    const overlayWrites=await page.evaluate(async()=>{
+      for(let i=0;i<3;i++)await new Promise(requestAnimationFrame);
+      let writes=0;
+      const observer=new MutationObserver(records=>{writes+=records.length;});
+      for(const el of document.querySelectorAll("[data-source-wave] [data-detail-position], [data-source-wave] [data-overview-viewport]"))
+        observer.observe(el,{attributes:true});
+      for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);
+      writes+=observer.takeRecords().length;observer.disconnect();
+      return writes;
+    });
+    assert.equal(overlayWrites,0,"unchanged paused overlay should not write attributes");
     const applied=await page.evaluate(()=>e.getState().transport.position.frame);
     const width=await page.$eval("[data-source-wave] [data-overview-viewport]",el=>parseFloat(el.style.width));
     await page.click("[data-source-wave] [data-zoom-in]");

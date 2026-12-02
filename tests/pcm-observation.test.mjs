@@ -25,6 +25,7 @@ test("native sample clock preserves every distinct block when worklet time stall
   assert.equal(resolveClockedObservationStart([a,b,c,d,e],anchors,options),8);
   assert.equal(resolveClockedObservationStart([a,b,c,d,e],anchors.slice(0,2),options),null);
   assert.throws(()=>resolveClockedObservationStart([a,b,c,d,e],[...anchors,{edge:"end",frame:8,sourceFrame:103}],options),/anchors disagree/);
+  assert.throws(()=>resolveClockedObservationStart([a,b,c,d,e],[...anchors,{edge:"start",frame:6,sourceFrame:99}],options),/anchors disagree/);
   assert.throws(()=>observeStereoInterval([a,c,d,e],0,10),/expected 2, observed 4/);
   assert.throws(()=>observeStereoInterval([a,b,b,c,d,e],0,10),/expected 4, observed 2/);
   assert.throws(()=>clocked(4,6,[1,2]),/clocks? disagree|clock and reported/);

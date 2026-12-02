@@ -107,6 +107,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
           // Once ready, every sample of every block must have a valid clock.
           if(!m.ready&&(!data.channels[2]?.length||data.channels[2].some(v=>v===0)))return;
           const block=decodeClockedBlock(data,m.markerFrame),prior=m.blocks.at(-1);
+          if(prior&&block.reportedFrame<prior.reportedFrame)throw Error("reported capture clock moved backward");
           if(prior&&block.startFrame!==prior.startFrame+prior.channels[0].length)
             throw Error("noncontiguous native capture blocks");
           m.ready=true;m.blocks.push(block);

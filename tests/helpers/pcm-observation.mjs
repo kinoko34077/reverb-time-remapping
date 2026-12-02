@@ -33,14 +33,14 @@ export function decodeClockedBlock(block,markerFrame){
   const {startFrame:reportedFrame,channels}=block;
   const n=channels[0]?.length??0;
   if(!Number.isSafeInteger(markerFrame)||!Number.isSafeInteger(reportedFrame)||
-    channels.length!==3||!n||!channels.every(c=>c instanceof Float32Array&&c.length===n))
+    markerFrame<0||reportedFrame<0||channels.length!==3||!n||!channels.every(c=>c instanceof Float32Array&&c.length===n))
     throw Error("invalid clocked PCM block");
   const marker=channels[2],index=marker[0]*PCM_CLOCK_SCALE-1;
   if(!Number.isSafeInteger(index)||index<0||
     !marker.every((v,i)=>v*PCM_CLOCK_SCALE===index+i+1))
     throw Error("noncontiguous native sample clock");
   const startFrame=markerFrame+index;
-  if(reportedFrame>startFrame||(startFrame-reportedFrame)%n!==0)
+  if(!Number.isSafeInteger(startFrame)||reportedFrame>startFrame||(startFrame-reportedFrame)%n!==0)
     throw Error("native sample clock and reported render clock disagree");
   return {startFrame,reportedFrame,channels:channels.slice(0,2)};
 }
@@ -65,6 +65,8 @@ export function resolveClockedObservationStart(blocks,anchors,{rate,sourceRate,w
     if(!block||block.startFrame!==block.reportedFrame||last.reportedFrame<=block.reportedFrame)continue;
     const actualFrame=block.startFrame+(anchor.edge==="end"?block.channels[0].length:0);
     const start=actualFrame+Math.round((windowStart-anchor.sourceFrame)*rate/sourceRate)+latency;
+    if(confirmed.has(block.startFrame)&&confirmed.get(block.startFrame)!==start)
+      throw Error("independent source clock anchors disagree");
     confirmed.set(block.startFrame,start);
   }
   const starts=[...confirmed.values()];

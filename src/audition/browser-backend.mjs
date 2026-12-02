@@ -8,6 +8,8 @@ import {SOURCE_WINDOW_FRAMES} from "../../shared/atf/source-pcm-renderer.mjs";
 import {createProgressiveSession} from "../progressive-session.mjs";
 import {createProgressiveShiftedSourceReader,createProgressivePaddedReader} from "../progressive-signed-reader.mjs";
 import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
+import {createIntegratedLiveBundle} from "../integrated-live-bundle.mjs";
+import {matchKernelSampleRate} from "../progressive-convolution.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
@@ -89,6 +91,15 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         }else if(reader.canReadPCM===false)throw Error("原音: 長尺素材の逐次デコードが利用できません（"+reader.progressiveError+"）。全長の一括準備はPCM予算を超えます。");
       }else sourcePCM=await resamplePCM(makeSource(source.kind,source.params),kernel.sampleRate);
       abort(signal);
+      if(settings.strategy==="integrated-live"){
+        if(!sourcePCM||reader||predelay!==0)throw Error("T3 live requires finite sparse input and zero placement");
+        if(sourcePCM.sampleRate!==ctx.sampleRate){
+          if(source.kind!=="impulse"||source.file)throw Error("T3 sparse recorded input must match output sample rate");
+          sourcePCM=makeSource("impulse",{...source.params,sampleRate:ctx.sampleRate});
+        }
+        const processingIR=await matchKernelSampleRate(ctx,kernel);abort(signal);
+        return createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,settings,bus});
+      }
       const range=settings.range;
       if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
       const irWindow=range?{start:range.start/kernel.sampleRate,duration:(range.end-range.start)/kernel.sampleRate,calibration:"natural"}:undefined;

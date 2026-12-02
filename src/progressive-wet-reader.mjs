@@ -1,6 +1,7 @@
 import {createProgressivePCMCache} from "../shared/atf/progressive-source-cache.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {validatePCM} from "./convolution.mjs";
+import {matchKernelSampleRate} from "./progressive-convolution.mjs";
 
 const SOURCE_PRIORITY_BY_CACHE_RANK=Object.freeze({0:"background",2:"playback",3:"scrub"});
 
@@ -10,20 +11,6 @@ function throwIfAborted(signal){
     error.name="AbortError";
     throw error;
   }
-}
-
-async function matchKernelRate(Context,sourceRate,kernel){
-  if(kernel.sampleRate===sourceRate)return kernel;
-  if(typeof Context!=="function")throw Error("IRのサンプルレート変換が利用できません");
-  const frames=Math.max(1,Math.round(kernel.channels[0].length*sourceRate/kernel.sampleRate));
-  const offline=new Context(kernel.channels.length,frames,sourceRate);
-  const input=offline.createBuffer(kernel.channels.length,kernel.channels[0].length,kernel.sampleRate);
-  kernel.channels.forEach((channel,index)=>input.copyToChannel(channel,index));
-  const node=offline.createBufferSource();node.buffer=input;node.connect(offline.destination);node.start();
-  const rendered=await offline.startRendering();
-  const scale=sourceRate/kernel.sampleRate;
-  return {origin:0,sampleRate:sourceRate,channels:Array.from({length:kernel.channels.length},(_,index)=>
-    Float32Array.from(rendered.getChannelData(index),sample=>sample*scale))};
 }
 
 // Wet PCM is rendered only for requested source-time windows. The shared ATF
@@ -39,7 +26,7 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
     throw new RangeError("長尺Wet参照の素材情報またはPredelayが不正です");
   const ir=validatePCM(kernel);
   if(ir.origin!==0)throw new RangeError("IRは0始点である必要があります");
-  const resampled=await matchKernelRate(Context,source.sampleRate,ir);
+  const resampled=await matchKernelSampleRate({sampleRate:source.sampleRate},ir,{Context});
   const amplitudeScale=processingRate/source.sampleRate;
   const matched={...resampled,channels:resampled.channels.map(channel=>
     amplitudeScale===1?channel:Float32Array.from(channel,sample=>sample*amplitudeScale))};

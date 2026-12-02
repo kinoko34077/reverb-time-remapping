@@ -81,6 +81,78 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
         "this.port.postMessage({startFrame:currentFrame,channels,sequence:(this.captureSequence=(this.captureSequence??0)+1),workletTime:currentTime},");
       const url=URL.createObjectURL(new Blob([traced],{type:"text/javascript"}));
       try{await ctx.audioWorklet.addModule(url);}finally{URL.revokeObjectURL(url);}
+      // Independent sample oracle: the source contains a unique, exactly
+      // representable value for every sample. A reported timestamp alone
+      // cannot prove that the samples in the graph are continuous.
+      const oracleFrames=ctx.sampleRate*2;
+      const oracleBuffer=ctx.createBuffer(2,oracleFrames,ctx.sampleRate);
+      for(let i=0;i<oracleFrames;i++){
+        oracleBuffer.getChannelData(0)[i]=.25+i/1048576;
+        oracleBuffer.getChannelData(1)[i]=-.25-i/1048576;
+      }
+      const oracleSource=ctx.createBufferSource();
+      oracleSource.buffer=oracleBuffer;
+      const oracleCapture=new AudioWorkletNode(ctx,"audio-lab-test-pcm-capture",
+        {channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});
+      const oracleMute=ctx.createGain();oracleMute.gain.value=0;
+      oracleSource.connect(oracleCapture);oracleCapture.connect(oracleMute);oracleMute.connect(ctx.destination);
+      const oracleBlocks=[];
+      let oracleFirst=null,oracleEnd=null,oracleCount=0;
+      const plannedFrame=(Math.ceil(ctx.currentTime*ctx.sampleRate/128)+32)*128;
+      try{
+        const proof=await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error("sample oracle timeout")),10000);
+          function fail(error){clearTimeout(timer);reject(error);}
+          oracleCapture.port.onmessage=({data:b})=>{
+            try{
+              if(b.channels.length!==2||b.channels[0].length!==b.channels[1].length)
+                throw Error("sample oracle stereo block invalid");
+              const previous=oracleBlocks.at(-1);
+              if(previous&&b.sequence!==previous.sequence+1)throw Error("sample oracle message gap");
+              oracleBlocks.push({sequence:b.sequence,frame:b.startFrame,frames:b.channels[0].length});
+              for(let i=0;i<b.channels[0].length;i++){
+                const l=b.channels[0][i],r=b.channels[1][i];
+                if(l===0&&r===0){
+                  if(oracleFirst&&!oracleEnd){
+                    if(oracleCount!==oracleFrames)throw Error("sample oracle premature silence at "+oracleCount);
+                    oracleEnd={sequence:b.sequence,frame:b.startFrame,offset:i};
+                  }
+                  continue;
+                }
+                if(oracleEnd||oracleCount>=oracleFrames||
+                  l!==oracleBuffer.getChannelData(0)[oracleCount]||
+                  r!==oracleBuffer.getChannelData(1)[oracleCount])
+                  throw Error("sample oracle PCM discontinuity at "+oracleCount+
+                    " sequence "+b.sequence+" frame "+b.startFrame+" values "+l+","+r);
+                if(!oracleFirst)oracleFirst={sequence:b.sequence,frame:b.startFrame,offset:i};
+                oracleCount++;
+              }
+              if(!oracleEnd)return;
+              clearTimeout(timer);
+              // Derive each block start from known scheduled sample zero and
+              // delivered sample counts, then compare its reported clock.
+              const firstIndex=oracleBlocks.findIndex(x=>x.sequence===oracleFirst.sequence);
+              let inferred=plannedFrame-oracleFirst.offset;
+              const anomalies=[];
+              for(const block of oracleBlocks.slice(firstIndex)){
+                if(block.frame!==inferred&&anomalies.length<24)
+                  anomalies.push({...block,inferred,delta:block.frame-inferred});
+                inferred+=block.frames;
+              }
+              resolve({plannedFrame,oracleFirst,oracleEnd,oracleCount,
+                firstBlock:oracleBlocks[firstIndex],lastBlock:oracleBlocks.at(-1),anomalies,
+                totalBlocks:oracleBlocks.length});
+            }catch(error){fail(error);}
+          };
+          oracleSource.start(plannedFrame/ctx.sampleRate);
+          ctx.resume().catch(fail);
+        });
+        console.log("RTR_PCM_SAMPLE_ORACLE",JSON.stringify(proof));
+        window.__levelOracle=proof;
+      }finally{
+        oracleCapture.port.onmessage=null;
+        oracleSource.disconnect();oracleCapture.disconnect();oracleMute.disconnect();
+      }
       const capture=new AudioWorkletNode(ctx,"audio-lab-test-pcm-capture",
         {channelCount:2,channelCountMode:"explicit",outputChannelCount:[2]});
       const mute=ctx.createGain();mute.gain.value=0;
@@ -123,6 +195,9 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
         }
       };
     });
+    const oracleProof=await page.evaluate(()=>window.__levelOracle);
+    console.log("RTR_PCM_SAMPLE_ORACLE",JSON.stringify(oracleProof));
+    assert.equal(oracleProof.oracleCount,await page.evaluate(()=>window.__levelCapture.rate*2));
     async function seekReference(frame=targetFrame){
       // A calibration change (including a same-value native select event) can
       // still be preparing a route. Do not dispatch a synthetic change on a

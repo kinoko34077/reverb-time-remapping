@@ -93,6 +93,13 @@ test("progressive replacement and resume restore convolution at the final transp
       const stopMutedBeforeReplacement=routeMuteTargets.includes(0)&&!bridges.at(-1).latest.running;
       releaseBridgeCreation();holdNextBridge=false;await stopping;
       const stoppedFrame=player.state.position;
+      const freshStopBridges=bridges.length,freshStopReads=restored.length;
+      await player.play();
+      const stopPlayReused=bridges.length===freshStopBridges&&restored.length===freshStopReads;
+      await player.pause();await player.seek(12000);
+      const freshSeekBridges=bridges.length,freshSeekReads=restored.length,freshSeekHistory=historyStarts.length;
+      await player.play();
+      const seekPlayReused=bridges.length===freshSeekBridges&&restored.length===freshSeekReads&&historyStarts.length===freshSeekHistory+1;
       const calibratedSignal={...signal,wetCalibrationScale:3};
       await player.load(calibratedSignal,1,{frame:12000,resume:true,reset:true});
       const calibratedHistoryGainBefore=historyGains.at(-1)?.value;
@@ -108,7 +115,7 @@ test("progressive replacement and resume restore convolution at the final transp
       const resumedTailGain=historyGains.at(-1)?.value;
       const result={restored,seekTargets,playingDuringRestore,historyStarts,replacementFrame,pauseFrame,readsBeforeResume,
         readsAfterResume,bridgesBeforePause:beforePause,bridgesAfterResume:afterResume,resumeHistoryFrame,
-        resumedFrame,stopMutedBeforeReplacement,stoppedFrame,calibratedHistoryGainBefore,calibratedHistoryGainAfter,
+        resumedFrame,stopMutedBeforeReplacement,stoppedFrame,stopPlayReused,seekPlayReused,calibratedHistoryGainBefore,calibratedHistoryGainAfter,
         mutedTail,restoredTail,liveMixKeptHistory,resumedTailGain};
       player.dispose();await ctx.close();return result;
     });
@@ -124,6 +131,8 @@ test("progressive replacement and resume restore convolution at the final transp
     assert.ok(result.resumedFrame>result.pauseFrame,JSON.stringify(result));
     assert.ok(result.stopMutedBeforeReplacement,JSON.stringify(result));
     assert.equal(result.stoppedFrame,0,JSON.stringify(result));
+    assert.equal(result.stopPlayReused,true,"Stop prepares a fresh graph; Play must not rebuild it");
+    assert.equal(result.seekPlayReused,true,"paused seek prepares history once and starts it on Play");
     assert.ok(Math.abs(result.calibratedHistoryGainBefore-1.5)<1e-6,JSON.stringify(result));
     assert.ok(Math.abs(result.calibratedHistoryGainAfter-.75)<1e-6,JSON.stringify(result));
     assert.equal(result.mutedTail,0);

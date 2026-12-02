@@ -52,7 +52,18 @@ test("B real entry preserves audio and state across detail, errors, A/B and narr
     await page.waitForFunction(()=>!e.getState().transport.running);
     await field("[data-wet]",37.5);
     await page.waitForFunction(()=>Math.abs(e.getState().applied.mix.wet-.375)<1e-9);
-    await page.click('[data-action="save-a"]');
+    // Save through the owner API; the real view receives availability via
+    // subscription, without the button handler forcing a full repaint.
+    await page.evaluate(()=>e.compare.save("A"));
+    await page.waitForFunction(()=>!document.querySelector('[data-action="recall-a"]').disabled);
+    const repeats=await page.evaluate(async()=>{
+      let count=0;const observer=new MutationObserver(records=>count+=records.length);
+      observer.observe(document.querySelector("[data-source-name]"),{childList:true,characterData:true,subtree:true});
+      document.querySelector('[data-action="save-a"]').click();
+      await new Promise(resolve=>setTimeout(resolve,80));observer.disconnect();
+      return count;
+    });
+    assert.equal(repeats,0,"saving an already available slot does not rerender unrelated material fields");
     await page.click('[data-action="bypass"]');
     await page.waitForFunction(()=>e.getState().applied.mix.bypass);
     await page.click('[data-action="bypass"]');

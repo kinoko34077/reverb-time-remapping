@@ -93,7 +93,7 @@ export function mountAuditionWorkspace(root,engine){
     sourceRangeDraft=null;
     const a=state.transport.source;
     if(!r||!a||!engine.capabilities().sourceLoop||r.sampleRate!==a.sampleRate)return;
-    return call(engine.transport.setLoop({domain:"source",sampleRate:r.sampleRate,start:r.start,end:r.end,boundary:r.boundary})).then(()=>render(engine.getState()));
+    return call(engine.transport.setLoop({domain:"source",sampleRate:r.sampleRate,start:r.start,end:r.end,boundary:r.boundary})).then(refreshSourceDraft);
   }
   const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly||!!state.transport.integrated,onSeek:seekCommon,getRange:sourceRange,
     onRangeDraft:(edge,frame,r)=>sourceRangeDraft=sourceEdge(edge,frame,r),
@@ -311,6 +311,22 @@ export function mountAuditionWorkspace(root,engine){
     }
     sourceWave.refresh();irWave.refresh();if($(".comparison-wave").open)comparisonWave.refresh();
   }
+  function paintSourceFields(caps=engine.capabilities()){
+    const sourceAxis=state.transport.source,limit=caps.rateLimit;
+    $("[data-source-controls]").hidden=!caps.sourceSpeed;
+    if(sourceAxis&&caps.sourceSpeed){
+      $("[data-source-speed]").min=-limit;$("[data-source-speed]").max=limit;
+      setField($("[data-source-speed]"),sourceAxis.speed);setField($("[data-source-boundary]"),sourceAxis.boundary);
+      setField($("[data-source-start]"),frameSeconds(sourceAxis.start,sourceAxis.sampleRate));
+      setField($("[data-source-end]"),frameSeconds(sourceAxis.end,sourceAxis.sampleRate));
+    }
+  }
+  // A rejected or unchanged local draft may produce no structural event.
+  // Restore only the affected fields/overlay, never the whole workspace.
+  function refreshSourceDraft(){
+    if(dead)return;
+    paintSourceFields();sourceWave.refresh();
+  }
   function render(next){
     if(dead)return;state=next;
     const a=state.applied,m=state.requested.mix,s=state.requested.materials;
@@ -328,7 +344,7 @@ export function mountAuditionWorkspace(root,engine){
     $("[data-source-params]").hidden=!s.source.kind;$("[data-ir-params]").hidden=!s.ir.kind;
     action("play").setAttribute("aria-pressed",String(state.transport.running));action("bypass").setAttribute("aria-pressed",String(m.bypass));
     const spectral=s.strategy==="ir-spectral";
-    const caps=engine.capabilities(),limit=caps.rateLimit,sourceAxis=state.transport.source;
+    const caps=engine.capabilities(),limit=caps.rateLimit;
     const excitation=state.transport.excitation;
     action("excitation").hidden=!caps.excitation;
     action("trigger-impulse").hidden=!caps.impulseTrigger;
@@ -338,13 +354,7 @@ export function mountAuditionWorkspace(root,engine){
     const excitationStatus=$("[data-excitation-status]");
     excitationStatus.hidden=!excitation?.diverged;
     excitationStatus.textContent=excitation?.history==="retained-contributions"?"入力停止 · 実寄与履歴を保持":excitation?.history==="reset-after-discontinuity"?"実履歴未保持のため残響を再初期化（推定復元なし）":"入力停止後の実残響は進行 · シーク/再開時の履歴保持は未対応";
-    $("[data-source-controls]").hidden=!caps.sourceSpeed;
-    if(sourceAxis&&caps.sourceSpeed){
-      $("[data-source-speed]").min=-limit;$("[data-source-speed]").max=limit;
-      setField($("[data-source-speed]"),sourceAxis.speed);setField($("[data-source-boundary]"),sourceAxis.boundary);
-      setField($("[data-source-start]"),frameSeconds(sourceAxis.start,sourceAxis.sampleRate));
-      setField($("[data-source-end]"),frameSeconds(sourceAxis.end,sourceAxis.sampleRate));
-    }
+    paintSourceFields(caps);
     action("full-range").disabled=!editable();action("freeze").disabled=!editable()&&!caps.integrated;
     for(const name of ["reverse","forward","unit-rate"])action(name).disabled=!editable()&&!normalDirection()&&!caps.integrated;
     action("reverse").setAttribute("aria-label",normalDirection()?"逆残響（原音方向維持）":"参照逆行");
@@ -370,7 +380,7 @@ export function mountAuditionWorkspace(root,engine){
     action("t3-reference").disabled=!caps.integratedReference||m.calibration!=="natural";
     $("[data-calibration]").disabled=["integrated-reference","integrated-live"].includes(s.strategy)||wetRequested;
     $("[data-placement]").disabled=!!state.transport.integrated;
-    for(const slot of ["a","b"])action("save-"+slot).disabled=!!state.transport.integrated;
+    for(const slot of ["a","b"])action("save-"+slot).disabled=!a||!!state.transport.integrated;
     const tr=a?.contribution;
     $("[data-t3-status]").textContent=tr?"適用済み: "+tr.history.excitations+" 寄与 · "+tr.algorithm:!caps.integratedReference?"有限素材が必要":m.calibration!=="natural"?"自然音量を選択":"未適用";
     const range=currentRange();
@@ -381,7 +391,7 @@ export function mountAuditionWorkspace(root,engine){
     paintStatus();
     action("retry").hidden=pending||state.error?.scope!=="preparation";
     action("cancel-preparation").hidden=!pending&&!(a&&state.error?.scope==="preparation");
-    for(const slot of ["a","b"])action("recall-"+slot).disabled=!engine.compare.describe(slot.toUpperCase());
+    for(const slot of ["a","b"])action("recall-"+slot).disabled=!state.comparisonSlots[slot.toUpperCase()];
     if(analysisResults?.basis==="material"&&(engine.analysis.describe("dry")?.seriesRevision!==analysisResults.dryRevision||
       engine.analysis.describe("wet")?.seriesRevision!==analysisResults.wetRevision)){clearSpectrum("素材変更 · 分析窓未取得");lastAnalysis=0;}
     const sd=engine.analysis.describe("source"),name=targetAxis(),id=engine.analysis.describe(name);
@@ -399,7 +409,7 @@ export function mountAuditionWorkspace(root,engine){
       if(t&&commonInput.value===entered)commonInput.value=frameSeconds(t.start+s.transport.position.frame,t.sampleRate);
     });};
   $("[data-source-boundary]").onchange=e=>{const r=sourceRange();if(r)void commitSourceRange({...r,boundary:e.target.value});};
-  $("[data-source-speed]").onchange=()=>void call(engine.transport.setSpeed($("[data-source-speed]").valueAsNumber)).then(()=>render(engine.getState()));
+  $("[data-source-speed]").onchange=()=>void call(engine.transport.setSpeed($("[data-source-speed]").valueAsNumber)).then(refreshSourceDraft);
   for(const [name,edge] of [["start","a"],["end","b"]])$("[data-source-"+name+"]").onchange=e=>{
     const r=sourceRange(),v=e.target.valueAsNumber;
     if(!r)return;
@@ -421,7 +431,7 @@ export function mountAuditionWorkspace(root,engine){
     "unit-rate":()=>normalDirection()?engine.reverb.setStrategy("normal"):editTarget({rate:1}),
     retry:()=>engine.retry(),"cancel-preparation":()=>engine.cancel("preparation"),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
     "recall-a":()=>engine.compare.recall("A"),"recall-b":()=>engine.compare.recall("B")};
-  for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn()).then(()=>render(engine.getState()));};
+  for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn());};
   action("t3-reference").onclick=()=>{
     const sr=state.applied?.source.sampleRate;if(!sr)return;
     const frames=name=>Math.round(Number($("[data-t3-"+name+"]").value)*sr);
@@ -505,7 +515,7 @@ export function mountAuditionWorkspace(root,engine){
   function structuralKey(s){
     const a=s.transport.source,w=s.transport.wet;
     const axis=x=>x?[x.speed,x.repeat,x.start??x.rangeStartFrame,x.end??x.rangeEndFrame,x.boundary??x.loopStyle,x.lastNonzero]:null;
-    return JSON.stringify([s.requested,s.applied?.revision,s.applied?.seriesRevision,s.pending,s.error,s.transport.intent,s.transport.running,s.transport.output,s.transport.excitation,axis(a),axis(w),s.transport.integrated?.rate,s.transport.integrated?.lastNonzero,s.transport.integrated?.fault]);
+    return JSON.stringify([s.requested,s.applied?.revision,s.applied?.seriesRevision,s.comparisonSlots,s.pending,s.error,s.transport.intent,s.transport.running,s.transport.output,s.transport.excitation,axis(a),axis(w),s.transport.integrated?.rate,s.transport.integrated?.lastNonzero,s.transport.integrated?.fault]);
   }
   function frame(now){
     if(dead)return;

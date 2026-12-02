@@ -58,6 +58,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
       transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),integrated:p?.integrated??null,excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      comparisonSlots:{A:slots.has("A"),B:slots.has("B")},
       pending:[...(controller||pending?["preparation"]:[]),...(playActivation?["playback-permission"]:[])],error:error?{...error}:null});
   }
   function publish(){
@@ -584,7 +585,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     slots.set(slot,{settings:active.settings,mix:{...active.mix},
       wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null,
       source:source?{...wetConfig(source),returning:!!source.returning,origin:active.bundle.timeline.start,rate:active.bundle.timeline.sampleRate,length:active.bundle.timeline.length}:null});
-    return Promise.resolve(receipt(nextId(),"accepted"));
+    publish();return Promise.resolve(receipt(nextId(),"accepted"));
   }
   function recall(slot){
     const saved=slots.get(slot);

@@ -581,7 +581,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     return current.configure(name,config);
   }
   function setExcitation(enabled,{diverged=false}={}){
-    if(!currentGraph||typeof enabled!=="boolean")return false;
+    if(typeof enabled!=="boolean")return false;
+    if(!currentGraph)return current?.setExcitation?.(enabled)??false;
     if(excitationEnabled!==enabled){
       currentGraph.setExcitation(enabled,{immediate:!running});
       excitationEnabled=enabled;
@@ -596,7 +597,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   function setCalibration(mode){if(!current?.setCalibration)return false;return current.setCalibration(mode);}
   function setLiveMix(mix,solo){
-    if(!currentGraph)return false;
+    if(!currentGraph)return current?.integrated?current.setMix(mix,solo):false;
     currentGraph.setMix(mix,solo);
     // The active player's snapshot owns its applied mix. A subsequent
     // history rebuild must not reuse the old selection's mix or solo.
@@ -631,7 +632,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   function isWaveGestureActive(name){return waveGestures.has(name);}
   return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,triggerImpulse,
-    isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
-    get state(){return {position,running,excitation:currentGraph?{enabled:excitationEnabled,diverged:historyDiverged,
-      history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:null,axes:liveSourceConfig?{source:liveSourceState()}:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
+    setIntegratedRate:rate=>current?.setIntegratedRate?.(rate),isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
+    get state(){return {position,running,integrated:current?.integrated??null,excitation:currentGraph?{enabled:excitationEnabled,diverged:historyDiverged,
+      history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:current?.excitation??null,axes:liveSourceConfig?{source:liveSourceState()}:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

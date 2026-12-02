@@ -84,7 +84,7 @@ export async function resamplePCM(source,sampleRate,{Context=globalThis.OfflineA
 
 // ATF's reader intentionally caps output at two channels. Inspect the source
 // first so RTR never silently discards channels from a multichannel file.
-export async function openProgressiveMaterial(file,{media, ...options}={}){
+export async function openProgressiveMaterial(file,{media,preferNative, ...options}={}){
   if(!file||typeof file!=="object")throw new TypeError("音源ファイルがありません");
   const api=media??await import("../shared/atf/vendor/mediabunny-1.66.1.mjs");
   const probe=new api.Input({formats:api.ALL_FORMATS,source:new api.BlobSource(file)});
@@ -105,6 +105,10 @@ export async function openProgressiveMaterial(file,{media, ...options}={}){
       throw Error("音声の長さ・チャンネル情報を読み取れません");
     metadata={fileName:file.name||"audio",duration,sourceStartTime,sourceFrames,
       sampleRate,channelCount:count,windowFrames:65_536,maxReadFrames:1_048_576};
+    // Decide from validated metadata before opening another input or
+    // querying WebCodecs. The native finite path needs neither.
+    if(preferNative?.(metadata))return {...metadata,file,nativePreferred:true,
+      canReadPCM:false,dispose(){}};
     try{progressiveReadable=await track.canDecode();}
     catch(error){progressiveError=String(error?.message??error);}
   }finally{probe.dispose();}
@@ -119,4 +123,30 @@ export async function openProgressiveMaterial(file,{media, ...options}={}){
   return {...metadata,file,canReadPCM:false,progressiveError:progressiveError??"逐次デコード非対応",
     stats:()=>({cachedFrames:0,windows:0}),
     read:async()=>{throw Error("このブラウザは逐次音声デコードに対応していません: "+(progressiveError??"非対応"));},dispose(){}};
+}
+
+// The existing ATF reader owns decoding, scheduling and the bounded cache.
+// An accepted route and a candidate may borrow the same immutable material.
+// Only the final route releases the underlying decoder; a released lease
+// cannot read or resurrect it. No global cache or extra PCM is introduced.
+export function leaseProgressiveMaterial(material){
+  if(!material||material.canReadPCM===false||typeof material.read!=="function"||
+     typeof material.dispose!=="function")throw TypeError("progressive material reader required");
+  let owners=0,closed=false;
+  function acquire(){
+    if(closed)throw Error("progressive material disposed");
+    owners++;
+    let released=false;
+    const assertLive=()=>{if(released)throw Error("progressive material lease disposed");};
+    return Object.freeze({...material,
+      async read(...args){assertLive();const result=await material.read(...args);assertLive();return result;},
+      retain(){assertLive();return acquire();},
+      dispose(){
+        if(released)return;
+        released=true;
+        if(--owners===0){closed=true;material.dispose();}
+      }
+    });
+  }
+  return acquire();
 }

@@ -2,7 +2,7 @@ import {createSourcePCMBridge} from "../shared/atf/source-pcm-bridge.mjs";
 import {createScrubPair} from "./scrub-pair.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {matchKernelSampleRate,renderConvolutionHistory} from "./progressive-convolution.mjs";
-import {axisPlan} from "./scrub-pair.mjs";
+import {axisPlan,axisSource} from "./scrub-pair.mjs";
 import {createPreviewOutputProtection} from "./output-protection.mjs";
 import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuration} from "../shared/atf/scrub-kinetics.mjs";
 
@@ -12,6 +12,25 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false;
+  // Only B's current-input convolution routes opt in. Raw +1 is the default.
+  let liveSourceConfig=null,liveSourceMapping=null,liveSourceInput=null;
+  const mappedFrame=(mapping,frame)=>mapping?.reader?.toSourceFrame?mapping.reader.toSourceFrame(frame):frame;
+  function liveSourcePlan(signal,frame,config={}){
+    const settings={speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:signal.sourceFrames,loopStyle:"repeat",returning:false,...config,frame};
+    const mode=settings.speed===1?"raw":"pv";
+    return {settings,mode,mapping:axisSource(signal,settings,mode)};
+  }
+  function liveSourceState(){
+    if(!liveSourceConfig)return null;
+    const {speed,repeat,rangeStartFrame,rangeEndFrame,loopStyle}=liveSourceConfig;
+    const virtual=current?.latest?.sourceFrame;
+    return {frame:position,speed,repeat,rangeStartFrame,rangeEndFrame,loopStyle,
+      returning:liveSourceMapping?.reader?.isReturning?(virtual===undefined?!!liveSourceConfig.returning:liveSourceMapping.reader.isReturning(virtual)):false,gestureSpeed:null};
+  }
+  function liveSourceResumeConfig(){
+    return liveSourceConfig?{...liveSourceConfig,returning:liveSourceState().returning}:null;
+  }
+  function disconnectLiveInput(){liveSourceInput?.disconnect();liveSourceInput=null;}
   let excitationEnabled=true,historyDiverged=false,historyReset=false;
   const waveGestures=new Map();
   const armedWaveGestures=new Set();
@@ -67,6 +86,10 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   function beginWaveGesture(name){
     ensure();if(!["source","wet"].includes(name))throw new RangeError("波形スクラブ軸が不正です");
+    // This legacy raw gesture path cannot operate a mapped live source.
+    // B uses the explicit transport seek until pitch-preserving gestures
+    // can preserve the selected mapping and restore its settings.
+    if(name==="source"&&liveSourceConfig)throw Error("この原音経路の連続スクラブは未対応です");
     const gesture=gestureFor(name);gesture.wasRunning=running;
     ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);gesture.raf=0;
     armedWaveGestures.add(name);
@@ -248,11 +271,12 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     return token;
   }
   const wetAmount=(mix,solo)=>solo==="dry"?0:solo==="wet"?1:mix;
-  async function load(signal,appliedGain,{frame=position,resume=running,reset=false,preserveFrame=false,scrub=null,positions={},crossfade=false,preserveWaveGestures=false}={}){
+  async function load(signal,appliedGain,{frame=position,resume=running,reset=false,preserveFrame=false,scrub=null,positions={},crossfade=false,preserveWaveGestures=false,sourceConfig=null}={}){
     ensure();if(!preserveWaveGestures)await cancelWaveGestures();const token=invalidateCandidates();
     const reader=signal?.source&&typeof signal.source.read==="function"?signal.source:null;
     const length=reader?signal.sourceFrames:signal.channels[0].length;
     const initial=Math.min(length,Math.max(0,Math.round(frame)));
+    const live=signal.sourceTime&&reader&&!scrub?liveSourcePlan(signal,initial,sourceConfig??{}):null;
     let next,nextRoute,nextGraph=null,nextKernel=null,nextHistory=null,readyEvent=null;
     let candidateError=null,renderWait=null;
     const stale=()=>disposed||token!==revision;
@@ -290,13 +314,16 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
           renderWait.reject(Error("候補の再生要求が別の要求に置換されました"));
         if(current!==next)return;
         if(event.type==="progress"||event.type==="render-applied"||event.type==="axis-accepted"||event.type==="pair-accepted"){
-          position=event.sourceFrame;running=event.running&&!event.ended;
+          position=mappedFrame(live?.mapping,event.sourceFrame);running=event.running&&!event.ended;
           report({event,axes:event.axes,calibration:event.calibration});
         }else if(event.type==="fatal-error"){if(!event.axis)running=false;report({error:event.message,event});}
       };
       next=scrub?await createScrubPair({ctx,dry:signal,wet:scrub.wet,mode:scrub.mode,mix:scrub.mix,solo:scrub.solo,calibration:scrub.calibration,sourceProcessingMode:scrub.sourceProcessingMode,onEvent,
         positions:{source:{frame:initial,...positions.source},wet:{frame:initial,...positions.wet}}}):
-        await createBridge({ctx,source:reader,sourceChannels:signal.channels,sourceSampleRate:signal.sampleRate,
+        await createBridge(live?{ctx,source:live.mapping.reader,sourceSampleRate:signal.sampleRate,
+          startFrame:live.mapping.frame,speed:live.mapping.plan.speed,loopStartFrame:live.mapping.a,
+          loopEndFrame:live.mapping.b,loopEnabled:live.mapping.loop,processingMode:live.mode,onEvent}:
+          {ctx,source:reader,sourceChannels:signal.channels,sourceSampleRate:signal.sampleRate,
           sourceFrames:reader?signal.sourceFrames:undefined,startFrame:initial,processingMode:"raw",onEvent});
       if(stale())return abandon();
       nextRoute=ctx.createGain();nextRoute.gain.value=0;
@@ -324,7 +351,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
           wetGain:wetAmount(signal.mix,signal.solo)*(signal.wetCalibrationScale??1),node:null,gainNode:null};
       };
       nextRoute.connect(gain);
-      if(crossfade&&resume&&running&&!scrub&&current?.processingMode==="raw"){
+      if(crossfade&&resume&&running&&!scrub&&!live&&!liveSourceConfig&&current?.processingMode==="raw"){
         // Align to the last render-thread clock sample, not a UI slider.
         // Separate Worklets do not provide sample-exact scheduled starts.
         const last=current.latest;
@@ -379,20 +406,22 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       const paused=current?await current.pause():null;
       if(stale())return abandon();
       const target=reset||preserveFrame?initial:resume?Math.min(length,Math.max(0,Math.round(paused?.sourceFrame??position))):initial;
-      if(target!==initial){
+      if(target!==initial&&!live){
         if(scrub){
           await next.configure("source",{frame:target});
           if(!positions.wet)await next.configure("wet",{frame:target});
         }else await next.seek(target);
       }
       if(stale())return abandon();
-      nextHistory=await prepareHistory(target);
+      const appliedFrame=live?mappedFrame(live.mapping,live.mapping.frame):target;
+      nextHistory=await prepareHistory(appliedFrame);
       if(stale())return abandon();
-      releaseBranchObservation();release(current,route,currentGraph,currentHistory);current=next;route=nextRoute;
+      releaseBranchObservation();disconnectLiveInput();release(current,route,currentGraph,currentHistory);current=next;route=nextRoute;
       currentGraph=nextGraph;currentHistory=nextHistory;currentSignal=signal;currentGain=appliedGain;
-      historyReset=!!nextGraph&&historyDiverged&&target>0;
-      position=target;running=false;route.gain.value=appliedGain;
-      if(resume&&(scrub||target<length)){
+      liveSourceConfig=live?.settings??null;liveSourceMapping=live?.mapping??null;
+      historyReset=!!nextGraph&&historyDiverged&&appliedFrame>0;
+      position=appliedFrame;running=false;route.gain.value=appliedGain;
+      if(resume&&(scrub||appliedFrame<length)){
         const active=current;
         await active.play();
         if(stale()){
@@ -412,7 +441,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     ensure();if(!current)return false;
     if(!running&&currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode))
       return load(currentSignal,currentGain,{frame:position,resume:true,reset:true,
-        preserveWaveGestures:armedWaveGestures.size>0});
+        preserveWaveGestures:armedWaveGestures.size>0,sourceConfig:liveSourceResumeConfig()});
     const token=revision,target=current;
     await target.play();
     if(disposed||current!==target||token!==revision){try{await target.pause();}catch{}return false;}
@@ -429,7 +458,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(rebuildOnResume)route?.gain.setTargetAtTime(0,ctx.currentTime,.003);
     const receipt=await target.pause();
     if(disposed||current!==target||token!==revision)return;
-    position=receipt.sourceFrame;running=false;releaseBranchObservation();report({phase:"accepted"});
+    position=mappedFrame(liveSourceMapping,receipt.sourceFrame);running=false;releaseBranchObservation();report({phase:"accepted"});
   }
   async function stop(){
     await cancelWaveGestures();releaseBranchObservation();
@@ -442,11 +471,13 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       route?.gain.setTargetAtTime(0,now,.003);
       const receipt=await target.pause();
       if(disposed||current!==target||token!==revision)return;
-      position=receipt.sourceFrame;running=false;
-      historyDiverged=!excitationEnabled;historyReset=false;
-      await load(currentSignal,currentGain,{frame:0,resume:false,reset:true});
+      position=mappedFrame(liveSourceMapping,receipt.sourceFrame);running=false;
+      const config=liveSourceResumeConfig();
+      historyDiverged=!excitationEnabled||!!config&&(config.speed!==1||config.repeat);historyReset=false;
+      await load(currentSignal,currentGain,{frame:0,resume:false,reset:true,sourceConfig:config?{...config,returning:false}:null});
       if(disposed)return;
-      position=0;running=false;report({phase:"stopped"});return;
+      if(!liveSourceConfig)position=0;
+      running=false;report({phase:"stopped"});return;
     }
     await target.pause();
     if(disposed||current!==target||token!==revision)return;
@@ -459,13 +490,96 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     ensure();if(!current)return;
     if(currentSignal?.source&&["normal","ir-window"].includes(currentSignal.mode)){
       const resume=running;
-      await load(currentSignal,currentGain,{frame:Math.round(frame),resume,reset:true});
+      await load(currentSignal,currentGain,{frame:Math.round(frame),resume,reset:true,sourceConfig:liveSourceResumeConfig()});
       return;
     }
     const token=revision,target=current,receipt=await target.seek(Math.round(frame));
     if(!receipt.stale&&!disposed&&current===target&&token===revision){position=receipt.sourceFrame;report({phase:"accepted"});}
   }
-  async function configureAxis(name,config){await cancelWaveGesture(name);ensure();if(!current?.configure)throw Error("この方式は独立軸を使用しません");return current.configure(name,config);}
+  async function configureLiveSource(config){
+    const old=current,graph=currentGraph,signal=currentSignal,wasRunning=running;
+    const previous=liveSourceResumeConfig();
+    const frame=Math.round(config.frame??position);
+    const {mapping,mode,settings}=liveSourcePlan(signal,frame,{...previous,...config});
+    // A range edit with repeat disabled changes only the next loop selection.
+    // It must not rebuild the reader or mark the ordinary history as altered.
+    if(!previous.repeat&&!settings.repeat&&previous.speed===settings.speed&&config.frame===undefined){
+      liveSourceConfig=settings;report({phase:"source-range-applied"});return {sourceFrame:position};
+    }
+    const token=invalidateCandidates(),input=ctx.createGain();input.gain.value=0;
+    let candidate=null,oldPaused=false,readyEvent=null,candidateError=null,renderWait=null;
+    const stale=()=>disposed||token!==revision||current!==old;
+    function awaitRender(requestId){
+      if(stale())return Promise.resolve(null);
+      if(!Number.isSafeInteger(requestId))return Promise.reject(Error("原音候補の再生要求IDが不正です"));
+      if(candidateError)return Promise.reject(candidateError);
+      if(readyEvent?.requestId===requestId)return Promise.resolve(readyEvent);
+      return new Promise((resolve,reject)=>{
+        let timer;
+        const finish=(event,error)=>{
+          clearTimeout(timer);candidateWaits.delete(cancel);renderWait=null;
+          if(error)reject(error);else resolve(event);
+        };
+        const cancel=()=>finish(null);
+        renderWait={requestId,resolve:e=>finish(e),reject:e=>finish(null,e)};
+        candidateWaits.add(cancel);
+        timer=setTimeout(()=>finish(null,Error("原音候補の実出力を確認できません")),2500);
+      });
+    }
+    try{
+      candidate=await createBridge({ctx,source:mapping.reader,sourceSampleRate:signal.sampleRate,
+        startFrame:mapping.frame,speed:mapping.plan.speed,loopStartFrame:mapping.a,loopEndFrame:mapping.b,
+        loopEnabled:mapping.loop,processingMode:mode,onEvent:event=>{
+          if(disposed)return;
+          if(!stale()&&event.type==="render-applied"&&event.running&&event.missingFramesInBlock===0){
+            readyEvent=event;
+            if(renderWait?.requestId===event.requestId)renderWait.resolve(event);
+          }
+          if(!stale()&&event.type==="fatal-error"){
+            candidateError=Error(event.message);renderWait?.reject(candidateError);
+          }
+          if(!stale()&&event.type==="render-superseded"&&renderWait?.requestId===event.requestId)
+            renderWait.reject(Error("原音候補の再生要求が置換されました"));
+          if(current!==candidate)return;
+          if(event.type==="progress"||event.type==="render-applied"){
+            position=mappedFrame(mapping,event.sourceFrame);running=event.running&&!event.ended;
+            report({event});
+          }else if(event.type==="fatal-error"){running=false;report({error:event.message,event});}
+        }});
+      if(stale())return {stale:true};
+      candidate.connect(input);input.connect(graph.input);
+      // Stage the new source silently; keep the installed convolution
+      // graph and its already excited tail.
+      if(wasRunning){
+        const receipt=await candidate.play();
+        if(stale())return {stale:true};
+        await awaitRender(receipt?.requestId);
+        if(stale())return {stale:true};
+        if(candidateError)throw candidateError;
+        await old.pause();oldPaused=true;
+      }
+      if(stale())return {stale:true};
+      releaseBranchObservation();
+      old.dispose();disconnectLiveInput();liveSourceInput=input;
+      current=candidate;liveSourceConfig=settings;liveSourceMapping=mapping;
+      position=mappedFrame(mapping,candidate.latest?.sourceFrame??readyEvent?.sourceFrame??mapping.frame);
+      running=wasRunning;historyDiverged=historyDiverged||wasRunning||settings.speed!==1||settings.repeat||position!==frame;
+      input.gain.value=1;
+      report({phase:"source-time-applied"});
+      return {sourceFrame:position};
+    }catch(error){
+      if(oldPaused&&!stale()&&wasRunning)await old.play();
+      throw error;
+    }finally{
+      if(current!==candidate){candidate?.dispose();input.disconnect();}
+    }
+  }
+  async function configureAxis(name,config){
+    await cancelWaveGesture(name);ensure();
+    if(name==="source"&&liveSourceConfig&&currentGraph)return configureLiveSource(config);
+    if(!current?.configure)throw Error("この方式は独立軸を使用しません");
+    return current.configure(name,config);
+  }
   function setExcitation(enabled,{diverged=false}={}){
     if(!currentGraph||typeof enabled!=="boolean")return false;
     if(excitationEnabled!==enabled){
@@ -510,7 +624,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     for(const gesture of waveGestures.values()){
       ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);
     }
-    waveGestures.clear();armedWaveGestures.clear();release(current,route,currentGraph,currentHistory);
+    waveGestures.clear();armedWaveGestures.clear();disconnectLiveInput();release(current,route,currentGraph,currentHistory);
     current=null;route=null;currentGraph=null;currentHistory=null;
     for(const prior of retiring)release(prior.bridge,prior.node,prior.graph,prior.history);retiring.clear();
     releaseBranchObservation();outputTap.dispose();gain.disconnect();volume.disconnect();protection.dispose();analysisMute.disconnect();
@@ -519,5 +633,5 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,triggerImpulse,
     isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
     get state(){return {position,running,excitation:currentGraph?{enabled:excitationEnabled,diverged:historyDiverged,
-      history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:null,axes:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
+      history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:null,axes:liveSourceConfig?{source:liveSourceState()}:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

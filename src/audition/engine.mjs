@@ -16,6 +16,12 @@ const descriptorView=d=>({kind:d.kind,params:{...d.params},name:d.file?.name??d.
 const settingsView=s=>({...s,source:descriptorView(s.source),ir:descriptorView(s.ir),placement:{...s.placement},range:s.range?{...s.range}:null,spectral:{...s.spectral},contribution:s.contribution?{...s.contribution}:null});
 const finite=(x,a,b)=>typeof x==="number"&&Number.isFinite(x)&&x>=a&&x<=b;
 const sameMaterial=(a,b)=>a===b;
+const sameMaterials=(a,b)=>!!a&&!!b&&sameMaterial(a.source,b.source)&&sameMaterial(a.ir,b.ir);
+// Settings records here contain only scalar domain fields. Do not treat a
+// nested schedule or a different File as equivalent by JSON serialization.
+const sameFields=(a,b)=>a===b||!!a&&!!b&&typeof a==="object"&&typeof b==="object"&&
+  Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&Object.is(a[k],b[k]));
+const sameDescriptor=(a,b)=>a===b||!!a&&!!b&&a.kind===b.kind&&a.file===b.file&&sameFields(a.params,b.params);
 const isWetStrategy=s=>["wet-buffer","wet-spectral"].includes(s);
 const wetConfig=a=>a?{speed:a.speed,repeat:a.repeat,rangeStartFrame:a.rangeStartFrame,rangeEndFrame:a.rangeEndFrame,loopStyle:a.loopStyle,...(a.speed===0?{frame:Math.round(a.frame)}:{})}:null;
 
@@ -154,6 +160,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         player.setVolume(mix.gain);
         if(previous?.bundle!==bundle)++seriesRevision;
         active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain},wetLastRate:restore?.lastNonzero??1};
+        // A/B stores settings for the accepted material pair, not a file
+        // library. An incompatible slot cannot be recalled by this API.
+        // Retire it only after a successful handoff, never on a candidate.
+        for(const [slot,saved] of slots)if(!sameMaterials(saved.settings,active.settings))slots.delete(slot);
         installed=true;++revision;error=null;
         if(previous)retire(previous.player,previous.bundle===bundle?null:previous.bundle);
         publish();return receipt(job.id,"accepted");
@@ -172,7 +182,17 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       }
     })().finally(()=>{pumping=null;if(pending&&!closed)pump();});
   }
-  function updateSettings(patch){requested={...requested,...patch};return enqueue();}
+  const settled=()=>!!active&&active.settings===requested&&!pending&&!controller&&!error&&sameFields(active.mix,mix);
+  const unchanged=()=>Promise.resolve(receipt(nextId(),"accepted"));
+  function updateSettings(patch){
+    if(closed)return rejected("engine disposed");
+    // Only a fully accepted, identical operation is a no-op. A failed or
+    // unapplied request remains retryable and must not be reported accepted.
+    if(settled()&&Object.entries(patch).every(([k,v])=>k==="source"||k==="ir"?
+      sameDescriptor(requested[k],v):["placement","range","spectral"].includes(k)?
+      sameFields(requested[k],v):Object.is(requested[k],v)))return unchanged();
+    requested={...requested,...patch};return enqueue();
+  }
   function select(which,d){
     const allowed=which==="source"?SOURCE_TYPES:IR_TYPES;
     if(!d||(!d.file&&!allowed.includes(d.kind))||d.params&&typeof d.params!=="object")
@@ -252,6 +272,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(closed)return rejected("engine disposed");
     const previous=mix,next={...mix,...patch};
     if(liveOnly&&!canLiveMix(next))return unsupported("continuous mix unavailable on this route");
+    if(settled()&&sameFields(next,mix))return unchanged();
     mix=next;
     if(Object.keys(patch).length===1&&"gain" in patch){
       const id=nextId();
@@ -559,7 +580,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   }
   function recall(slot){
     const saved=slots.get(slot);
-    if(!saved||!active||saved.settings.source!==active.settings.source||saved.settings.ir!==active.settings.ir)
+    if(!saved||!active||!sameMaterials(saved.settings,active.settings))
       return rejected("comparison materials differ or slot unavailable");
     requested=saved.settings;mix={...saved.mix};return enqueue(saved.wet,saved.source);
   }

@@ -159,3 +159,42 @@ test("material preparation and Stop do not wait for playback permission",async()
     assert.equal(e.getState().transport.running,true);
   }finally{await e.dispose();}
 });
+
+test("accepted material changes retire only incompatible comparison slots",async()=>{
+  const {engine:e,gates}=harness();
+  try{
+    await e.transport.play();
+    await e.compare.save("A");await e.compare.save("B");
+    await e.reverb.setStrategy("reverse");await e.mix.setWet(.3);
+    assert.ok(e.compare.describe("A"));assert.ok(e.compare.describe("B"));
+    const p=e.materials.selectSource({kind:"saw"});await tick();
+    assert.ok(e.compare.describe("A"));e.cancel();gates.shift()();
+    assert.equal((await p).status,"superseded");assert.ok(e.compare.describe("A"));
+    assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed");
+    assert.ok(e.compare.describe("B"));
+    assert.equal((await e.compare.recall("A")).status,"accepted");
+    assert.equal((await e.materials.selectSource({kind:"sine"})).status,"accepted");
+    assert.equal(e.compare.describe("A"),null);assert.equal(e.compare.describe("B"),null);
+    assert.equal((await e.compare.recall("A")).status,"rejected");
+    await e.compare.save("A");await e.materials.selectIR({kind:"delay"});
+    assert.equal(e.compare.describe("A"),null);
+  }finally{await e.dispose();}
+});
+test("settled identical settings do not prepare, replace or advance applied revision",async()=>{
+  const {engine:e,bundles,routes}=harness();
+  try{
+    await e.transport.play();await e.compare.save("A");
+    const before=e.getState().applied.revision;
+    const calls=[()=>e.materials.selectSource({kind:"piano-like"}),()=>e.materials.setSourceParams({}),
+      ()=>e.materials.selectIR({kind:"dense"}),()=>e.reverb.setStrategy("normal"),
+      ()=>e.reverb.setPlacement({frames:0,sampleRate:48000}),()=>e.mix.setWet(.5),
+      ()=>e.mix.setSolo("mix"),()=>e.mix.setOutputGain(1),()=>e.mix.setBypass(false)];
+    for(const call of calls)assert.equal((await call()).status,"accepted");
+    assert.equal(bundles.length,1);assert.equal(routes.length,1);
+    assert.equal(e.getState().applied.revision,before);assert.ok(e.compare.describe("A"));
+    assert.equal((await e.retry()).status,"accepted");
+    assert.equal(routes.length,2,"explicit retry still rebuilds the candidate");
+    assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed");
+    assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed","same failed request is not accepted as a no-op");
+  }finally{await e.dispose();}
+});

@@ -57,10 +57,11 @@ test("B source overview and detail distinguish applied position from viewport an
     assert.equal(await page.$eval("[data-spectrogram]",g=>Number(g.dataset.appliedFrame)),0);
     await page.click('[data-action="source-view"]');
     await page.click(".spectrogram > summary");
-    const rects=()=>page.evaluate(()=>["play","pause","stop","bypass"].map(n=>{const r=document.querySelector('[data-action="'+n+'"]').getBoundingClientRect();return [r.x,r.y,r.width,r.height];}));
+    const rects=()=>page.evaluate(()=>["play","pause","stop","bypass"].map(n=>{const r=document.querySelector('[data-action="'+n+'"]').getBoundingClientRect();return [r.x+scrollX,r.y+scrollY,r.width,r.height];}));
     await page.click(".analysis > summary");
     assert.equal(await page.$eval("[data-analysis-target]",el=>el.value),"output");
-    const beforePlay=await rects();
+    await page.$eval('[data-action="play"]',el=>el.scrollIntoView({block:"center"}));
+    const beforePlay=await rects(),scrollBefore=await page.evaluate(()=>scrollY);
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.position.frame>4096);
     const observed=await page.evaluate(async()=>{
@@ -74,6 +75,7 @@ test("B source overview and detail distinguish applied position from viewport an
     assert.ok(new Set(observed.samples.map(x=>x.frame)).size>=3,"playhead should advance during consecutive frames");
     assert.ok(observed.samples.every(x=>Math.abs(x.left-50)<1),"follow must keep the actual head centered "+JSON.stringify(observed));
     assert.deepEqual(await rects(),beforePlay,"output status must not move transport buttons");
+    assert.equal(await page.evaluate(()=>scrollY),scrollBefore,"status must not scroll the page");
     await page.click('[data-action="pause"]');await page.waitForFunction(()=>!e.getState().transport.running);
     assert.deepEqual(await rects(),beforePlay);
     const beforeWheel=await page.evaluate(()=>e.getState().transport.position.frame);

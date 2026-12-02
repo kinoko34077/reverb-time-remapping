@@ -117,7 +117,7 @@ test("B finite Dry/Wet spectrum uses same real PCM window and touch measurement"
     const point=await page.evaluate(()=>{
       const el=movingSpec.canvas;el.scrollIntoView({block:"center"});
       const r=el.getBoundingClientRect();
-      return {x:r.left+36+(r.width-44)*.5,y:r.top+8+(r.height-32)*(1-Math.log10(468.75/20)/Math.log10(20000/20))};
+      return {x:r.left+36+(r.width-44)*(.5+.5/126),y:r.top+8+(r.height-32)*(1-Math.log10(468.75/20)/Math.log10(20000/20))};
     });
     await page.touchscreen.tap(point.x,point.y);
     const checked=await page.evaluate(async()=>{

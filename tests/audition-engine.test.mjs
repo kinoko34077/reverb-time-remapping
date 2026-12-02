@@ -10,6 +10,7 @@ function harness({progressive=false,activate=async()=>{}}={}){
       source:{sampleRate:48000,frames:48000},ir:{sampleRate:48000,frames:4800},series:{ir:{pcm:{sampleRate:48000,channels:[Float32Array.from({length:4800},(_,i)=>.5*Math.sin(2*Math.PI*750*i/48000))]},domain:"ir",origin:0}},progressive,disposed:false,
       async createRoute(mix,notify){
         const player={state:{position:0,running:false},disposed:false,volume:mix.gain,
+          emitProgress(frame,extra={}){this.state.position=frame;notify({event:{type:"progress"},...extra});},
           setVolume(v){this.volume=v;},setLiveMix(wet,solo){if(!progressive)return false;this.liveMix={wet,solo};return true;},async seek(frame){this.state.position=frame;notify(this.state);},
           async play(){this.state.running=true;notify(this.state);return true;},
           async pause(){this.state.running=false;notify(this.state);},
@@ -210,7 +211,33 @@ test("comparison slot availability is published by the engine without an audio r
     assert.equal(views.at(-1).applied.revision,rev);
     views.at(-1).comparisonSlots.B=true;
     assert.deepEqual(e.getState().comparisonSlots,{A:true,B:false});
+    await e.compare.save("B");
+    assert.deepEqual(views.at(-1).comparisonSlots,{A:true,B:true});
     await e.materials.selectSource({kind:"sine"});
     assert.deepEqual(views.at(-1).comparisonSlots,{A:false,B:false});
   }finally{stop();await e.dispose();}
+});
+
+test("transport progress subscription avoids full material snapshots without changing the default subscription",async()=>{
+  const {engine:e,routes}=harness(),full=[],view=[],clock=[];
+  const stopFull=e.subscribe(s=>full.push(s)),stopView=e.subscribe(s=>view.push(s),{onProgress:t=>clock.push(t)});
+  try{
+    await e.transport.play();
+    const before=view.length,fullBefore=full.length,owner=routes.at(-1);
+    owner.emitProgress(1200);owner.emitProgress(1400);
+    assert.equal(view.length,before);assert.equal(full.length,fullBefore+2);
+    assert.deepEqual(clock.map(t=>t.position.frame),[1200,1400]);
+    assert.equal(full.at(-1).transport.position.frame,1400);
+    assert.equal(full.at(-1).requested.materials.source.kind,"piano-like");
+    stopFull();owner.emitProgress(1500);
+    assert.equal(clock.at(-1).position.frame,1500);
+    assert.equal(view.length,before);
+    owner.state.running=false;owner.emitProgress(1600);
+    assert.equal(clock.at(-1).running,false);
+    owner.emitProgress(1600,{error:"fixture transport fault"});
+    assert.equal(view.at(-1).error.reason,"fixture transport fault");
+    assert.equal(clock.at(-1).position.frame,1600);
+    await e.compare.save("B");assert.equal(view.at(-1).comparisonSlots.B,true);
+    assert.equal(e.getState().transport.position.frame,1600);
+  }finally{stopFull();stopView();await e.dispose();}
 });

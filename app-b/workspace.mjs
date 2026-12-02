@@ -166,7 +166,7 @@ export function mountAuditionWorkspace(root,engine){
     specOperation.querySelector('[value="position"]').disabled=!canPosition;
     specOperation.querySelector('[value="range"]').disabled=!(canReverb||(name==="source"&&!!sourceRange()));
     if(specOperation.selectedOptions[0]?.disabled)specOperation.value="measure";
-    const local=!!m?.bounded&&m.frames>m.sampleRate*4;
+    const local=!!m?.bounded&&m.basis!=="prepared-material"&&m.frames>m.sampleRate*4;
     if(!m){spectrogramWindow=null;spectrogram.setMarkers(null,null);spectrogram.update({reason:"この分析対象は現在の経路では取得不可"});$("[data-spectrogram-here]").hidden=true;return;}
     const linked=name==="source"?sourceWave:name===targetAxis()?irWave:name===comparisonName()&&$(".comparison-wave").open?comparisonWave:null;
     const viewport=linked?.viewport();

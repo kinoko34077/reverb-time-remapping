@@ -225,6 +225,9 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
               predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
             await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
           if(alignedDry&&!independentWet)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
+           // Actual current-input graph only; not signed or precomputed PCM.
+           if(positiveIR&&mix.calibration==="natural"&&selected.source&&["normal","ir-window"].includes(selected.mode))
+             selected={...selected,sourceTime:true};
           const wetSignal=independentWet?(reader?{source:series.wet.pcm,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.normal):null;
           const player=createPreviewPlayer(ctx,{onState,outputDestination:bus});
           try{

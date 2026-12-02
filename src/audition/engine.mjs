@@ -40,7 +40,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   const rejected=reason=>Promise.resolve(receipt(nextId(),"rejected",reason));
   function sourceAxis(owner=active){
     const a=owner?.player.state.axes?.source,t=owner?.bundle.timeline,s=owner?.bundle.source;
-    if(!a||!t||!s||!owner.bundle.independentWet)return null;
+    if(!a||!t||!s)return null;
     const toSource=frame=>Math.max(0,Math.min(s.frames,Math.round(t.timeAtFrame(frame)*s.sampleRate)));
     return {domain:"source",sampleRate:s.sampleRate,frames:s.frames,frame:toSource(a.frame),speed:a.speed,repeat:a.repeat,
       start:toSource(a.rangeStartFrame),end:toSource(a.rangeEndFrame),boundary:a.repeat?a.loopStyle:"zero",returning:!!a.returning};
@@ -108,14 +108,20 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const restore=bundle.independentWet?(job.wetRestore??(sameWet&&previousWet?{...wetConfig(previousWet),frame:Math.round(previousWet.frame),lastNonzero:previous.wetLastRate}:null)):null;
         if(restore){const {lastNonzero,...config}=restore;await player.configureAxis("wet",config);}
         const sourceBefore=previous?.player.state.axes?.source;
-        // A/B stores time-axis settings in the saved route's comparison
-        // coordinates. A recall can select a different compatible strategy;
-        // do not substitute the axis config of the currently playing slot.
-        if(bundle.independentWet&&job.sourceRestore){
-          const config=job.sourceRestore;
-          await player.configureAxis("source",{...config,frame:intent==="stopped"?frame:config.frame??frame});
-        }else if(sameWet&&sourceBefore){
-          await player.configureAxis("source",{...wetConfig(sourceBefore),frame:intent==="stopped"?frame:Math.round(sourceBefore.frame),returning:!!sourceBefore.returning});
+        const targetSource=player.state.axes?.source;
+        // Source settings are independent of IR material and placement. Map
+        // the saved comparison coordinates through their physical time.
+        if(sameSource&&targetSource&&(job.sourceRestore||sourceBefore)){
+          const saved=job.sourceRestore??{...wetConfig(sourceBefore),frame:Math.round(sourceBefore.frame),returning:!!sourceBefore.returning};
+          const {origin=previous.bundle.timeline.start,rate=previous.bundle.timeline.sampleRate,length=previous.bundle.timeline.length,...config}=saved;
+          const toNew=f=>bundle.timeline.clampFrame(bundle.timeline.frameAtTime((origin+f)/rate));
+          const full=config.rangeStartFrame===0&&config.rangeEndFrame===length;
+          const start=full?0:toNew(config.rangeStartFrame),end=full?bundle.timeline.length:toNew(config.rangeEndFrame);
+          if(start>=end)throw Error("原音反復範囲を新しい比較座標へ移せません");
+          const anchor=intent==="stopped"?frame:config.frame===undefined?frame:toNew(config.frame);
+          if(config.speed!==targetSource.speed||config.repeat!==targetSource.repeat||start!==targetSource.rangeStartFrame||end!==targetSource.rangeEndFrame||config.loopStyle!==targetSource.loopStyle||anchor!==targetSource.frame||!!config.returning!==!!targetSource.returning){
+            await player.configureAxis("source",{...config,rangeStartFrame:start,rangeEndFrame:end,frame:anchor});
+          }
         }
         if(stale(job))return receipt(job.id,"superseded");
         // Old audio remains active until the candidate is prepared/seeked.
@@ -468,7 +474,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     }).then(job.resolve,err=>job.resolve(receipt(job.id,"failed",String(err?.message??err))))
       .finally(()=>{scrubPumping=false;pumpWetScrub();});
   }
-  function sourceTimeAvailable(){return !!active?.bundle.independentWet&&active.settings===requested&&!!sourceAxis();}
+  function sourceTimeAvailable(){return !!active&&active.settings===requested&&!!sourceAxis();}
   function editSourceTime(patch){
     if(!sourceTimeAvailable())return unsupported("source time control requires an independent source route");
     const owner=active,axis=sourceAxis(owner),t=owner.bundle.timeline,config={};
@@ -528,10 +534,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   });}
   function save(slot){
     if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
-    const source=active.bundle.independentWet?active.player.state.axes?.source:null;
+    const source=active.player.state.axes?.source;
     slots.set(slot,{settings:active.settings,mix:{...active.mix},
       wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null,
-      source:source?{...wetConfig(source),returning:!!source.returning}:null});
+      source:source?{...wetConfig(source),returning:!!source.returning,origin:active.bundle.timeline.start,rate:active.bundle.timeline.sampleRate,length:active.bundle.timeline.length}:null});
     return Promise.resolve(receipt(nextId(),"accepted"));
   }
   function recall(slot){

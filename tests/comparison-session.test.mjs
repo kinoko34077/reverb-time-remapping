@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {makeSource,makeIR,readLocalWav,SOURCE_TYPES,IR_TYPES} from "../src/materials.mjs";
 import {prepareComparison} from "../src/comparison-session.mjs";
+import {readSeries,describeSeries} from "../src/audition/browser-backend.mjs";
 import {referenceConvolution} from "./helpers/time-reference.mjs";
 const sr=48000,mono=async(x,h)=>Float32Array.from(referenceConvolution(x,h).samples);
 test("generated fixtures are deterministic, finite and nonempty",()=>{
@@ -214,4 +215,59 @@ test("selected finite comparison renders only the requested Wet and shares Dry a
   assert.equal(sameNormal.signals.normal,nextNormal.signals.normal);
   assert.deepEqual(normal.signals.normal,baseline.signals.normal,"old accepted session remains immutable");
   await assert.rejects(prepareComparison(input,ir,{predelay,renderMono,requiredMode:"reverse",maxBytes:4}),/予算/);
+});
+
+test("B bounded selected alignment preserves every finite sample and calibration without full padded arrays",async()=>{
+  const rate=4,source={sampleRate:rate,origin:0,channels:[Float32Array.of(.12,-.3,.6,.71,-.11,.09)]};
+  const ir={sampleRate:rate,origin:0,channels:[Float32Array.of(.11,.23,-.15),Float32Array.of(-.29,.32,.41)]};
+  const irWindow={start:0,duration:.5};
+  const materialize=async pcm=>{
+    assert.equal(pcm.channels,undefined,"no full aligned array");
+    assert.equal(typeof pcm.source.read,"function");
+    const channels=Array.from({length:pcm.channelCount},()=>new Float32Array(pcm.sourceFrames));
+    for(let start=0;start<pcm.sourceFrames;start+=3){
+      const block=await pcm.source.read(start,Math.min(3,pcm.sourceFrames-start));
+      assert.equal(block.startFrame,start);
+      block.channels.forEach((c,i)=>channels[i].set(c,start));
+    }
+    return {origin:pcm.origin,sampleRate:pcm.sampleRate,channels};
+  };
+  for(const predelay of [-1,0,1]){
+    const eager=await prepareComparison(source,ir,{predelay,irWindow,renderMono:mono});
+    const normal=await prepareComparison(source,ir,{predelay,irWindow,renderMono:mono,requiredMode:"normal",boundedAlignment:true});
+    assert.deepEqual(normal.interval,eager.interval);
+    assert.deepEqual(await materialize(normal.signals.dry),eager.signals.dry);
+    for(const mode of ["normal","reverse","ir-window"]){
+      const session=mode==="normal"?normal:await normal.withMode(mode,irWindow);
+      assert.equal(session.signals.dry,normal.signals.dry);
+      assert.deepEqual(await materialize(session.signals[mode]),eager.signals[mode]);
+      for(const wet of [0,.37,1]){
+        const actual=await session.select(mode,wet);
+        assert.deepEqual(await materialize(actual),{origin:eager.interval.start,sampleRate:rate,channels:eager.select(mode,wet).channels});
+      }
+      const dry=await session.select(mode,.37,"dry"),wet=await session.select(mode,.37,"wet");
+      assert.equal(dry,session.signals.dry);assert.equal(wet,session.signals[mode]);
+    }
+    const opts={normalCalibration:"compensated",normalCalibrationFrame:5};
+    const expected=eager.select("normal",.37,"mix",opts),actual=await normal.select("normal",.37,"mix",opts);
+    assert.deepEqual(actual.normalWetCalibration,expected.normalWetCalibration);
+    assert.deepEqual((await materialize(actual)).channels,expected.channels);
+    const expectedSolo=eager.select("normal",1,"wet",opts),actualSolo=await normal.select("normal",1,"wet",opts);
+    assert.equal(actualSolo.playbackGainScale,expectedSolo.playbackGainScale);
+    const spectral=await (await normal.withMode("ir-spectral",irWindow)).withIRSpectral({startFrame:0,speed:1,outputFrames:8,fftFrames:1024,hopFrames:256});
+    const full=await eager.withIRSpectral({startFrame:0,speed:1,outputFrames:8,fftFrames:1024,hopFrames:256});
+    assert.deepEqual(spectral.interval,full.interval);
+    assert.deepEqual(await materialize(spectral.signals.dry),full.signals.dry);
+    assert.deepEqual(await materialize(spectral.signals["ir-spectral"]),full.signals["ir-spectral"]);
+    assert.deepEqual(await materialize(normal.signals.dry),eager.signals.dry);
+    const bundle={series:{source:{pcm:source,domain:"source",origin:0},dry:{pcm:normal.signals.dry,domain:"comparison",origin:normal.interval.start}}};
+    const finite=await readSeries(bundle,"source",{start:1,frames:2}),bounded=await readSeries(bundle,"dry",{start:0,frames:2});
+    assert.equal(describeSeries(bundle,"dry").bounded,true);
+    finite.channels[0][0]=999;bounded.channels[0][0]=999;
+    assert.equal(source.channels[0][1],Math.fround(-.3));
+    assert.deepEqual((await materialize(normal.signals.dry)).channels,eager.signals.dry.channels);
+    await assert.rejects(readSeries(bundle,"dry",{start:normal.length-1,frames:2}),/invalid bounded/);
+  }
+  await assert.rejects(prepareComparison(source,ir,{renderMono:mono,boundedAlignment:true}),/selected mode/);
+  await assert.rejects(prepareComparison(source,ir,{renderMono:mono,boundedAlignment:true,requiredMode:"normal",maxBytes:4}),/予算/);
 });

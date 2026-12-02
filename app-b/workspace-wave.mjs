@@ -209,7 +209,8 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     if(dragRange){dragRange=null;onRangeCancel();}
     lastDetailProjection=null;
     revision=next.seriesRevision;metadata=next;seriesName=name;position.hidden=false;
-    deferred=!!overviewAction&&next.bounded&&name==="wet";
+    // A bounded view of already prepared finite PCM is not lazy convolution.
+    deferred=!!overviewAction&&next.bounded&&next.basis!=="prepared-material"&&name==="wet";
     center=Math.min(next.frames-1,Math.round(appliedFrame()));
     const candidate={sourceFrames:next.frames,windowFrames:65536,maxReadFrames:65536,async read(start,count){
       const result=await engine.analysis.readWave({series:name,start,frames:count});

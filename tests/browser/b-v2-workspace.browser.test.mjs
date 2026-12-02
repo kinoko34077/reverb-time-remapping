@@ -166,6 +166,8 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
     await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-overview]").getAttribute("aria-label")==="合成済みWet全体波形");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
+    assert.equal(await page.$eval("[data-ir-wave] [data-overview-actions]",el=>el.hidden),true,"finite prepared Wet still builds its overview automatically");
     await page.$eval("[data-reference]",e=>{e.value=".3";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().transport.wet?.frame-14400)<2);
     await page.click('[data-action="freeze"]');

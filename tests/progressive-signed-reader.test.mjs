@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createProgressivePaddedReader,createProgressiveShiftedSourceReader,
-  createProgressiveSignedComparisonReader} from "../src/progressive-signed-reader.mjs";
+  createProgressiveSignedComparisonReader,createFiniteAlignedReader} from "../src/progressive-signed-reader.mjs";
 
 function reader(channels,sampleRate=10,maxReadFrames=16){
   return {sourceFrames:channels[0].length,channelCount:channels.length,sampleRate,maxReadFrames,
@@ -43,4 +43,19 @@ test("signed comparison keeps stereo sides and zero pads the source tail",async(
   const output=await comparison.read(0,3);
   assert.deepEqual([...output.channels[0]],[0,1,2]);
   assert.deepEqual([...output.channels[1]],[0,3,4]);
+});
+
+test("finite alignment borrows support, expands without physical padding and owns returned stereo windows",async()=>{
+  const source={origin:3,sampleRate:48000,channels:[Float32Array.of(1,-2,3)]};
+  const aligned=createFiniteAlignedReader(source,{start:-1000000000,end:1000000000,channelCount:2,maxReadFrames:5});
+  assert.equal(aligned.sourceFrames,2000000000);
+  assert.equal(aligned.channels,undefined);
+  const block=await aligned.read(1000000001,5);
+  assert.deepEqual(block.channels,[Float32Array.of(0,0,1,-2,3),Float32Array.of(0,0,1,-2,3)]);
+  block.channels[0][2]=99;
+  assert.equal(source.channels[0][0],1);assert.equal(block.channels[1][2],1);
+  const expanded=aligned.withInterval({start:1,end:1000000001});
+  assert.deepEqual((await expanded.read(0,5)).channels,[Float32Array.of(0,0,1,-2,3),Float32Array.of(0,0,1,-2,3)]);
+  await assert.rejects(aligned.read(0,6),/上限/);
+  assert.throws(()=>aligned.withInterval({start:4,end:10}),/cover PCM/);
 });

@@ -21,8 +21,6 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     await page.waitForFunction(()=>e.getState().transport.running,{timeout:30000});
     await page.click('[data-action="pause"]');
     await page.waitForFunction(()=>!e.getState().transport.running);
-    const legacyChooser=await page.$("details:has([data-source]) > summary");
-    if(legacyChooser)await legacyChooser.click();
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
     assert.equal(await page.evaluate(()=>e.getState().applied.materials.strategy),"normal");
@@ -63,6 +61,16 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     await page.click('[data-action="play"]');await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.source.boundary==="pingpong");
     await page.click('[data-action="stop"]');await page.waitForFunction(()=>!e.getState().transport.running&&e.getState().transport.source.frame===9600);
     assert.equal(await page.evaluate(()=>e.getState().applied.materials.strategy),"normal");
+    // IR replacement must not discard compatible source-axis settings.
+    await page.select("[data-ir]","delay");
+    await page.waitForFunction(()=>e.getState().applied?.materials.ir.kind==="delay",{timeout:30000});
+    const retained=await page.evaluate(()=>e.getState().transport.source);
+    assert.equal(retained.boundary,"pingpong");assert.equal(retained.start,9600);assert.equal(retained.end,33600);
+    await page.click('[data-action="save-a"]');
+    await set("[data-source-speed]",0);
+    await page.waitForFunction(()=>e.getState().transport.source.speed===0);
+    await page.click('[data-action="recall-a"]');
+    await page.waitForFunction(()=>e.getState().transport.source.speed===1&&e.getState().transport.source.boundary==="pingpong",{timeout:30000});
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

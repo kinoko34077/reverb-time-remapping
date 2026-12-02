@@ -65,12 +65,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function stale(job){return closed||job.generation!==generation||job.signal.aborted;}
   const safeDispose=x=>{try{x?.dispose();}catch{}};
   function retire(route,bundle){safeDispose(route);safeDispose(bundle);}
-  function enqueue(wetRestore=null){
+  function enqueue(wetRestore=null,sourceRestore=null){
     invalidateWetScrub();
     const id=nextId();if(closed)return Promise.resolve(receipt(id,"rejected","engine disposed"));
     ++generation;controller?.abort();
     if(pending)pending.resolve(receipt(pending.id,"superseded"));
-    const job={id,generation,settings:requested,mix:{...mix},wetRestore};
+    const job={id,generation,settings:requested,mix:{...mix},wetRestore,sourceRestore};
     const promise=new Promise(resolve=>{job.resolve=resolve;});
     pending=job;publish();pump();return promise;
   }
@@ -108,8 +108,20 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         const restore=bundle.independentWet?(job.wetRestore??(sameWet&&previousWet?{...wetConfig(previousWet),frame:Math.round(previousWet.frame),lastNonzero:previous.wetLastRate}:null)):null;
         if(restore){const {lastNonzero,...config}=restore;await player.configureAxis("wet",config);}
         const sourceBefore=previous?.player.state.axes?.source;
-        if(sameWet&&sourceBefore){
-          await player.configureAxis("source",{...wetConfig(sourceBefore),frame:intent==="stopped"?frame:Math.round(sourceBefore.frame),returning:!!sourceBefore.returning});
+        const targetSource=player.state.axes?.source;
+        // Source settings are independent of IR material and placement. Map
+        // the saved comparison coordinates through their physical time.
+        if(sameSource&&targetSource&&(job.sourceRestore||sourceBefore)){
+          const saved=job.sourceRestore??{...wetConfig(sourceBefore),frame:Math.round(sourceBefore.frame),returning:!!sourceBefore.returning};
+          const {origin=previous.bundle.timeline.start,rate=previous.bundle.timeline.sampleRate,length=previous.bundle.timeline.length,...config}=saved;
+          const toNew=f=>bundle.timeline.clampFrame(bundle.timeline.frameAtTime((origin+f)/rate));
+          const full=config.rangeStartFrame===0&&config.rangeEndFrame===length;
+          const start=full?0:toNew(config.rangeStartFrame),end=full?bundle.timeline.length:toNew(config.rangeEndFrame);
+          if(start>=end)throw Error("原音反復範囲を新しい比較座標へ移せません");
+          const anchor=intent==="stopped"?frame:config.frame===undefined?frame:toNew(config.frame);
+          if(config.speed!==targetSource.speed||config.repeat!==targetSource.repeat||start!==targetSource.rangeStartFrame||end!==targetSource.rangeEndFrame||config.loopStyle!==targetSource.loopStyle||anchor!==targetSource.frame||!!config.returning!==!!targetSource.returning){
+            await player.configureAxis("source",{...config,rangeStartFrame:start,rangeEndFrame:end,frame:anchor});
+          }
         }
         if(stale(job))return receipt(job.id,"superseded");
         // Old audio remains active until the candidate is prepared/seeked.
@@ -216,17 +228,19 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       });
     });
   }
-  function seek(position){
+  function seek(position,{linked=false}={}){
     const t=active?.bundle.timeline;
-    if(!t||!Number.isSafeInteger(position?.frame)||position.frame<0)return rejected("invalid seek coordinate");
+    const absolute=linked&&position?.domain==="comparison-time";
+    if(!t||(absolute?!Number.isFinite(position.seconds):!Number.isSafeInteger(position?.frame)||position.frame<0))return rejected("invalid seek coordinate");
     const owner=active,source=owner.bundle.source;
     let frame;
-    if(position.domain==="comparison"&&position.sampleRate===t.sampleRate&&position.frame<=t.length)frame=position.frame;
+    if(absolute)frame=t.clampFrame(t.frameAtTime(position.seconds));
+    else if(position.domain==="comparison"&&position.sampleRate===t.sampleRate&&position.frame<=t.length)frame=position.frame;
     else if(position.domain==="source"&&position.sampleRate===source.sampleRate&&position.frame<=source.frames)
       frame=t.clampFrame(t.frameAtTime(position.frame/source.sampleRate));
     else return rejected("seek coordinate does not match applied source or comparison");
     invalidateWetScrub();
-    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");if(owner.bundle.independentWet&&position.domain==="source")await owner.player.configureAxis("source",{frame});else await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
+    return command(async()=>{if(active!==owner)throw Error("seek coordinate revision changed");if(!linked&&owner.bundle.independentWet&&position.domain==="source")await owner.player.configureAxis("source",{frame});else await owner.player.seek(frame);if(intent==="stopped")intent="paused";});
   }
   function canLiveMix(next=mix){
     return !!(active&&!pending&&!controller&&active.settings===requested&&
@@ -461,7 +475,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   }
   function sourceTimeAvailable(){return !!active&&active.settings===requested&&!!sourceAxis();}
   function editSourceTime(patch){
-    if(!sourceTimeAvailable())return unsupported("source time control requires a live source axis");
+    if(!sourceTimeAvailable())return unsupported("source time control requires an independent source route");
     const owner=active,axis=sourceAxis(owner),t=owner.bundle.timeline,config={};
     const toComparison=frame=>t.clampFrame(t.frameAtTime(frame/axis.sampleRate));
     try{
@@ -509,13 +523,17 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   });}
   function save(slot){
     if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
-    slots.set(slot,{settings:active.settings,mix:{...active.mix},wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null});return Promise.resolve(receipt(nextId(),"accepted"));
+    const source=active.player.state.axes?.source;
+    slots.set(slot,{settings:active.settings,mix:{...active.mix},
+      wet:active.bundle.independentWet?{...wetConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null,
+      source:source?{...wetConfig(source),returning:!!source.returning,origin:active.bundle.timeline.start,rate:active.bundle.timeline.sampleRate,length:active.bundle.timeline.length}:null});
+    return Promise.resolve(receipt(nextId(),"accepted"));
   }
   function recall(slot){
     const saved=slots.get(slot);
     if(!saved||!active||saved.settings.source!==active.settings.source||saved.settings.ir!==active.settings.ir)
       return rejected("comparison materials differ or slot unavailable");
-    requested=saved.settings;mix={...saved.mix};return enqueue(saved.wet);
+    requested=saved.settings;mix={...saved.mix};return enqueue(saved.wet,saved.source);
   }
   async function analysis(name,request,measure){
     const owner=active,appliedRevision=revision;if(!owner)return {status:"unsupported",reason:"no applied material"};
@@ -558,7 +576,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   return Object.freeze({getState,subscribe,capabilities,retry:()=>enqueue(),cancel,dispose,
     materials:Object.freeze({describeParameters:which=>describeGeneratedParameters(which,requested[which]),selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
-    transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,
+    transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,seekCommon:p=>seek(p,{linked:true}),
       setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
       setExcitation}),
     reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
@@ -580,6 +598,6 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setProtection:()=>unsupported("fixed safety boundary")}),
     analysis:Object.freeze({describe,readOutput,readBranches,releaseBranches,readWave:r=>analysis(r.series,r,false),
       readSpectrum:r=>analysis(r.series,r,true),readSpectrogram:r=>analysis(r.series,r,"spectrogram")}),
-    compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix},wet:v.wet?{...v.wet}:null}:null;}})
+    compare:Object.freeze({save,recall,describe:slot=>{const v=slots.get(slot);return v?{materials:settingsView(v.settings),mix:{...v.mix},wet:v.wet?{...v.wet}:null,source:v.source?{...v.source}:null}:null;}})
   });
 }

@@ -276,8 +276,10 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
         window.t3Tap=tap;return node;
       };
     });
+    assert.ok(await page.evaluate(()=>fixtureEngine.compare.describe("A")),"saved same-material comparison still exists");
     await page.select("[data-source]","impulse");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="impulse",{timeout:30000});
+    await page.waitForFunction(()=>fixtureEngine.compare.describe("A")===null&&document.querySelector('[data-action="recall-a"]').disabled);
     await page.$eval(".contribution-experiment",e=>e.open=true);
     await page.evaluate(()=>{
       for(const [name,value] of Object.entries({"hold-start":.02,"hold-end":.35,excitation:.01,output:.5,resume:1}))

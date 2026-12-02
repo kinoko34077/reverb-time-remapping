@@ -9,22 +9,29 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]"),overviewActions=root.querySelector("[data-overview-actions]");
   let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null,deferred=false,seriesName=null;
   let detailCanvas=null,detailPosition=null,overviewViewport=null,spanObserver=null;
+  let lastDetailProjection=null;
   const pointers=new Set();
   const appliedFrame=()=>metadata?Math.max(0,Math.min(metadata.frames,Number(getFrame())||0)):0;
   const navigationKey=e=>!e.ctrlKey&&!e.metaKey&&!e.altKey&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key);
   function paintDetailPosition(){
     if(!detailPosition||!editor||!metadata)return;
-    const frame=appliedFrame(),fraction=.5+(frame-center)/editor.spanFrames;
+    const frame=appliedFrame(),span=editor.spanFrames,width=detailCanvas.clientWidth,viewOnly=getViewOnly();
+    // The shared editor owns signal rendering. Only project changed overlay
+    // geometry; paused RAF and repeated callbacks need no DOM writes.
+    const key=[revision,frame,center,span,width,viewOnly].join(":");
+    if(key===lastDetailProjection)return;
+    lastDetailProjection=key;
+    const fraction=.5+(frame-center)/span;
     detailPosition.dataset.frame=String(frame);
-    detailPosition.hidden=!detailCanvas.clientWidth||fraction<0||fraction>1;
+    detailPosition.hidden=!width||fraction<0||fraction>1;
     detailPosition.style.left=100*fraction+"%";
     // The pinned shared editor exposes its actual span; project that
     // existing geometry without installing a second viewport state.
-    const a=Math.max(0,center-editor.spanFrames/2),b=Math.min(metadata.frames,center+editor.spanFrames/2);
+    const a=Math.max(0,center-span/2),b=Math.min(metadata.frames,center+span/2);
     overviewViewport.style.left=100*a/metadata.frames+"%";
     overviewViewport.style.width=100*Math.max(0,b-a)/metadata.frames+"%";
-    overviewViewport.hidden=!detailCanvas.clientWidth;
-    if(!getViewOnly()){
+    overviewViewport.hidden=!width;
+    if(!viewOnly){
       detailCanvas.setAttribute("aria-valuenow",String(Math.min(metadata.frames-1,Math.round(frame))));
       detailCanvas.setAttribute("aria-valuetext",((frame+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
     }
@@ -185,6 +192,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       if(!metadata)return;
       cancelLive();finishMove(false);reader=null;metadata=null;revision=-1;seriesName=null;work=null;dragRange=null;onRangeCancel();
       editor?.setSource(null,48000);
+      lastDetailProjection=null;
       if(detailPosition){detailPosition.hidden=true;delete detailPosition.dataset.frame;}
       if(overviewViewport)overviewViewport.hidden=true;
       const detailCanvas=root.querySelector("[data-detail]");
@@ -199,6 +207,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     if(next.seriesRevision===revision&&name===seriesName)return;
     cancelLive();finishMove(false);
     if(dragRange){dragRange=null;onRangeCancel();}
+    lastDetailProjection=null;
     revision=next.seriesRevision;metadata=next;seriesName=name;position.hidden=false;
     deferred=!!overviewAction&&next.bounded&&name==="wet";
     center=Math.min(next.frames-1,Math.round(appliedFrame()));

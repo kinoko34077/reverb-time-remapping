@@ -198,3 +198,19 @@ test("settled identical settings do not prepare, replace or advance applied revi
     assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed","same failed request is not accepted as a no-op");
   }finally{await e.dispose();}
 });
+
+test("comparison slot availability is published by the engine without an audio revision",async()=>{
+  const {engine:e}=harness(),views=[];
+  const stop=e.subscribe(s=>views.push(s));
+  try{
+    assert.deepEqual(views.at(-1).comparisonSlots,{A:false,B:false});
+    await e.transport.play();const rev=e.getState().applied.revision;
+    await e.compare.save("A");
+    assert.deepEqual(views.at(-1).comparisonSlots,{A:true,B:false});
+    assert.equal(views.at(-1).applied.revision,rev);
+    views.at(-1).comparisonSlots.B=true;
+    assert.deepEqual(e.getState().comparisonSlots,{A:true,B:false});
+    await e.materials.selectSource({kind:"sine"});
+    assert.deepEqual(views.at(-1).comparisonSlots,{A:false,B:false});
+  }finally{stop();await e.dispose();}
+});

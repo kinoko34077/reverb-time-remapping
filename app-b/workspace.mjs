@@ -125,32 +125,34 @@ export function mountAuditionWorkspace(root,engine){
     specOperation.querySelector('[value="range"]').disabled=!canReverb;
     if(specOperation.selectedOptions[0]?.disabled)specOperation.value="measure";
     const local=!!m?.bounded&&m.frames>m.sampleRate*4;
-    $("[data-spectrogram-here]").hidden=!local;
-    if(!m){spectrogramWindow=null;spectrogram.update({reason:"この分析対象は現在の経路では取得不可"});return;}
+    if(!m){spectrogramWindow=null;spectrogram.setMarkers(null,null);spectrogram.update({reason:"この分析対象は現在の経路では取得不可"});$("[data-spectrogram-here]").hidden=true;return;}
     const linked=name==="source"?sourceWave:name===targetAxis()?irWave:name===comparisonName()&&$(".comparison-wave").open?comparisonWave:null;
     const viewport=linked?.viewport();
     const sameView=viewport?.series===name&&viewport.seriesRevision===m.seriesRevision;
     const key=name+":"+m.seriesRevision;
-    if(recenter&&sameView)linked.centerAtFrame(name==="source"?sourceFrame():name===targetAxis()?(wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0):comparisonFrame());
+    const frame=name==="source"?sourceFrame():name==="ir"?(state.applied?.spectral?.startFrame??state.applied?.irRange?.start??0):name==="wet"?(state.transport.wet?.frame??state.transport.position.frame):name==="dry"?state.transport.position.frame:null;
+    $("[data-spectrogram-here]").hidden=!local&&!sameView;
+    if(recenter&&sameView&&Number.isFinite(frame))linked.centerAtFrame(frame);
     const actual=linked?.viewport();
     // Keep a pointer gesture on the same analysis window until it commits.
     if(sameView&&actual&&actual.end>actual.start&&!spectrogram.interacting)
       spectrogramWindow={key,start:actual.start,end:actual.end};
     else if(!spectrogramWindow||spectrogramWindow.key!==key||recenter){
       const length=local?Math.min(m.frames,Math.round(m.sampleRate*4)):m.frames;
-      const center=name==="source"?sourceFrame():name==="wet"&&state.transport.wet?Math.round(state.transport.wet.frame):Math.round(state.transport.position.frame);
+      const center=Math.round(frame??0);
       const start=local?Math.max(0,Math.min(m.frames-length,center-Math.floor(length/2))):0;
       spectrogramWindow={key,start,end:start+length};
     }
     const {start,end}=spectrogramWindow;
     const label=select.selectedOptions[0].textContent+(m.basis==="material-reference"?"（参照計算）":m.basis==="constructed-wet"?"（再生用合成素材）":"");
     spectrogram.update({series:m,origin:m.origin,start,end,label,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})});
-    const frame=name==="source"?sourceFrame():name===targetAxis()?(wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0):name==="dry"||name==="wet"?comparisonFrame():null;
-    spectrogram.setMarkers(frame,name===targetAxis()?currentRange():null);
+    const source=state.transport.source,wet=state.transport.wet;
+    const range=name==="source"&&source?{start:source.start,end:source.end}:name==="wet"&&wet?{start:wet.rangeStartFrame,end:wet.rangeEndFrame}:name==="ir"?state.applied?.irRange:null;
+    spectrogram.setMarkers(frame,range);
   }
-  $("[data-spectrogram-series]").onchange=()=>updateSpectrogram(true);
+  $("[data-spectrogram-series]").onchange=()=>updateSpectrogram();
   $("[data-spectrogram-here]").onclick=()=>updateSpectrogram(true);
-  $(".spectrogram").addEventListener("toggle",()=>{if($(".spectrogram").open)updateSpectrogram(true);});
+  $(".spectrogram").addEventListener("toggle",()=>{if($(".spectrogram").open)updateSpectrogram();});
   const spectrumCanvas=$("[data-spectrum]"),plot=createSpectrumPlot(spectrumCanvas,{topDb:0});
   function clearSpectrum(reason="分析窓未取得"){
     analysisResults=null;plot.paint();spectrumCanvas.dataset.analysis="unavailable";

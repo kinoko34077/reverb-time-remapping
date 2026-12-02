@@ -254,8 +254,8 @@ test("B bounded selected alignment preserves every finite sample and calibration
     assert.deepEqual((await materialize(actual)).channels,expected.channels);
     const expectedSolo=eager.select("normal",1,"wet",opts),actualSolo=await normal.select("normal",1,"wet",opts);
     assert.equal(actualSolo.playbackGainScale,expectedSolo.playbackGainScale);
-    const spectral=await (await normal.withMode("ir-spectral",irWindow)).withIRSpectral({startFrame:0,speed:1,outputFrames:8,fftFrames:8,hopFrames:2});
-    const full=await eager.withIRSpectral({startFrame:0,speed:1,outputFrames:8,fftFrames:8,hopFrames:2});
+    const spectral=await (await normal.withMode("ir-spectral",irWindow)).withIRSpectral({startFrame:0,speed:1,outputFrames:8,fftFrames:1024,hopFrames:256});
+    const full=await eager.withIRSpectral({startFrame:0,speed:1,outputFrames:8,fftFrames:1024,hopFrames:256});
     assert.deepEqual(spectral.interval,full.interval);
     assert.deepEqual(await materialize(spectral.signals.dry),full.signals.dry);
     assert.deepEqual(await materialize(spectral.signals["ir-spectral"]),full.signals["ir-spectral"]);

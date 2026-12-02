@@ -6,3 +6,5 @@
 @media(max-width:740px){.comparison-wave,.spectrogram{order:2}}
 
 .material-picker{min-width:0;background:#1b242a;border:1px solid #34454d;border-radius:6px;padding:6px;display:flex;flex-direction:column;gap:4px}.material-picker strong{overflow-wrap:anywhere}.material-picker label{min-width:0;flex-wrap:wrap;padding:2px}.material-picker input[type=file]{width:100%;min-width:0;max-width:100%}.material-picker details{min-width:0}.material-picker details>summary{min-height:28px;padding:4px 6px}.transport-seek{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.transport-seek input[type=number]{width:7em}
+
+.overview>[data-overview-viewport]{background:transparent;border:1px dashed #c8d8dd;border-radius:2px;pointer-events:none}.detail-wave>[data-detail-position]{position:absolute;inset-block:0;width:2px;background:#eee;pointer-events:none;z-index:1}

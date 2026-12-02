@@ -96,6 +96,34 @@ test("B actual live input stop leaves the existing Wet tail, then resumes withou
     assert.ok(reset.dry?.every(v=>v<.002)&&reset.wet?.every(v=>v<.002),JSON.stringify(reset));
     assert.match(await page.$eval("[data-excitation-status]",el=>el.textContent),/推定復元なし/);
     await page.click('[data-action="stop"]');await page.waitForFunction(()=>e.getState().transport.position.frame===0&&!e.getState().transport.running);
+    // A new unit impulse must enter the existing graph, without seeking or
+    // discarding the earlier residual. Keep a long silent source passage.
+    await page.select("[data-source]","impulse");
+    await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="impulse");
+    await page.$eval("[data-source-duration]",el=>{el.value="8";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>e.getState().applied.source.frames===384000);
+    if(await page.evaluate(()=>!e.getState().transport.excitation.enabled))await page.click('[data-action="excitation"]');
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>{
+      const s=e.getState(),t=s.applied.timeline;
+      return s.transport.running&&(t.start+s.transport.position.frame)/t.sampleRate>1.1&&e.analysis.readBranches().status==="accepted";
+    });
+    const beforeTrigger=await page.evaluate(()=>({frame:e.getState().transport.position.frame,kernels:__liveConvolvers.length,series:e.analysis.describe("wet").seriesRevision}));
+    assert.equal(await page.$eval('[data-action="trigger-impulse"]',el=>el.disabled||el.hidden),false);
+    // Observe the real Wet branch after the delayed pulse, not a fixture-only
+    // reconstruction or a counter of accepted trigger commands.
+    await page.click('[data-action="trigger-impulse"]');
+    await page.waitForFunction(()=>e.getState().transport.excitation.history==="actual-only");
+    await page.waitForFunction(()=>{
+      const r=e.analysis.readBranches();
+      return r.status==="accepted"&&r.data.wet.levels.some(v=>v.peak>.05);
+    },{timeout:2000});
+    const afterTrigger=await page.evaluate(()=>({frame:e.getState().transport.position.frame,kernels:__liveConvolvers.length,series:e.analysis.describe("wet").seriesRevision}));
+    assert.ok(afterTrigger.frame>beforeTrigger.frame);assert.equal(afterTrigger.kernels,beforeTrigger.kernels);assert.equal(afterTrigger.series,beforeTrigger.series);
+    await page.click('[data-action="excitation"]');
+    await page.waitForFunction(()=>document.querySelector('[data-action="trigger-impulse"]').disabled);
+    await page.click('[data-action="stop"]');
+    await page.waitForFunction(()=>!e.getState().transport.running);
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

@@ -14,7 +14,7 @@ export function spectrogramRowBin(row,rows,maxHz,binHz,bins){
 export function createMaterialSpectrogramView({canvas,summary,measurement,details,getOperation=()=>"measure",onTimeEdit=()=>{}}){
   const ctx=canvas.getContext("2d"),image=document.createElement("canvas"),imageCtx=image.getContext("2d");
   const margin={left:36,right:8,top:8,bottom:24};
-  let current=null,request=0,closed=false,selection=null,gesture=null;
+  let current=null,request=0,closed=false,selection=null,gesture=null,appliedFrame=null,appliedRange=null;
   const visible=()=>!closed&&!document.hidden&&details.open&&canvas.clientWidth>0&&canvas.clientHeight>0;
   function geometry(){
     const rect=canvas.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
@@ -49,6 +49,15 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
       const f=i/2,x=left+f*(right-left),sec=timeAt(current.start+f*(current.end-current.start));
       ctx.textAlign=i===0?"left":i===2?"right":"center";
       ctx.fillText(sec.toFixed(2)+"s",x,bottom+4);
+    }
+    const width=right-left,span=current.end-current.start;
+    const at=f=>left+(f-current.start)/span*width;
+    if(appliedRange){
+      const a=clamp(at(appliedRange.start),left,right),b=clamp(at(appliedRange.end),left,right);
+      ctx.fillStyle="#76bdca26";ctx.fillRect(a,top,Math.max(0,b-a),bottom-top);
+    }
+    if(Number.isFinite(appliedFrame)&&appliedFrame>=current.start&&appliedFrame<=current.end){
+      const x=at(appliedFrame);ctx.strokeStyle="#ffd38a";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke();
     }
     if(gesture?.mode==="range"&&gesture.job===current){
       const x1=left+gesture.start*(right-left),x2=left+gesture.end*(right-left);
@@ -117,9 +126,10 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
       if(current?.pcm===null&&current.reason===reason)return;
       if(request){cancelAnimationFrame(request);request=0;}
       current={pcm:null,reason};selection=null;canvas.dataset.analysis="unavailable";
-      delete canvas.dataset.readyColumns;delete canvas.dataset.columns;resetMeasurement();summary.textContent=reason;draw();return;
+      delete canvas.dataset.windowStart;delete canvas.dataset.windowEnd;delete canvas.dataset.readyColumns;delete canvas.dataset.columns;resetMeasurement();summary.textContent=reason;draw();return;
     }
     start=clamp(Math.round(start),0,length-1);end=clamp(Math.round(end||length),start+1,length);
+    canvas.dataset.windowStart=String(start);canvas.dataset.windowEnd=String(end);
     if((current?.pcm===pcm||(series&&current?.pcm?.seriesRevision===series.seriesRevision))&&current.start===start&&current.end===end&&current.origin===origin&&current.label===label){schedule();return;}
     if(request){cancelAnimationFrame(request);request=0;}
     const columns=Math.min(MAX_COLUMNS,end-start),maxHz=Math.min(20000,pcm.sampleRate/2);
@@ -187,7 +197,14 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
   }
   details.addEventListener("toggle",onVisibility);document.addEventListener("visibilitychange",onVisibility);
   const resize=new ResizeObserver(onVisibility);resize.observe(canvas);
-  return {update,dispose(){
+  return {update,get interacting(){return !!gesture;},setMarkers(frame,range){
+    const next=range?{start:range.start,end:range.end}:null;
+    if(frame===appliedFrame&&next?.start===appliedRange?.start&&next?.end===appliedRange?.end)return;
+    appliedFrame=frame;appliedRange=next;
+    if(Number.isFinite(frame))canvas.dataset.appliedFrame=String(frame);else delete canvas.dataset.appliedFrame;
+    if(next){canvas.dataset.rangeStart=String(next.start);canvas.dataset.rangeEnd=String(next.end);}else{delete canvas.dataset.rangeStart;delete canvas.dataset.rangeEnd;}
+    draw();
+  },dispose(){
     closed=true;if(request)cancelAnimationFrame(request);request=0;current=null;gesture=null;
     resize.disconnect();details.removeEventListener("toggle",onVisibility);document.removeEventListener("visibilitychange",onVisibility);
   }};

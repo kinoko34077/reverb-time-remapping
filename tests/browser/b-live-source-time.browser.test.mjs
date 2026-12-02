@@ -26,9 +26,16 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     assert.equal(await page.evaluate(()=>e.getState().applied.materials.strategy),"normal");
     await page.waitForFunction(()=>!document.querySelector("[data-source-controls]").hidden);
     const set=(selector,value)=>page.$eval(selector,(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},value);
-    await set("[data-source-start]",.2);
+    const seekSeconds=async value=>{
+      await page.click("[data-common-position]");await page.keyboard.down("Control");await page.keyboard.press("a");await page.keyboard.up("Control");await page.keyboard.type(String(value));await page.keyboard.press("Enter");
+    };
+    await seekSeconds(.2);
+    await page.waitForFunction(()=>e.getState().transport.source.frame===9600);
+    await page.click('[data-action="source-start-here"]');
     await page.waitForFunction(()=>e.getState().transport.source.start===9600);
-    await set("[data-source-end]",.7);
+    await seekSeconds(.7);
+    await page.waitForFunction(()=>e.getState().transport.source.frame===33600);
+    await page.click('[data-action="source-end-here"]');
     await page.waitForFunction(()=>e.getState().transport.source.end===33600);
     assert.equal(await page.evaluate(()=>e.getState().transport.excitation.diverged),false,"non-repeating range edits must not alter normal source history");
     await page.select("[data-source-boundary]","repeat");
@@ -45,6 +52,9 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
       return s&&s.db[Math.round(440/s.binHz)]>s.db[Math.round(220/s.binHz)]+10&&r.data.wet.levels.some(c=>c.rms>.0001);
     },{timeout:30000});
     assert.equal(await page.evaluate(()=>convolvers),count,"source speed edit must not rebuild the current convolution graph");
+    await set("[data-source-speed]",-.5);
+    await page.waitForFunction(()=>e.getState().transport.source?.speed===-.5&&e.getState().transport.running);
+    await page.waitForFunction(()=>{const r=e.analysis.readBranches({spectrum:true});if(r.status!=="accepted")return false;const s=r.data.dry.spectrum;return s&&s.db[Math.round(440/s.binHz)]>s.db[Math.round(220/s.binHz)]+10&&r.data.wet.levels.some(c=>c.rms>.0001);},{timeout:30000});
     await set("[data-source-speed]",0);
     await page.waitForFunction(()=>e.getState().transport.source?.speed===0);
     const fixed=await page.evaluate(()=>e.getState().transport.source.frame);

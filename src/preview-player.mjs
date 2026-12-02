@@ -589,6 +589,11 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     historyDiverged=historyDiverged||diverged||!enabled;
     return true;
   }
+  function triggerImpulse(){
+    if(!currentGraph||!running||!excitationEnabled)return false;
+    if(!currentGraph.triggerImpulse())return false;
+    historyDiverged=true;historyReset=false;report({phase:"excitation-triggered"});return true;
+  }
   function setCalibration(mode){if(!current?.setCalibration)return false;return current.setCalibration(mode);}
   function setLiveMix(mix,solo){
     if(!currentGraph)return false;
@@ -625,7 +630,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     releaseBranchObservation();outputTap.dispose();gain.disconnect();volume.disconnect();protection.dispose();analysisMute.disconnect();
   }
   function isWaveGestureActive(name){return waveGestures.has(name);}
-  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,
+  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,triggerImpulse,
     isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
     get state(){return {position,running,excitation:currentGraph?{enabled:excitationEnabled,diverged:historyDiverged,
       history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:null,axes:liveSourceConfig?{source:liveSourceState()}:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};

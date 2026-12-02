@@ -111,11 +111,17 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           session=createContributionReferenceSession(sourcePCM,kernel,schedule,wet,{delay});
         }finally{signal.removeEventListener("abort",cancel);}
       }else{
+        // Both independent Wet strategies use the same normal reference.
+        // Prepare only the Wet needed for the selected route; keep the
+        // comparison coordinate and accepted Dry buffer across switches.
+        const requiredMode=["wet-buffer","wet-spectral"].includes(settings.strategy)?"normal":settings.strategy;
         const baseSession=reuseFinite?previous.baseSession:reader?
           createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
-          await prepareComparison(sourcePCM,kernel,{predelay,irWindow});
+          await prepareComparison(sourcePCM,kernel,{predelay,irWindow,requiredMode});
         session=baseSession;
-        if(reuseFinite&&previous.settings.range!==range)
+        if(reuseFinite&&baseSession.requiredMode!==requiredMode)
+          session=await baseSession.withMode(requiredMode,irWindow);
+        else if(reuseFinite&&previous.settings.range!==range)
           session=await baseSession.withIRWindow(irWindow??{start:0,duration:.1,calibration:"natural"});
         reusableBase=session;
       }

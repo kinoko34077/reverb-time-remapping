@@ -62,8 +62,8 @@ export async function renderConvolutionHistory(ctx,source,kernel,targetFrame,{pr
   inputNode.connect(graph.input);graph.output.connect(offline.destination);inputNode.start();
   const rendered=await offline.startRendering();
   const channels=Array.from({length:Math.max(history.length,ir.channels.length)},(_,index)=>
-    Float32Array.from(rendered.getChannelData(index).slice(historyOutputFrames,
-      historyOutputFrames+tailFrames)));
+    rendered.getChannelData(index).slice(historyOutputFrames,
+      historyOutputFrames+tailFrames));
   if(!channels.every(channel=>channel.every(Number.isFinite)))throw RangeError("畳み込み履歴が有限PCMではありません");
   return {startFrame:targetFrame,sampleRate:ctx.sampleRate,channels};
 }

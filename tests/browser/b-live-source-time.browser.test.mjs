@@ -17,7 +17,9 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
     await page.evaluate(async()=>{window.e=(await import("/app-b/main.mjs")).engine;});
-    await page.waitForFunction(()=>e.getState().applied&&convolvers>0,{timeout:30000});
+    // B intentionally prepares only after a material selection or Play.
+    await page.select("[data-source]","saw");
+    await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="saw"&&convolvers>0,{timeout:30000});
     const preparedCount=await page.evaluate(()=>convolvers);
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.running,{timeout:30000});

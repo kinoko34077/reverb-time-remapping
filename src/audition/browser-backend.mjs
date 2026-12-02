@@ -1,5 +1,5 @@
 import {makeSource,makeIR,readLocalAudio,SAMPLE_RATE} from "../materials.mjs";
-import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM} from "../progressive-material.mjs";
+import {openProgressiveMaterial,estimatePreparedComparisonBytes,resamplePCM,leaseProgressiveMaterial} from "../progressive-material.mjs";
 import {prepareComparison} from "../comparison-session.mjs";
 import {createContributionReferenceSession,validateContributionSchedule} from "../integrated-reference-session.mjs";
 import {extractIRWindow} from "../ir-window.mjs";
@@ -80,15 +80,18 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       const cached=previous?.settings.source===source&&previous.sourcePCM?.sampleRate===kernel.sampleRate?previous.sourcePCM:null;
       if(cached)sourcePCM=cached;
       else if(source.file){
-        reader=await openProgressiveMaterial(source.file);
+        const preferNative=metadata=>estimatePreparedComparisonBytes({
+          sourceFrames:metadata.sourceFrames,sourceSampleRate:metadata.sampleRate,
+          sourceChannels:metadata.channelCount,irFrames:framesOf(kernel),irSampleRate:kernel.sampleRate,
+          irChannels:kernel.channels.length,processingRate:kernel.sampleRate,delaySeconds:predelay}).withinBudget;
+        const previousReader=previous?.settings.source===source?previous.sourceReader:null;
+        reader=previousReader?previousReader.retain():await openProgressiveMaterial(source.file,{preferNative});
         abort(signal);
-        const estimate=estimatePreparedComparisonBytes({sourceFrames:reader.sourceFrames,sourceSampleRate:reader.sampleRate,
-          sourceChannels:reader.channelCount,irFrames:framesOf(kernel),irSampleRate:kernel.sampleRate,
-          irChannels:kernel.channels.length,processingRate:kernel.sampleRate,delaySeconds:predelay});
-        if(estimate.withinBudget){
-          sourcePCM=await resamplePCM(await readLocalAudio(source.file,{signal}),kernel.sampleRate);
+        if(reader.nativePreferred||preferNative(reader)){
           reader.dispose();reader=null;
+          sourcePCM=await resamplePCM(await readLocalAudio(source.file,{signal}),kernel.sampleRate);
         }else if(reader.canReadPCM===false)throw Error("原音: 長尺素材の逐次デコードが利用できません（"+reader.progressiveError+"）。全長の一括準備はPCM予算を超えます。");
+        else if(!previousReader)reader=leaseProgressiveMaterial(reader);
       }else sourcePCM=await resamplePCM(makeSource(source.kind,source.params),kernel.sampleRate);
       abort(signal);
       if(settings.strategy==="integrated-live"){
@@ -227,7 +230,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       }):null;
       const liveMix=liveFinite||liveProgressive||independentWet;
       return {timeline,progressive:!!reader,liveMix,independentWet,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
-        series,mode,settings,kernel,sourcePCM,baseSession:reusableBase,
+        series,mode,settings,kernel,sourcePCM,sourceReader:reader,baseSession:reusableBase,
         spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
         contribution:session.contribution??null,
         irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,

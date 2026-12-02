@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {openProgressiveMaterial,estimatePreparedComparisonBytes,materializeProgressiveSource} from "../src/progressive-material.mjs";
+import {openProgressiveMaterial,estimatePreparedComparisonBytes,materializeProgressiveSource,leaseProgressiveMaterial} from "../src/progressive-material.mjs";
 
 function mediaFor(channels){
   const inputs=[];
@@ -104,4 +104,44 @@ test("validated metadata survives shared reader initialization failure",async()=
   assert.match(source.progressiveError,/sink initialization failed/);
   assert.equal(inputs.length,2);
   assert.ok(inputs.every(input=>input.disposed));
+});
+
+test("validated finite metadata chooses native decoding without opening a progressive decoder",async()=>{
+  const {api,inputs}=mediaFor(2);
+  const getTrack=api.Input.prototype.getPrimaryAudioTrack;
+  api.Input.prototype.getPrimaryAudioTrack=async function(){
+    return {...await getTrack.call(this),canDecode:async()=>{assert.fail("unnecessary codec probe");}};
+  };
+  api.AudioSampleSink=class{constructor(){assert.fail("unnecessary decoder");}};
+  const file={name:"native.wav"};
+  const info=await openProgressiveMaterial(file,{media:api,preferNative:meta=>{
+    assert.equal(meta.channelCount,2);assert.equal(meta.sourceFrames,8640000);return true;
+  }});
+  assert.equal(info.nativePreferred,true);assert.equal(info.file,file);
+  assert.equal(info.sourceFrames,8640000);
+  assert.equal(inputs.length,1);assert.equal(inputs[0].disposed,true);
+  info.dispose();
+  const bad=mediaFor(6);
+  await assert.rejects(openProgressiveMaterial(file,{media:bad.api,preferNative:()=>true}),/モノラル|ステレオ/);
+});
+test("candidate reader leases share one decoder and cannot invalidate the active route",async()=>{
+  let closeCount=0,readCount=0,finish;
+  const material={canReadPCM:true,sourceFrames:4,sampleRate:48000,channelCount:1,
+    read(){readCount++;return new Promise(resolve=>{finish=resolve;});},
+    dispose(){closeCount++;}};
+  const active=leaseProgressiveMaterial(material),candidate=active.retain();
+  const pending=candidate.read(0,1);
+  candidate.dispose();candidate.dispose();
+  assert.equal(closeCount,0);
+  finish({startFrame:0,channels:[Float32Array.of(1)]});
+  await assert.rejects(pending,/lease disposed/);
+  await assert.rejects(candidate.read(0,1),/lease disposed/);
+  assert.throws(()=>candidate.retain(),/lease disposed/);
+  const next=active.retain(),result=active.read(1,1);
+  finish({startFrame:1,channels:[Float32Array.of(2)]});
+  assert.deepEqual(await result,{startFrame:1,channels:[Float32Array.of(2)]});
+  assert.equal(readCount,2);
+  active.dispose();assert.equal(closeCount,0);
+  next.dispose();next.dispose();assert.equal(closeCount,1);
+  assert.throws(()=>next.retain(),/lease disposed/);
 });

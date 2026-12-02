@@ -507,9 +507,19 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       ++revision;error=null;
     });
   }
+  function canTriggerImpulse(){return !!active&&active.settings.source.kind==="impulse"&&!active.settings.source.file&&active.settings===requested&&!!active.player.state.excitation&&typeof active.player.triggerImpulse==="function";}
+  function triggerImpulse(){
+    const owner=active;
+    if(!canTriggerImpulse())return unsupported("インパルスの現在入力IR経路が必要です");
+    if(!owner.player.state.running||!owner.player.state.excitation.enabled)return rejected("再生中・入力有効時に再励振できます");
+    return command(async()=>{
+      if(active!==owner||!canTriggerImpulse()||!owner.player.triggerImpulse())throw Error("再励振できません（入力停止・経路変更・連続要求）");
+      ++revision;error=null;
+    });
+  }
   function capabilities(){return Object.freeze({
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
-    sourceSpeed:sourceTimeAvailable(),excitation:!!active?.player.state.excitation,sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
+    sourceSpeed:sourceTimeAvailable(),excitation:!!active?.player.state.excitation,impulseTrigger:canTriggerImpulse(),sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:false,integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
     ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
@@ -572,7 +582,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,seekCommon:p=>seek(p,{linked:true}),
       setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
-      setExcitation}),
+      setExcitation,triggerImpulse}),
     reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
       setContributionReference,
       setPlacement:p=>Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),

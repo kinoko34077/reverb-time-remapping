@@ -15,7 +15,7 @@ export function mountAuditionWorkspace(root,engine){
   <div class="material-picker"><strong>IR <span data-ir-name>—</span></strong><button type="button" data-action="choose-ir" aria-label="IRファイルを選択">ファイルを選択</button><input data-ir-file type="file" hidden accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"><label>IR<select data-ir><option value="" disabled>ファイル素材</option><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><details data-ir-params><summary>生成設定</summary><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label></details></div>
   <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></div>
 </section>
-<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">共通位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
+<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">共通位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button><button data-action="trigger-impulse" hidden disabled>再励振</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
 <label>原音速度 <input data-source-speed type="number" step="any" inputmode="decimal" aria-label="原音速度"> ×</label>
 <button type="button" data-action="source-unit">1×</button><label>原音反復 <select data-source-boundary><option value="zero">なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
@@ -266,6 +266,8 @@ export function mountAuditionWorkspace(root,engine){
     const caps=engine.capabilities(),limit=caps.rateLimit,sourceAxis=state.transport.source;
     const excitation=state.transport.excitation;
     action("excitation").hidden=!caps.excitation;
+    action("trigger-impulse").hidden=!caps.impulseTrigger;
+    action("trigger-impulse").disabled=!state.transport.running||!state.transport.excitation?.enabled;
     action("excitation").setAttribute("aria-pressed",String(excitation?.enabled===false));
     action("excitation").textContent=excitation?.enabled===false?"入力再開":"入力停止";
     const excitationStatus=$("[data-excitation-status]");
@@ -332,7 +334,7 @@ export function mountAuditionWorkspace(root,engine){
   };
   $("[data-source-speed]").onchange=()=>void call(engine.transport.setSpeed($("[data-source-speed]").valueAsNumber)).then(()=>render(engine.getState()));
   for(const name of ["boundary","start","end"])$("[data-source-"+name+"]").onchange=editSourceLoop;
-  const handlers={excitation:()=>engine.transport.setExcitation(!state.transport.excitation?.enabled),"source-unit":()=>engine.transport.setSpeed(1),play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
+  const handlers={"trigger-impulse":()=>engine.transport.triggerImpulse(),excitation:()=>engine.transport.setExcitation(!state.transport.excitation?.enabled),"source-unit":()=>engine.transport.setSpeed(1),play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
     bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),
     "full-range":()=>{const m=targetMaterial();return editTarget({range:{axis:targetAxis(),start:0,end:m.frames,sampleRate:m.sampleRate}});},
     reverse:()=>editTarget({rate:-Math.abs(lastRate())}),

@@ -112,6 +112,25 @@ test("B finite Dry/Wet spectrum uses same real PCM window and touch measurement"
     assert.equal(shifted.ready,126);assert.equal(shifted.columns,127);assert.equal(shifted.exact,true);
     await page.waitForFunction(()=>movingSpec.canvas.dataset.analysis==="ready",{timeout:30000});
     assert.equal(await page.evaluate(()=>movingSpec.count()),128);
+    // The cropped raster still measures the actual center, not the
+    // translated viewport fraction or an old cell's new nominal position.
+    const point=await page.evaluate(()=>{
+      const el=movingSpec.canvas;el.scrollIntoView({block:"center"});
+      const r=el.getBoundingClientRect();
+      return {x:r.left+36+(r.width-44)*.5,y:r.top+8+(r.height-32)*(1-Math.log10(468.75/20)/Math.log10(20000/20))};
+    });
+    await page.touchscreen.tap(point.x,point.y);
+    const checked=await page.evaluate(async()=>{
+      const s=movingSpec,m=e.analysis.describe("source"),ds=s.canvas.dataset;
+      const frame=Number(ds.measureFrame),hz=Number(ds.measureHz),db=Number(ds.measureDb);
+      const exact=await e.analysis.readSpectrum({series:"source",centerFrame:frame,fftFrames:2048});
+      if(exact.status!=="accepted")throw Error(JSON.stringify(exact));
+      return {frame,expectedFrame:s.start+64*s.hop+Math.floor(s.hop/2),
+        time:Number(ds.measureTime),expectedTime:(frame+m.origin)/m.sampleRate,
+        db,expectedDb:exact.data.db[Math.round(hz/exact.data.binHz)]};
+    });
+    assert.equal(checked.frame,checked.expectedFrame);
+    assert.ok(Math.abs(checked.time-checked.expectedTime)<1e-8&&Math.abs(checked.db-checked.expectedDb)<.01,JSON.stringify(checked));
     const reset=await page.evaluate(()=>{
       const s=movingSpec,m=e.analysis.describe("ir");
       s.view.update({series:m,origin:m.origin,start:0,end:m.frames,label:"IR",

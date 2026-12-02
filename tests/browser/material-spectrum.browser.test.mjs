@@ -34,6 +34,7 @@ test("B finite Dry/Wet spectrum uses same real PCM window and touch measurement"
       const r=await e.transport.seek({domain:"comparison",sampleRate:t.sampleRate,frame});if(r.status!=="accepted")throw Error(JSON.stringify(r));return frame;
     });
     await page.click(".analysis summary");
+    await page.select("[data-analysis-target]","material");
     await page.waitForFunction(frame=>{const s=document.querySelector("[data-spectrum]").dataset;return s.analysis==="ready"&&Number(s.dryFrame)===frame&&Number(s.wetFrame)===frame;},{timeout:30000},target);
     await page.$eval("[data-spectrum]",el=>el.scrollIntoView({block:"center"}));
     const xy=await page.$eval("[data-spectrum]",el=>{const r=el.getBoundingClientRect();return {x:r.left+36+Math.log10(468.75/20)/Math.log10(20000/20)*(r.width-44),y:r.top+40};});

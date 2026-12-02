@@ -58,16 +58,21 @@ test("B source overview and detail distinguish applied position from viewport an
     await page.click('[data-action="source-view"]');
     await page.click(".spectrogram > summary");
     const rects=()=>page.evaluate(()=>["play","pause","stop","bypass"].map(n=>{const r=document.querySelector('[data-action="'+n+'"]').getBoundingClientRect();return [r.x,r.y,r.width,r.height];}));
+    await page.click(".analysis > summary");
+    assert.equal(await page.$eval("[data-analysis-target]",el=>el.value),"output");
     const beforePlay=await rects();
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.position.frame>4096);
     const observed=await page.evaluate(async()=>{
-      const samples=[];
+      const samples=[];let spectrumPaints=0;
+      const spectrum=document.querySelector("[data-spectrum]"),ctx=spectrum.getContext("2d"),original=ctx.clearRect;
+      ctx.clearRect=function(...args){spectrumPaints++;return original.apply(this,args);};
       for(let i=0;i<12;i++){await new Promise(requestAnimationFrame);const el=document.querySelector("[data-source-wave] [data-detail-position]");samples.push({frame:Number(el.dataset.frame),left:parseFloat(el.style.left)});}
-      return samples;
+      ctx.clearRect=original;return {samples,spectrumPaints};
     });
-    assert.ok(new Set(observed.map(x=>x.frame)).size>=3,"playhead should advance during consecutive frames");
-    assert.ok(observed.every(x=>Math.abs(x.left-50)<1),"follow must keep the actual head centered "+JSON.stringify(observed));
+    assert.ok(observed.spectrumPaints>=6,"actual spectrum should repaint at display cadence "+JSON.stringify(observed));
+    assert.ok(new Set(observed.samples.map(x=>x.frame)).size>=3,"playhead should advance during consecutive frames");
+    assert.ok(observed.samples.every(x=>Math.abs(x.left-50)<1),"follow must keep the actual head centered "+JSON.stringify(observed));
     assert.deepEqual(await rects(),beforePlay,"output status must not move transport buttons");
     await page.click('[data-action="pause"]');await page.waitForFunction(()=>!e.getState().transport.running);
     assert.deepEqual(await rects(),beforePlay);

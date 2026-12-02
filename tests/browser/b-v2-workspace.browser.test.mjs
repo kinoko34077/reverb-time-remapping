@@ -23,6 +23,12 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.click('[data-action="pause"]');await page.waitForFunction(()=>!fixtureEngine.getState().transport.running);
     await page.waitForFunction(()=>Number(document.querySelector("[data-source-wave] [data-overview]").dataset.ready)>0&&Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
     assert.equal(await page.$('[data-action="window"]'),null);
+    await page.click('[data-action="reverse"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="reverse",{timeout:30000});
+    assert.ok(await page.evaluate(()=>fixtureEngine.getState().applied.timeline.start<0));
+    assert.equal(await page.$eval("[data-rate]",el=>el.valueAsNumber),-1);
+    await page.click('[data-action="forward"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="normal",{timeout:30000});
     await page.$eval("[data-end]",e=>{e.value=".1";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
     const range=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);

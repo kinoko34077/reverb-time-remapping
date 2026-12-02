@@ -119,7 +119,13 @@ test("B actual live input stop leaves the existing Wet tail, then resumes withou
       return r.status==="accepted"&&r.data.wet.levels.some(v=>v.peak>.05);
     },{timeout:2000});
     const afterTrigger=await page.evaluate(()=>({frame:e.getState().transport.position.frame,kernels:__liveConvolvers.length,series:e.analysis.describe("wet").seriesRevision}));
-    assert.ok(afterTrigger.frame>beforeTrigger.frame);assert.equal(afterTrigger.kernels,beforeTrigger.kernels);assert.equal(afterTrigger.series,beforeTrigger.series);
+    // The audio tap and the transport receipt are independent observations.
+    // A valid pulse can be seen before the next position receipt arrives.
+    assert.ok(afterTrigger.frame>=beforeTrigger.frame,JSON.stringify({beforeTrigger,afterTrigger}));
+    assert.equal(afterTrigger.kernels,beforeTrigger.kernels);assert.equal(afterTrigger.series,beforeTrigger.series);
+    await page.waitForFunction(frame=>e.getState().transport.running&&e.getState().transport.position.frame>frame,{timeout:2000},beforeTrigger.frame);
+    const advanced=await page.evaluate(()=>({frame:e.getState().transport.position.frame,kernels:__liveConvolvers.length,series:e.analysis.describe("wet").seriesRevision}));
+    assert.ok(advanced.frame>beforeTrigger.frame);assert.equal(advanced.kernels,beforeTrigger.kernels);assert.equal(advanced.series,beforeTrigger.series);
     await page.click('[data-action="excitation"]');
     await page.waitForFunction(()=>document.querySelector('[data-action="trigger-impulse"]').disabled);
     await page.click('[data-action="stop"]');

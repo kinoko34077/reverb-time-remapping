@@ -164,7 +164,9 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
     const same=sameMaterial(previous,material),grid=analysisGrid(start,end,length,!!series&&!!readSpectrogram);
     if(same&&previous.grid.start===grid.start&&previous.grid.end===grid.end&&previous.columns===grid.columns){
       if(previous.start!==start||previous.end!==end){
-        previous.start=start;previous.end=end;selection=null;resetMeasurement();draw();
+        // A gesture is tied to the exact displayed coordinate, not the
+        // analysis grid; a changed viewport invalidates the old gesture.
+        previous.start=start;previous.end=end;gesture=null;selection=null;resetMeasurement();draw();
       }
       schedule();return;
     }
@@ -178,10 +180,19 @@ export function createMaterialSpectrogramView({canvas,summary,measurement,detail
     current={...material,start,end,grid,columns,centers,maxHz,pixels,results:Array(columns).fill(undefined),ready:0,next:0,
       analyzer:readSpectrogram?null:(same?previous.analyzer:createPCMSpectrum({sampleRate:pcm.sampleRate,fftFrames:FFT}))};
     if(same){
-      const prior=new Map(previous.results.filter(Boolean).map(result=>[result.centerFrame,result]));
+      const prior=new Map();
+      for(let col=0;col<previous.columns;col++)
+        if(previous.results[col])prior.set(previous.centers[col],col);
       for(let col=0;col<columns;col++){
-        const result=prior.get(centers[col]);
-        if(result){current.results[col]=result;paintColumn(current,col,result);}
+        const old=prior.get(centers[col]);
+        if(old===undefined)continue;
+        current.results[col]=previous.results[old];
+        // Same analysis center and sample rate: retain the already colored
+        // pixels rather than evaluating the frequency map and colors again.
+        for(let row=0;row<ROWS;row++){
+          const from=(row*previous.columns+old)*4,to=(row*columns+col)*4;
+          pixels.data.set(previous.pixels.data.subarray(from,from+4),to);
+        }
       }
     }
     selection=null;resetMeasurement();publish(current);

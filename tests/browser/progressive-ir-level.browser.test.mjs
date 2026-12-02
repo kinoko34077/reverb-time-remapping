@@ -4,7 +4,7 @@ import {spawn} from "node:child_process";
 import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
 
-test("Normal IR compensation matches Dense and Band Wet to the same Source passage",async()=>{
+test("B Normal IR compensation matches Dense and Band Wet to the same Source passage",async()=>{
   const port=18774,server=spawn(process.env.PYTHON_BIN||"python3",["-m","http.server",String(port),"--bind","127.0.0.1"],{stdio:"ignore"});
   let browser;
   try{
@@ -46,28 +46,27 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
     });
     let ready=false;
     for(let i=0;i<30&&!ready;i++){
-      try{ready=(await page.goto(`http://127.0.0.1:${port}/app/`))?.ok();}catch{}
+      try{ready=(await page.goto(`http://127.0.0.1:${port}/app-b/`))?.ok();}catch{}
       if(!ready)await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.ok(ready,"test HTTP server unavailable");
-    await page.click("#detail-toggle");
-    assert.equal(await page.$eval("#normal-calibration",el=>el.value),"natural");
-    await page.click("#prepare");
-    await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true",{timeout:30000});
+    await page.evaluate(async()=>{window.levelEngine=(await import("/app-b/main.mjs")).engine;});
+    await page.click('[data-action="detail"]');
+    assert.equal(await page.$eval("[data-calibration]",el=>el.value),"natural");
     await page.evaluate(async()=>{
       const response=await fetch("/tests/fixtures/three-minute-stereo-44k.mp3");
       if(!response.ok)throw Error("synthetic MP3 fixture unavailable");
       const transfer=new DataTransfer();
       transfer.items.add(new File([await response.blob()],"three-minute-stereo-44k.mp3",{type:"audio/mpeg"}));
-      const input=document.querySelector("#source-file");input.files=transfer.files;input.dispatchEvent(new Event("change"));
+      const input=document.querySelector("[data-source-file]");input.files=transfer.files;input.dispatchEvent(new Event("change"));
     });
-    await page.waitForFunction(()=>document.querySelector("#source").value==="file"&&
-      document.querySelector("#status").textContent.startsWith("準備済み: 長尺逐次再生"),{timeout:30000});
-    await page.select("#solo","wet");
-    await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("適用:"),{timeout:15000});
-    await page.click('[data-mode="normal"]');
-    await page.waitForFunction(()=>document.querySelector('[data-mode="normal"]').getAttribute("aria-pressed")==="true",
-      {timeout:15000});
+    await page.waitForFunction(()=>levelEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3"&&
+      !levelEngine.getState().pending.includes("preparation"),{timeout:30000});
+    assert.equal(await page.evaluate(()=>levelEngine.analysis.describe("source").bounded),true);
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(()=>levelEngine.getState().transport.running,{timeout:15000});
+    await page.click('[data-action="pause"]');
+    await page.waitForFunction(()=>!levelEngine.getState().transport.running,{timeout:15000});
     // Calibration measures a one-second *stereo* window centered at 170s.
     // Observe precisely that source window, with a one-second preroll so
     // command receipts and convolution-history transitions do not bias RMS.
@@ -82,7 +81,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
         {channelCount:3,channelCountMode:"explicit",channelInterpretation:"discrete",outputChannelCount:[3]});
       const mute=ctx.createGain();mute.gain.value=0;
       const split=ctx.createChannelSplitter(2),merger=ctx.createChannelMerger(3);
-      ceiling.connect(split);split.connect(merger,0,0);split.connect(merger,1,1);
+      split.connect(merger,0,0);split.connect(merger,1,1);
       merger.connect(capture);capture.connect(mute);mute.connect(ctx.destination);
       // This native mono buffer is a measurement clock on a separate muted
       // channel. Its sample values are exact integers scaled by a power of
@@ -92,6 +91,14 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       for(let i=0;i<ticks.length;i++)ticks[i]=(i+1)/PCM_CLOCK_SCALE;
       window.__levelCapture={capture,mute,rate:ctx.sampleRate,protectionDelayFrames:Math.round(ctx.sampleRate*PREVIEW_PROTECTION.measuredLatencySeconds),
         startClock(m){
+          // B installs a new player for a candidate route. Follow the accepted
+          // guard, never an old disconnected route or a pre-protection tap.
+          const next=window.__levelCeiling;
+          if(next.context!==ctx)throw Error("capture context changed");
+          if(this.guard!==next){
+            try{this.guard?.disconnect(split);}catch{}
+            next.connect(split);this.guard=next;
+          }
           const source=ctx.createBufferSource();source.buffer=marker;source.connect(merger,0,2);
           m.markerFrame=(Math.ceil(ctx.currentTime*ctx.sampleRate/128)+32)*128;
           m.markerSource=source;source.start(m.markerFrame/ctx.sampleRate);
@@ -126,25 +133,18 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
         }
       };
     });
+    const waitApplied=async (field,value)=>page.waitForFunction((field,value)=>{
+      const s=levelEngine.getState();return !s.pending.includes("preparation")&&s.applied?.mix[field]===value;
+    },{timeout:15000},field,value);
     async function seekReference(frame=targetFrame){
-      // A calibration change (including a same-value native select event) can
-      // still be preparing a route. Do not dispatch a synthetic change on a
-      // disabled transport; that is not a permitted user action.
-      await page.waitForFunction(()=>!document.querySelector("#seek").disabled&&
-        !document.querySelector("#play").disabled,{timeout:15000});
-      await page.$eval("#seek",(element,frame)=>{element.value=String(frame);element.dispatchEvent(new Event("input"));
-        element.dispatchEvent(new Event("change"));},frame);
-      await page.waitForFunction(frame=>Number(document.querySelector("#seek").value)===frame&&
-        !document.querySelector("#play").disabled,{timeout:15000},frame);
+      await page.waitForFunction(()=>!levelEngine.getState().pending.includes("preparation"),{timeout:15000});
+      const result=await page.evaluate(frame=>levelEngine.transport.seekCommon({domain:"comparison",sampleRate:44100,frame}),frame);
+      assert.equal(result.status,"accepted",JSON.stringify(result));
+      await page.waitForFunction(frame=>levelEngine.getState().transport.position.frame===frame&&
+        !levelEngine.getState().pending.includes("preparation"),{timeout:15000},frame);
     }
     async function selectCalibration(value){
-      await page.select("#normal-calibration",value);
-      await page.waitForFunction(value=>{
-        const message=document.querySelector("#normal-calibration-applied").textContent;
-        return !document.querySelector("#play").disabled&&
-          document.querySelector("#normal-calibration").value===value&&
-          (value==="natural"?message==="自然減衰 ×1":message.startsWith("原音RMS補正 ×"));
-      },{timeout:15000},value);
+      await page.select("[data-calibration]",value);await waitApplied("calibration",value);
     }
     async function capture(){
       await seekReference(seekFrame);
@@ -157,7 +157,7 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       try{
         await page.waitForFunction(()=>window.__levelMeasurement.ready||window.__levelMeasurement.error,{timeout:5000});
         await page.evaluate(()=>{if(window.__levelMeasurement.error)throw Error(window.__levelMeasurement.error);});
-        await page.click("#play");
+        await page.click('[data-action="play"]');
         await page.waitForFunction(()=>window.__levelMeasurement?.done||window.__levelMeasurement?.error,{timeout:15000})
           .catch(async error=>{throw Error(error.message+" "+JSON.stringify(await page.evaluate(()=>{
             const {blocks,sourcePort,markerSource,...m}=window.__levelMeasurement;
@@ -170,8 +170,8 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
             staleClockBlocks:m.blocks.filter(b=>b.startFrame!==b.reportedFrame).length,anchors:m.anchors.length};
         });
         assert.equal(observation.frames,observation.rate);
-        await page.click("#pause");
-        await page.waitForFunction(()=>document.querySelector("#status").textContent==="一時停止",{timeout:15000});
+        await page.click('[data-action="pause"]');
+        await page.waitForFunction(()=>!levelEngine.getState().transport.running&&levelEngine.getState().transport.intent==="paused",{timeout:15000});
         return observation;
       }finally{
         await page.evaluate(()=>{
@@ -181,25 +181,23 @@ test("Normal IR compensation matches Dense and Band Wet to the same Source passa
       }
     }
     async function measurePreset(kind){
-      if(await page.$eval("#ir",element=>element.value)!==kind){
-        await page.select("#ir",kind);
-        await page.waitForFunction(()=>document.querySelector("#status").dataset.prepared==="true"&&
-          !document.querySelector("#play").disabled,{timeout:30000});
+      if(await page.$eval("[data-ir]",element=>element.value)!==kind){
+        await page.select("[data-ir]",kind);
+        await page.waitForFunction(kind=>levelEngine.getState().applied?.materials.ir.kind===kind&&
+          !levelEngine.getState().pending.includes("preparation"),{timeout:30000},kind);
       }
-      const gain=await page.$eval("#gain",element=>element.textContent);
-      assert.match(gain,/1\.0000/,`${kind}: ${gain}`);
+      assert.equal(await page.evaluate(async()=>({gain:levelEngine.getState().applied.mix.gain,
+        preview:(await import("/src/output-protection.mjs")).PREVIEW_LEVEL.applied})).then(x=>x.gain*x.preview),1);
       await seekReference();
       await selectCalibration("natural");
-      await page.select("#solo","dry");
-      await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("適用:"),{timeout:15000});
+      await page.select("[data-solo]","dry");await waitApplied("solo","dry");
       const dry=await capture();
-      await page.select("#solo","wet");
-      await page.waitForFunction(()=>document.querySelector("#status").textContent.startsWith("適用:"),{timeout:15000});
+      await page.select("[data-solo]","wet");await waitApplied("solo","wet");
       await selectCalibration("natural");
       const natural=await capture();
       await seekReference();
       await selectCalibration("compensated");
-      assert.match(await page.$eval("#normal-calibration-applied",e=>e.textContent),/@ 170\.0秒/);
+      assert.equal(await page.evaluate(()=>levelEngine.getState().transport.position.frame),targetFrame);
       const compensated=await capture();
       return {dry,natural,compensated};
     }

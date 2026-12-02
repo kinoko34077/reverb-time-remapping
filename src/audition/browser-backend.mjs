@@ -236,7 +236,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         contribution:session.contribution??null,
         irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
           end:mode==="ir-spectral"?session.irSpectral.loopEndFrame:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
-        async createRoute(mix,onState){
+        async createRoute(mix,onState,{normalCalibrationFrame=0}={}){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
           if(independentWet&&mix.calibration!=="natural")throw Error("independent Wet time currently uses natural Mix");
@@ -244,7 +244,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
             {source:dryReader,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
               mode:"normal",ir:liveKernel,mix:mix.wet,solo,
               predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
-            await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
+            await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration,normalCalibrationFrame});
           if(alignedDry&&!independentWet)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
            // Actual current-input graph only; not signed or precomputed PCM.
            if(positiveIR&&mix.calibration==="natural"&&selected.source&&["normal","ir-window"].includes(selected.mode))

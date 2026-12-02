@@ -42,5 +42,21 @@ export function createLiveConvolutionGraph(ctx,{sourceChannels,ir,wet=.5,solo="m
       input.gain.linearRampToValueAtTime(level,now+.005);
     }
   }
-  return {input,output,setMix,setExcitation,branches:Object.freeze({dry,wet:wetGain}),dispose(){for(const node of nodes)node.disconnect();}};
+  // A generated unit impulse is a new excitation, not a source seek.
+  // Schedule at most one pulse per render quantum and bound outstanding
+  // one-shot nodes; existing convolution history remains in the same graph.
+  const pulses=new Set();let impulse=null,lastPulse=-Infinity;
+  function triggerImpulse(){
+    const now=ctx.currentTime;
+    if(pulses.size>=8||now-lastPulse<128/ctx.sampleRate)return false;
+    if(!impulse){impulse=ctx.createBuffer(1,1,ctx.sampleRate);impulse.getChannelData(0)[0]=1;}
+    const node=ctx.createBufferSource();node.buffer=impulse;node.connect(input);
+    pulses.add(node);node.onended=()=>{pulses.delete(node);node.disconnect();};
+    try{node.start(now);lastPulse=now;return true;}
+    catch(error){pulses.delete(node);node.disconnect();throw error;}
+  }
+  return {input,output,setMix,setExcitation,triggerImpulse,branches:Object.freeze({dry,wet:wetGain}),dispose(){
+    for(const node of pulses){node.onended=null;try{node.stop();}catch{}node.disconnect();}
+    pulses.clear();for(const node of nodes)node.disconnect();
+  }};
 }

@@ -15,13 +15,13 @@ export function mountAuditionWorkspace(root,engine){
   <div class="material-picker"><strong>IR <span data-ir-name>—</span></strong><button type="button" data-action="choose-ir" aria-label="IRファイルを選択">ファイルを選択</button><input data-ir-file type="file" hidden accept="audio/mpeg,audio/mp3,.mp3,audio/wav,audio/x-wav,.wav,audio/ogg,.ogg,audio/mp4,.m4a,audio/aac,.aac,audio/flac,.flac,audio/*"><label>IR<select data-ir><option value="" disabled>ファイル素材</option><option value="dense">高密度</option><option value="delay">Delay</option><option value="sparse">多重反射</option><option value="band-decay">帯域別減衰</option></select></label><details data-ir-params><summary>生成設定</summary><label data-ir-duration-row>長さ <input data-ir-duration type="number" step="any" inputmode="decimal"> s</label></details></div>
   <div class="control-row material-status"><output data-status role="status">未準備</output><button data-action="retry" hidden>再試行</button></div>
 </section>
-<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">共通位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button></div><small data-excitation-status hidden></small>
+<section class="transport"><div class="control-row"><button data-action="play" aria-label="再生">▶</button><button data-action="pause" aria-label="一時停止">Ⅱ</button><button data-action="stop" aria-label="停止">■</button><label class="transport-seek">共通位置 <input data-common-position type="number" step="any" inputmode="decimal" aria-label="共通再生位置（秒）" disabled> s <output data-common-end> / —</output></label><small data-output-route aria-live="polite"></small><span class="grow"></span><button data-action="bypass" aria-pressed="false">Bypass</button><button data-action="excitation" aria-pressed="false" hidden>入力停止</button><button data-action="trigger-impulse" hidden disabled>再励振</button></div><small data-excitation-status hidden></small>
 <div class="control-row" data-source-controls hidden>
 <label>原音速度 <input data-source-speed type="number" step="any" inputmode="decimal" aria-label="原音速度"> ×</label>
 <button type="button" data-action="source-unit">1×</button><label>原音反復 <select data-source-boundary><option value="zero">なし</option><option value="repeat">反復</option><option value="pingpong">往復</option></select></label>
-<label>開始 <input data-source-start type="number" min="0" step="any" inputmode="decimal"> s</label><label>終了 <input data-source-end type="number" min="0" step="any" inputmode="decimal"> s</label></div>
-<div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i></div>
-<details data-source-detail><summary>原音拡大波形</summary><div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="原音拡大波形"></canvas><span data-edge-a class="edge" hidden></span><span data-edge-b class="edge" hidden></span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
+<label>開始 <input data-source-start type="number" min="0" step="any" inputmode="decimal"> s</label><button type="button" data-action="source-start-here" aria-label="現在の原音位置を開始点に指定">現在→開始</button><label>終了 <input data-source-end type="number" min="0" step="any" inputmode="decimal"> s</label><button type="button" data-action="source-end-here" aria-label="現在の原音位置を終了点に指定">現在→終了</button><button type="button" data-action="source-full-range">原音全範囲</button></div>
+<div data-source-wave class="wave-area"><div class="overview"><canvas data-overview tabindex="0" role="slider" aria-label="原音全体波形"></canvas><span data-range hidden></span><i data-position></i><button type="button" data-range-move role="slider" aria-label="原音範囲を幅を保って移動" hidden>↔</button></div>
+<details data-source-detail><summary>原音拡大波形</summary><div class="detail-wave"><canvas data-detail tabindex="0" role="slider" aria-label="原音拡大波形"></canvas><span data-edge-a class="edge" hidden>開始</span><span data-edge-b class="edge" hidden>終了</span><div class="ruler">${Array.from({length:5},()=>'<span data-ruler-tick></span>').join("")}</div></div>
 <div class="control-row"><button data-zoom-out aria-label="原音縮小">−</button><output data-zoom-label>—</output><button data-zoom-in aria-label="原音拡大">＋</button><button data-action="source-here">再生位置へ</button><button data-action="source-view" aria-pressed="false">表示移動</button></div></details></div></section>
 <section class="reverb"><div class="control-row"><strong>残響時間</strong><label>対象 <select data-reverb-target aria-label="残響操作対象"><option value="ir">IR</option><option value="wet">合成済みWet</option><option value="contribution" disabled>発生済み寄与</option></select></label><span class="grow"></span><output data-target>現在入力へのIR</output></div>
 <div class="control-row"><button data-action="full-range">全範囲</button><output data-range-label>—</output><span class="grow"></span><button data-action="save-a">A保存</button><button data-action="save-b">B保存</button></div>
@@ -62,7 +62,30 @@ export function mountAuditionWorkspace(root,engine){
     return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
   // Normal transport is a shared comparison coordinate, not a source-only edit.
   const seekCommon=p=>call(engine.transport.seekCommon(p));
-  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly,onSeek:seekCommon});
+  let sourceRangeDraft=null;
+  const sourceRange=()=>{
+    const a=state.transport.source;
+    if(!a||!engine.capabilities().sourceLoop)return null;
+    return sourceRangeDraft??{start:a.start,end:a.end,sampleRate:a.sampleRate,boundary:a.boundary};
+  };
+  function sourceEdge(edge,frame,r){
+    const bounds=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge,frame,state.transport.source.frames);
+    return {...r,start:bounds.rangeStartFrame,end:bounds.rangeEndFrame};
+  }
+  function commitSourceRange(r){
+    sourceRangeDraft=null;
+    const a=state.transport.source;
+    if(!r||!a||!engine.capabilities().sourceLoop||r.sampleRate!==a.sampleRate)return;
+    return call(engine.transport.setLoop({domain:"source",sampleRate:r.sampleRate,start:r.start,end:r.end,boundary:r.boundary})).then(()=>render(engine.getState()));
+  }
+  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly,onSeek:seekCommon,getRange:sourceRange,
+    onRangeDraft:(edge,frame,r)=>sourceRangeDraft=sourceEdge(edge,frame,r),
+    onRangeMoveDraft:(delta,r)=>{
+      const a=state.transport.source;if(!a)return r;
+      const next=editSharedIRSelection(spectralSelection({frames:a.frames,start:r.start,end:r.end,reference:a.frame,looping:a.repeat}),{delta});
+      return sourceRangeDraft={...r,start:next.start,end:next.end};
+    },
+    onRangeCommit:commitSourceRange,onRangeCancel:()=>{sourceRangeDraft=null;}});
   const comparisonName=()=>$("[data-comparison-series]").value;
   const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"&&state.transport.wet?state.transport.wet.frame:state.transport.position.frame;
   const comparisonSeekable=()=>comparisonName()!=="reconstructed-ir"&&engine.analysis.describe(comparisonName())?.domain==="comparison";
@@ -108,8 +131,10 @@ export function mountAuditionWorkspace(root,engine){
     getOperation:()=>specOperation.value,onTimeEdit:p=>{
       const name=specName(),m=engine.analysis.describe(name);
       if(!m||m.seriesRevision!==p.series.seriesRevision||m.domain!==p.series.domain||state.pending.includes("preparation"))return;
-      if(name==="source"&&p.mode==="position"){
-        void seekCommon({domain:"source",sampleRate:m.sampleRate,frame:p.frame});return;
+      if(name==="source"){
+        if(p.mode==="position")void seekCommon({domain:"source",sampleRate:m.sampleRate,frame:p.frame});
+        else if(p.mode==="range"){const r=sourceRange();if(r)void commitSourceRange({...r,start:p.start,end:p.end});}
+        return;
       }
       if(name!==targetAxis()||!editable())return;
       if(p.mode==="position")applyEdit({reference:{axis:name,sampleRate:m.sampleRate,frame:p.frame}});
@@ -122,25 +147,37 @@ export function mountAuditionWorkspace(root,engine){
     const canReverb=!!m&&name===targetAxis()&&editable();
     const canPosition=!!m&&(name==="source"||canReverb);
     specOperation.querySelector('[value="position"]').disabled=!canPosition;
-    specOperation.querySelector('[value="range"]').disabled=!canReverb;
+    specOperation.querySelector('[value="range"]').disabled=!(canReverb||(name==="source"&&!!sourceRange()));
     if(specOperation.selectedOptions[0]?.disabled)specOperation.value="measure";
     const local=!!m?.bounded&&m.frames>m.sampleRate*4;
-    $("[data-spectrogram-here]").hidden=!local;
-    if(!m){spectrogramWindow=null;spectrogram.update({reason:"この分析対象は現在の経路では取得不可"});return;}
+    if(!m){spectrogramWindow=null;spectrogram.setMarkers(null,null);spectrogram.update({reason:"この分析対象は現在の経路では取得不可"});$("[data-spectrogram-here]").hidden=true;return;}
+    const linked=name==="source"?sourceWave:name===targetAxis()?irWave:name===comparisonName()&&$(".comparison-wave").open?comparisonWave:null;
+    const viewport=linked?.viewport();
+    const sameView=viewport?.series===name&&viewport.seriesRevision===m.seriesRevision;
     const key=name+":"+m.seriesRevision;
-    if(!spectrogramWindow||spectrogramWindow.key!==key||recenter){
+    const frame=name==="source"?sourceFrame():name==="ir"?(state.applied?.spectral?.startFrame??state.applied?.irRange?.start??0):name==="wet"?(state.transport.wet?.frame??state.transport.position.frame):name==="dry"?state.transport.position.frame:null;
+    $("[data-spectrogram-here]").hidden=!local&&!sameView;
+    if(recenter&&sameView&&Number.isFinite(frame))linked.centerAtFrame(frame);
+    const actual=linked?.viewport();
+    // Keep a pointer gesture on the same analysis window until it commits.
+    if(sameView&&actual&&actual.end>actual.start&&!spectrogram.interacting)
+      spectrogramWindow={key,start:actual.start,end:actual.end};
+    else if(!spectrogramWindow||spectrogramWindow.key!==key||recenter){
       const length=local?Math.min(m.frames,Math.round(m.sampleRate*4)):m.frames;
-      const center=name==="source"?sourceFrame():name==="wet"&&state.transport.wet?Math.round(state.transport.wet.frame):Math.round(state.transport.position.frame);
+      const center=Math.round(frame??0);
       const start=local?Math.max(0,Math.min(m.frames-length,center-Math.floor(length/2))):0;
       spectrogramWindow={key,start,end:start+length};
     }
     const {start,end}=spectrogramWindow;
     const label=select.selectedOptions[0].textContent+(m.basis==="material-reference"?"（参照計算）":m.basis==="constructed-wet"?"（再生用合成素材）":"");
     spectrogram.update({series:m,origin:m.origin,start,end,label,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})});
+    const source=state.transport.source,wet=state.transport.wet;
+    const range=name==="source"&&source?{start:source.start,end:source.end}:name==="wet"&&wet?{start:wet.rangeStartFrame,end:wet.rangeEndFrame}:name==="ir"?state.applied?.irRange:null;
+    spectrogram.setMarkers(frame,range);
   }
-  $("[data-spectrogram-series]").onchange=()=>updateSpectrogram(true);
+  $("[data-spectrogram-series]").onchange=()=>updateSpectrogram();
   $("[data-spectrogram-here]").onclick=()=>updateSpectrogram(true);
-  $(".spectrogram").addEventListener("toggle",()=>{if($(".spectrogram").open)updateSpectrogram(true);});
+  $(".spectrogram").addEventListener("toggle",()=>{if($(".spectrogram").open)updateSpectrogram();});
   const spectrumCanvas=$("[data-spectrum]"),plot=createSpectrumPlot(spectrumCanvas,{topDb:0});
   function clearSpectrum(reason="分析窓未取得"){
     analysisResults=null;plot.paint();spectrumCanvas.dataset.analysis="unavailable";
@@ -266,6 +303,8 @@ export function mountAuditionWorkspace(root,engine){
     const caps=engine.capabilities(),limit=caps.rateLimit,sourceAxis=state.transport.source;
     const excitation=state.transport.excitation;
     action("excitation").hidden=!caps.excitation;
+    action("trigger-impulse").hidden=!caps.impulseTrigger;
+    action("trigger-impulse").disabled=!state.transport.running||!state.transport.excitation?.enabled;
     action("excitation").setAttribute("aria-pressed",String(excitation?.enabled===false));
     action("excitation").textContent=excitation?.enabled===false?"入力再開":"入力停止";
     const excitationStatus=$("[data-excitation-status]");
@@ -324,15 +363,21 @@ export function mountAuditionWorkspace(root,engine){
       const s=engine.getState(),t=s.applied?.timeline;
       if(t&&commonInput.value===entered)commonInput.value=frameSeconds(t.start+s.transport.position.frame,t.sampleRate);
     });};
-  const editSourceLoop=()=>{
-    const a=state.transport.source;if(!a)return;
-    void call(engine.transport.setLoop({domain:"source",sampleRate:a.sampleRate,
-      start:Math.round($("[data-source-start]").valueAsNumber*a.sampleRate),end:Math.round($("[data-source-end]").valueAsNumber*a.sampleRate),
-      boundary:$("[data-source-boundary]").value})).then(()=>render(engine.getState()));
-  };
+  $("[data-source-boundary]").onchange=e=>{const r=sourceRange();if(r)void commitSourceRange({...r,boundary:e.target.value});};
   $("[data-source-speed]").onchange=()=>void call(engine.transport.setSpeed($("[data-source-speed]").valueAsNumber)).then(()=>render(engine.getState()));
-  for(const name of ["boundary","start","end"])$("[data-source-"+name+"]").onchange=editSourceLoop;
-  const handlers={excitation:()=>engine.transport.setExcitation(!state.transport.excitation?.enabled),"source-unit":()=>engine.transport.setSpeed(1),play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
+  for(const [name,edge] of [["start","a"],["end","b"]])$("[data-source-"+name+"]").onchange=e=>{
+    const r=sourceRange(),v=e.target.valueAsNumber;
+    if(!r)return;
+    if(!Number.isFinite(v)){e.target.value=frameSeconds(r[name],r.sampleRate);return;}
+    void commitSourceRange(sourceEdge(edge,v*r.sampleRate,r));
+  };
+  for(const [name,edge] of [["start","a"],["end","b"]])action("source-"+name+"-here").onclick=()=>{
+    const r=sourceRange(),a=state.transport.source;if(r&&a)void commitSourceRange(sourceEdge(edge,a.frame,r));
+  };
+  action("source-full-range").onclick=()=>{
+    const r=sourceRange(),a=state.transport.source;if(r&&a)void commitSourceRange({...r,start:0,end:a.frames});
+  };
+  const handlers={"trigger-impulse":()=>engine.transport.triggerImpulse(),excitation:()=>engine.transport.setExcitation(!state.transport.excitation?.enabled),"source-unit":()=>engine.transport.setSpeed(1),play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
     bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),
     "full-range":()=>{const m=targetMaterial();return editTarget({range:{axis:targetAxis(),start:0,end:m.frames,sampleRate:m.sampleRate}});},
     reverse:()=>editTarget({rate:-Math.abs(lastRate())}),
@@ -417,7 +462,7 @@ export function mountAuditionWorkspace(root,engine){
     $(".legend").hidden=$("[data-analysis-target]").value==="output";
     if($("[data-analysis-target]").value==="output")observeOutput();else void analyze();
   };
-  let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;observeOutput();void analyze();}raf=requestAnimationFrame(frame);}
+  let last=0;function frame(now){if(dead)return;if(now-last>150){last=now;observeOutput();void analyze();if($(".spectrogram").open)updateSpectrogram();}raf=requestAnimationFrame(frame);}
   raf=requestAnimationFrame(frame);
   const unsubscribe=engine.subscribe(render);
   return {dispose(){dead=true;document.removeEventListener("visibilitychange",onVisibility);engine.analysis.releaseBranches();wheel.close();digitDraft=null;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};

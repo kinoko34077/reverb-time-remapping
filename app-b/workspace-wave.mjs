@@ -216,7 +216,12 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     const frame=e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail&&getViewOnly()?center:appliedFrame())+(e.key==="ArrowLeft"?-step:step);
     e.preventDefault();seek(frame);});
   const observer=new ResizeObserver(()=>{paint(true);refreshDetail(true);});observer.observe(root);
-  return {setSeries,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));refreshDetail(true);paint();},refresh(){
+  function viewport(){
+    if(!metadata||!editor)return null;
+    const span=editor.spanFrames;
+    return {series:seriesName,seriesRevision:revision,start:Math.max(0,Math.floor(center-span/2)),end:Math.min(metadata.frames,Math.ceil(center+span/2))};
+  }
+  return {setSeries,viewport,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));refreshDetail(true);paint();},refresh(){
     if(getViewOnly()||!canLiveScrub())cancelLive();
     const frame=appliedFrame();
     // Follow an applied head that leaves the viewport, not every progress

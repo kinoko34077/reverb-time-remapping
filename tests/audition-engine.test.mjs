@@ -6,7 +6,8 @@ import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 function harness({progressive=false,activate=async()=>{},timelineFor=()=>createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000})}={}){
   const routes=[],bundles=[],gates=[];
   const makeBundle=settings=>{
-    const bundle={timeline:timelineFor(settings),
+    const independentWet=["wet-buffer","wet-spectral"].includes(settings.strategy),integratedLive=settings.strategy==="integrated-live";
+    const bundle={timeline:timelineFor(settings),independentWet,integratedLive,
       source:{sampleRate:48000,frames:48000},ir:{sampleRate:48000,frames:4800},series:{ir:{pcm:{sampleRate:48000,channels:[Float32Array.from({length:4800},(_,i)=>.5*Math.sin(2*Math.PI*750*i/48000))]},domain:"ir",origin:0}},progressive,disposed:false,
       async createRoute(mix,notify,options){
         const player={options,state:{position:0,running:false},disposed:false,volume:mix.gain,
@@ -16,6 +17,21 @@ function harness({progressive=false,activate=async()=>{},timelineFor=()=>createC
           async pause(){this.state.running=false;notify(this.state);},
           async stop(){this.state={position:0,running:false};notify(this.state);},
           dispose(){this.disposed=true;this.state.running=false;}};
+        if(independentWet){
+          player.state.axes={wet:{frame:0,speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:bundle.timeline.length,loopStyle:"repeat"}};
+          player.configureAxis=async(axis,config)=>{
+            assert.equal(axis,"wet");
+            Object.assign(player.state.axes.wet,config);notify(player.state);
+          };
+        }
+        if(integratedLive){
+          player.state.integrated={rate:1,lastNonzero:1};
+          player.setIntegratedRate=async rate=>{
+            player.state.integrated.rate=rate;
+            if(rate!==0)player.state.integrated.lastNonzero=rate;
+            notify(player.state);
+          };
+        }
         routes.push(player);return player;
       },dispose(){this.disposed=true;}};
     bundles.push(bundle);return bundle;
@@ -160,6 +176,34 @@ test("ordinary target time intent keeps T2 placement and IR remapping distinct",
     assert.equal((await e.reverb.editTargetTime({direction:1,rate:1})).status,"rejected");
     assert.equal(e.getState().applied.revision,before);
   }finally{await e.dispose();}
+});
+
+test("ordinary Wet and T3 direction restores nonunit magnitude without changing strategy",async()=>{
+  for(const strategy of ["wet-buffer","wet-spectral","integrated-live"]){
+    const {engine:e,routes}=harness();
+    try{
+      await e.transport.play();
+      assert.equal((await e.reverb.setStrategy(strategy)).status,"accepted");
+      const wet=strategy!=="integrated-live",owner=routes.at(-1),count=routes.length;
+      const speed=()=>wet?owner.state.axes.wet.speed:owner.state.integrated.rate;
+      assert.equal(e.capabilities().ordinaryDirection,false);
+      for(const [patch,expected] of [[{rate:-.375},-.375],[{freeze:true},0],
+        [{direction:1},.375],[{direction:-1},-.375],[{freeze:true},0],[{freeze:false},-.375],[{rate:1},1]]){
+        assert.equal((await e.reverb.editTargetTime(patch)).status,"accepted",strategy);
+        assert.equal(speed(),expected,strategy);
+        assert.equal(e.getState().applied.materials.strategy,strategy);
+        assert.equal(routes.length,count,"ordinary axis edit must not rebuild the route");
+      }
+      if(wet){
+        // Requested normal does not make an applied Wet axis a T2 direction.
+        const switching=e.reverb.setStrategy("normal");
+        assert.equal(e.getState().requested.materials.strategy,"normal");
+        assert.equal(e.getState().applied.materials.strategy,strategy);
+        assert.equal(e.capabilities().ordinaryDirection,false);
+        assert.equal((await switching).status,"accepted");
+      }
+    }finally{await e.dispose();}
+  }
 });
 
 test("engine disposal mutes the output owner before blocked preparation finishes",async()=>{

@@ -511,11 +511,25 @@ export function mountAuditionWorkspace(root,engine){
     if($("[data-analysis-target]").value==="output")observeOutput();else void analyze();
   };
   // One display owner like ATF: ordinary progress must not rerender controls.
-  let lastSlow=0,lastMeter=0,renderKey=null;
-  function structuralKey(s){
-    const a=s.transport.source,w=s.transport.wet;
-    const axis=x=>x?[x.speed,x.repeat,x.start??x.rangeStartFrame,x.end??x.rangeEndFrame,x.boundary??x.loopStyle,x.lastNonzero]:null;
-    return JSON.stringify([s.requested,s.applied?.revision,s.applied?.seriesRevision,s.comparisonSlots,s.pending,s.error,s.transport.intent,s.transport.running,s.transport.output,s.transport.excitation,axis(a),axis(w),s.transport.integrated?.rate,s.transport.integrated?.lastNonzero,s.transport.integrated?.fault]);
+  let lastSlow=0,lastMeter=0,renderKey=null,lastTransportStructure=null;
+  // Compare only settings that change the controls, not the clock or
+  // integrated history counters that paintTransport draws every frame.
+  function transportStructure(t){
+    const a=t.source,w=t.wet,o=t.output,e=t.excitation,i=t.integrated;
+    const axis=x=>[!!x,x?.speed,x?.repeat,x?.start??x?.rangeStartFrame,x?.end??x?.rangeEndFrame,x?.boundary??x?.loopStyle,x?.lastNonzero];
+    return [t.intent,t.running,!!o,o?.playing,o?.route,o?.reason,o?.mediaAvailable,
+      !!e,e?.enabled,e?.diverged,e?.history,...axis(a),...axis(w),i?.rate,i?.lastNonzero,i?.fault];
+  }
+  function acceptState(next,structure=transportStructure(next.transport)){
+    state=next;lastTransportStructure=structure;
+    const key=JSON.stringify([next.requested,next.applied?.revision,next.applied?.seriesRevision,next.comparisonSlots,next.pending,next.error,structure]);
+    if(key!==renderKey){renderKey=key;render(next);}
+  }
+  function acceptProgress(transport){
+    const structure=transportStructure(transport);
+    const next={...state,transport};
+    if(lastTransportStructure&&structure.every((value,index)=>Object.is(value,lastTransportStructure[index]))){state=next;return;}
+    acceptState(next,structure);
   }
   function frame(now){
     if(dead)return;
@@ -529,10 +543,7 @@ export function mountAuditionWorkspace(root,engine){
     }
     raf=requestAnimationFrame(frame);
   }
-  const unsubscribe=engine.subscribe(next=>{
-    state=next;const key=structuralKey(next);
-    if(key!==renderKey){renderKey=key;render(next);}
-  });
+  const unsubscribe=engine.subscribe(acceptState,{onProgress:acceptProgress});
   raf=requestAnimationFrame(frame);
   return {dispose(){dead=true;document.removeEventListener("visibilitychange",onVisibility);engine.analysis.releaseBranches();wheel.close();digitDraft=null;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};
 }

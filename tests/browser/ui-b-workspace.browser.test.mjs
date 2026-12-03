@@ -27,6 +27,21 @@ test("B real entry preserves audio and state across detail, errors, A/B and narr
     await page.waitForFunction(()=>e.getState().applied.source.frames===384000);
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.position.frame>4096);
+    const clockWork=await page.evaluate(async()=>{
+      let serializations=0,prior=0,progress=0,redundant=0;
+      const original=JSON.stringify;
+      JSON.stringify=function(value,...rest){
+        if(Array.isArray(value)&&value[0]?.materials&&value[0]?.mix)serializations++;
+        return original.call(this,value,...rest);
+      };
+      const stop=e.subscribe(()=>{prior=serializations;},{onProgress:()=>{
+        progress++;if(serializations!==prior)redundant++;prior=serializations;
+      }});
+      try{await new Promise(resolve=>setTimeout(resolve,300));return {progress,redundant};}
+      finally{stop();JSON.stringify=original;}
+    });
+    assert.ok(clockWork.progress>0,JSON.stringify(clockWork));
+    assert.equal(clockWork.redundant,0,"ordinary clock events do not serialize full workspace settings");
     const before=await page.evaluate(()=>({revision:e.getState().applied.revision,frame:e.getState().transport.position.frame,mix:e.getState().applied.mix}));
     await page.click('[data-action="detail"]');assert.equal(await page.$eval(".experiment",el=>el.hidden),false);
     await page.click('[data-action="detail"]');assert.equal(await page.$eval(".experiment",el=>el.hidden),true);

@@ -236,7 +236,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         contribution:session.contribution??null,
         irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
           end:mode==="ir-spectral"?session.irSpectral.loopEndFrame:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
-        async createRoute(mix,onState){
+        async createRoute(mix,onState,{normalCalibrationFrame=0}={}){
           if(disposed)throw Error("session disposed");
           const solo=mix.bypass?"dry":mix.solo;
           if(independentWet&&mix.calibration!=="natural")throw Error("independent Wet time currently uses natural Mix");
@@ -244,7 +244,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
             {source:dryReader,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
               mode:"normal",ir:liveKernel,mix:mix.wet,solo,
               predelay:secondsToFrames(predelay,timeline.sampleRate)/timeline.sampleRate,wetCalibrationScale:1}:
-            await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration});
+            await session.select(mode,mix.wet,solo,{normalCalibration:mix.calibration,normalCalibrationFrame});
           if(alignedDry&&!independentWet)selected={...selected,source:alignedDry,sourceFrames:timeline.length,wetOutputFrames:timeline.length};
            // Actual current-input graph only; not signed or precomputed PCM.
            if(positiveIR&&mix.calibration==="natural"&&selected.source&&["normal","ir-window"].includes(selected.mode))
@@ -353,13 +353,24 @@ export async function measureSpectrogram(bundle,name,{start,end,columns=128,colu
 
 // Observe the existing post-protection L/R taps. This is an output-context
 // snapshot, not a source/IR/Wet material window or physical speaker capture.
+// Synchronous observation; only levels and the analyzer's independently
+// owned dB array escape. One bounded scratch pair serves all current taps.
+let tapScratch=null;
 function measureStereoTaps(taps,{spectrum=false}={}){
   if(!Array.isArray(taps)||taps.length!==2)return null;
   const sampleRate=taps[0].context.sampleRate,frames=taps[0].fftSize;
   if(taps.some(t=>t.context!==taps[0].context||t.fftSize!==frames))return null;
-  const channels=taps.map(t=>{const c=new Float32Array(frames);t.getFloatTimeDomainData(c);return c;});
-  if(channels.some(c=>c.some(v=>!Number.isFinite(v))))throw Error("nonfinite output measurement");
-  const levels=channels.map(c=>{let peak=0,sum=0;for(const v of c){peak=Math.max(peak,Math.abs(v));sum+=v*v;}return {peak,rms:Math.sqrt(sum/c.length)};});
+  if(tapScratch?.[0].length!==frames)tapScratch=[new Float32Array(frames),new Float32Array(frames)];
+  const channels=tapScratch;
+  const levels=channels.map((c,index)=>{
+    taps[index].getFloatTimeDomainData(c);
+    let peak=0,sum=0;
+    for(const v of c){
+      if(!Number.isFinite(v))throw Error("nonfinite output measurement");
+      peak=Math.max(peak,Math.abs(v));sum+=v*v;
+    }
+    return {peak,rms:Math.sqrt(sum/c.length)};
+  });
   return {sampleRate,frames,contextTime:taps[0].context.currentTime,levels,
     spectrum:spectrum?spectrumFor(sampleRate,frames).measure({channels,centerFrame:frames/2}):null};
 }

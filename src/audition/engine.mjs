@@ -30,7 +30,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   let sequence=0,revision=0,seriesRevision=0,generation=0,pending=null,pumping=null,controller=null;
   let intent="stopped",intentEpoch=0,error=null,operations=Promise.resolve();
   let playReady=false,playActivation=null;
-  const listeners=new Set(),slots=new Map(),pcmRevisions=new WeakMap();
+  const listeners=new Map(),slots=new Map(),pcmRevisions=new WeakMap();
   let pcmRevision=0;
   function describe(name){
     const m=describeSeries(active?.bundle,name),pcm=active?.bundle.series?.[name]?.pcm;
@@ -44,28 +44,45 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   const nextId=()=>++sequence;
   const unsupported=reason=>Promise.resolve(receipt(nextId(),"unsupported",reason));
   const rejected=reason=>Promise.resolve(receipt(nextId(),"rejected",reason));
-  function sourceAxis(owner=active){
-    const a=owner?.player.state.axes?.source,t=owner?.bundle.timeline,s=owner?.bundle.source;
+  function sourceAxis(owner=active,p=owner?.player.state){
+    const a=p?.axes?.source,t=owner?.bundle.timeline,s=owner?.bundle.source;
     if(!a||!t||!s)return null;
     const toSource=frame=>Math.max(0,Math.min(s.frames,Math.round(t.timeAtFrame(frame)*s.sampleRate)));
     return {domain:"source",sampleRate:s.sampleRate,frames:s.frames,frame:toSource(a.frame),speed:a.speed,repeat:a.repeat,
       start:toSource(a.rangeStartFrame),end:toSource(a.rangeEndFrame),boundary:a.repeat?a.loopStyle:"zero",returning:!!a.returning};
   }
-  function getState(){
-    const t=active?.bundle.timeline,p=active?.player.state;
+  function transportView(p=active?.player.state){
+    const t=active?.bundle.timeline;
+    return {intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(active,p),integrated:p?.integrated??null,
+      excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,
+      position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}};
+  }
+  function stateSnapshot(transport){
+    const t=active?.bundle.timeline;
     return Object.freeze({requested:{materials:settingsView(requested),mix:{...mix}},
       applied:active?{materials:settingsView(active.settings),mix:{...active.mix},revision,
         source:{...active.bundle.source},ir:{...active.bundle.ir},irRange:{...active.bundle.irRange},spectral:active.bundle.spectral?{...active.bundle.spectral}:null,contribution:active.bundle.contribution?{schedule:{...active.bundle.contribution.schedule},algorithm:active.bundle.contribution.algorithm,history:{...active.bundle.contribution.history},stats:{...active.bundle.contribution.stats}}:null,seriesRevision,
         timeline:{domain:"comparison",start:t.start,end:t.end,length:t.length,sampleRate:t.sampleRate}}:null,
-      transport:{intent,running:!!p?.running,output:backend.outputState?.()??null,source:sourceAxis(),integrated:p?.integrated??null,excitation:p?.excitation?{...p.excitation}:null,wet:p?.axes?.wet?{...p.axes.wet,lastNonzero:active.wetLastRate??1}:null,position:{domain:"comparison",frame:p?.position??0,sampleRate:t?.sampleRate??null}},
+      transport,
       comparisonSlots:{A:slots.has("A"),B:slots.has("B")},
       pending:[...(controller||pending?["preparation"]:[]),...(playActivation?["playback-permission"]:[])],error:error?{...error}:null});
   }
-  function publish(){
-    backend.updateOutput?.({intent,running:!!active?.player.state.running,pending:!!(controller||pending),title:active?descriptorView(active.settings.source).name:undefined});
-    const s=getState();for(const listener of [...listeners]){try{listener(s);}catch{}}
+  function getState(){return stateSnapshot(transportView());}
+  // The original full snapshot subscription remains the default. A view
+  // may consume transport-only progress while receiving every other event
+  // as a full snapshot. Material descriptors are not cloned on that path.
+  function publish(progress=false){
+    const p=active?.player.state;
+    backend.updateOutput?.({intent,running:!!p?.running,pending:!!(controller||pending),title:active?(active.settings.source.file?.name??active.settings.source.kind):undefined});
+    if(!listeners.size)return;
+    const entries=[...listeners],transport=transportView(p);
+    const s=!progress||entries.some(([,onProgress])=>!onProgress)?stateSnapshot(transport):null;
+    for(const [listener,onProgress] of entries){try{if(progress&&onProgress)onProgress(transport);else listener(s);}catch{}}
   }
-  function subscribe(listener){if(typeof listener!=="function")throw TypeError("listener required");listeners.add(listener);listener(getState());return ()=>listeners.delete(listener);}
+  function subscribe(listener,{onProgress}={}){
+    if(typeof listener!=="function"||onProgress!==undefined&&typeof onProgress!=="function")throw TypeError("listener required");
+    listeners.set(listener,onProgress);listener(getState());return ()=>listeners.delete(listener);
+  }
   function serialized(fn){
     const task=operations.then(fn);operations=task.catch(()=>{});return task;
   }
@@ -77,7 +94,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const id=nextId();if(closed)return Promise.resolve(receipt(id,"rejected","engine disposed"));
     ++generation;controller?.abort();
     if(pending)pending.resolve(receipt(pending.id,"superseded"));
-    const job={id,generation,settings:requested,mix:{...mix},wetRestore,sourceRestore};
+    // Compensation measures the passage selected when the operation was
+    // requested, not the position after asynchronous candidate preparation.
+    const calibrationTime=mix.calibration==="compensated"&&intent!=="stopped"&&
+      active&&sameMaterial(active.settings.source,requested.source)?
+      active.bundle.timeline.timeAtFrame(active.player.state.position):null;
+    const job={id,generation,settings:requested,mix:{...mix},wetRestore,sourceRestore,calibrationTime};
     const promise=new Promise(resolve=>{job.resolve=resolve;});
     pending=job;publish();pump();return promise;
   }
@@ -93,7 +115,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       if(old&&!old.bundle.progressive&&old.settings===job.settings)bundle=old.bundle;
       else{bundle=await backend.prepare(job.settings,{signal:job.signal,previous:old?.bundle});owned=true;}
       if(stale(job))return receipt(job.id,"superseded");
-      const candidate=await bundle.createRoute(job.mix,s=>{if(active?.player===player){if(s.error)error={scope:"transport",reason:s.error};publish();}});
+      const normalCalibrationFrame=job.calibrationTime===null?0:
+        bundle.timeline.clampFrame(bundle.timeline.frameAtTime(job.calibrationTime));
+      const candidate=await bundle.createRoute(job.mix,s=>{if(active?.player===player){if(s.error)error={scope:"transport",reason:s.error};publish(!s.error&&s.event?.type==="progress");}},
+        {normalCalibrationFrame});
       player=candidate;
       if(stale(job))return receipt(job.id,"superseded");
       return await serialized(async()=>{

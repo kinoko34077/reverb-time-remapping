@@ -1,7 +1,7 @@
 import {createProgressivePCMCache} from "../shared/atf/progressive-source-cache.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {validatePCM} from "./convolution.mjs";
-import {matchKernelSampleRate} from "./progressive-convolution.mjs";
+import {matchKernelSampleRate,splitPredelay} from "./progressive-convolution.mjs";
 
 const SOURCE_PRIORITY_BY_CACHE_RANK=Object.freeze({0:"background",2:"playback",3:"scrub"});
 
@@ -31,14 +31,7 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
   const matched={...resampled,channels:resampled.channels.map(channel=>
     amplitudeScale===1?channel:Float32Array.from(channel,sample=>sample*amplitudeScale))};
   const channels=Math.max(source.channelCount,matched.channels.length);
-  const exactDelay=predelaySeconds*source.sampleRate;
-  const delayFrames=Math.round(exactDelay);
-  // T2 integer placement is a coordinate translation, not extra PCM.
-  // Keep the existing fractional-delay DSP when the caller actually
-  // requests a noninteger value; tolerate only floating representation error.
-  const virtualDelay=Math.abs(exactDelay-delayFrames)<=Number.EPSILON*Math.max(1,exactDelay)*4?delayFrames:0;
-  const renderedDelayFrames=delayFrames-virtualDelay;
-  const renderedDelaySeconds=virtualDelay?0:predelaySeconds;
+  const {delayFrames,virtualDelay,renderedDelayFrames,renderedDelaySeconds}=splitPredelay(predelaySeconds,source.sampleRate);
   const outputFrames=source.sourceFrames+matched.channels[0].length-1+delayFrames;
   if(!Number.isSafeInteger(outputFrames)||outputFrames<source.sourceFrames)
     throw new RangeError("Wet参照の出力範囲が不正です");

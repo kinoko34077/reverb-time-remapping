@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import {createAuditionEngine} from "../src/audition/engine.mjs";
 import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 
-function harness({progressive=false,activate=async()=>{}}={}){
+function harness({progressive=false,activate=async()=>{},timelineFor=()=>createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000})}={}){
   const routes=[],bundles=[],gates=[];
   const makeBundle=settings=>{
-    const bundle={timeline:createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000}),
+    const bundle={timeline:timelineFor(settings),
       source:{sampleRate:48000,frames:48000},ir:{sampleRate:48000,frames:4800},series:{ir:{pcm:{sampleRate:48000,channels:[Float32Array.from({length:4800},(_,i)=>.5*Math.sin(2*Math.PI*750*i/48000))]},domain:"ir",origin:0}},progressive,disposed:false,
-      async createRoute(mix,notify){
-        const player={state:{position:0,running:false},disposed:false,volume:mix.gain,
+      async createRoute(mix,notify,options){
+        const player={options,state:{position:0,running:false},disposed:false,volume:mix.gain,
           emitProgress(frame,extra={}){this.state.position=frame;notify({event:{type:"progress"},...extra});},
           setVolume(v){this.volume=v;},setLiveMix(wet,solo){if(!progressive)return false;this.liveMix={wet,solo};return true;},async seek(frame){this.state.position=frame;notify(this.state);},
           async play(){this.state.running=true;notify(this.state);return true;},
@@ -197,6 +197,26 @@ test("settled identical settings do not prepare, replace or advance applied revi
     assert.equal(routes.length,2,"explicit retry still rebuilds the candidate");
     assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed");
     assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed","same failed request is not accepted as a no-op");
+  }finally{await e.dispose();}
+});
+
+test("normal compensation uses the requested physical passage across signed coordinates and rates",async()=>{
+  const {engine:e,routes}=harness({timelineFor:settings=>settings.strategy==="reverse"?
+    createComparisonTimeline({interval:{start:-4800,end:48000},sampleRate:48000}):
+    createComparisonTimeline({interval:{start:0,end:44100},sampleRate:44100})});
+  try{
+    await e.transport.play();await e.reverb.setStrategy("reverse");
+    await e.transport.pause();
+    await e.transport.seek({domain:"comparison",sampleRate:48000,frame:16800});
+    assert.equal((await e.mix.setCalibration("compensated")).status,"accepted");
+    assert.equal(routes.at(-1).options.normalCalibrationFrame,16800);
+    assert.equal((await e.reverb.setStrategy("normal")).status,"accepted");
+    assert.equal(routes.at(-1).options.normalCalibrationFrame,11025);
+    assert.equal((await e.materials.selectSource({kind:"sine"})).status,"accepted");
+    assert.equal(routes.at(-1).options.normalCalibrationFrame,0);
+    await e.transport.stop();
+    await e.mix.setWet(.4);
+    assert.equal(routes.at(-1).options.normalCalibrationFrame,0);
   }finally{await e.dispose();}
 });
 

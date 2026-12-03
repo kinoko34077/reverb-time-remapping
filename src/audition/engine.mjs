@@ -94,7 +94,12 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     const id=nextId();if(closed)return Promise.resolve(receipt(id,"rejected","engine disposed"));
     ++generation;controller?.abort();
     if(pending)pending.resolve(receipt(pending.id,"superseded"));
-    const job={id,generation,settings:requested,mix:{...mix},wetRestore,sourceRestore};
+    // Compensation measures the passage selected when the operation was
+    // requested, not the position after asynchronous candidate preparation.
+    const calibrationTime=mix.calibration==="compensated"&&intent!=="stopped"&&
+      active&&sameMaterial(active.settings.source,requested.source)?
+      active.bundle.timeline.timeAtFrame(active.player.state.position):null;
+    const job={id,generation,settings:requested,mix:{...mix},wetRestore,sourceRestore,calibrationTime};
     const promise=new Promise(resolve=>{job.resolve=resolve;});
     pending=job;publish();pump();return promise;
   }
@@ -110,7 +115,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       if(old&&!old.bundle.progressive&&old.settings===job.settings)bundle=old.bundle;
       else{bundle=await backend.prepare(job.settings,{signal:job.signal,previous:old?.bundle});owned=true;}
       if(stale(job))return receipt(job.id,"superseded");
-      const candidate=await bundle.createRoute(job.mix,s=>{if(active?.player===player){if(s.error)error={scope:"transport",reason:s.error};publish(!s.error&&s.event?.type==="progress");}});
+      const normalCalibrationFrame=job.calibrationTime===null?0:
+        bundle.timeline.clampFrame(bundle.timeline.frameAtTime(job.calibrationTime));
+      const candidate=await bundle.createRoute(job.mix,s=>{if(active?.player===player){if(s.error)error={scope:"transport",reason:s.error};publish(!s.error&&s.event?.type==="progress");}},
+        {normalCalibrationFrame});
       player=candidate;
       if(stale(job))return receipt(job.id,"superseded");
       return await serialized(async()=>{

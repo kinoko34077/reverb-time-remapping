@@ -19,6 +19,15 @@ export async function matchKernelSampleRate(ctx,kernel,{Context=globalThis.Offli
       Float32Array.from(rendered.getChannelData(index),sample=>sample*amplitudeScale))};
 }
 
+// Integer placement is a coordinate translation. Keep genuinely fractional
+// placement on the native delay path, including the existing rounding rule.
+export function splitPredelay(seconds,sampleRate){
+  const exact=seconds*sampleRate,delayFrames=Math.round(exact);
+  const virtualDelay=Math.abs(exact-delayFrames)<=Number.EPSILON*Math.max(1,exact)*4?delayFrames:0;
+  return {delayFrames,virtualDelay,renderedDelayFrames:delayFrames-virtualDelay,
+    renderedDelaySeconds:virtualDelay?0:seconds};
+}
+
 export async function renderConvolutionHistory(ctx,source,kernel,targetFrame,{predelaySeconds=0,
   Context=globalThis.OfflineAudioContext}={}){
   const ir=validatePCM(kernel);
@@ -29,7 +38,7 @@ export async function renderConvolutionHistory(ctx,source,kernel,targetFrame,{pr
      !Number.isFinite(predelaySeconds)||predelaySeconds<0||predelaySeconds>60||
      ir.sampleRate!==ctx.sampleRate)
     throw new RangeError("畳み込み履歴の素材・座標が不正です");
-  const delayFrames=Math.round(predelaySeconds*ctx.sampleRate);
+  const {delayFrames,virtualDelay,renderedDelayFrames,renderedDelaySeconds}=splitPredelay(predelaySeconds,ctx.sampleRate);
   const tailFrames=ir.channels[0].length-1+delayFrames;
   if(targetFrame===0||tailFrames===0)return null;
   // The entire IR tail plus predelay is measured on the processing clock.
@@ -50,20 +59,30 @@ export async function renderConvolutionHistory(ctx,source,kernel,targetFrame,{pr
     offset+=count;
   }
   const historyOutputFrames=Math.max(1,Math.round(historyFrames*ctx.sampleRate/source.sampleRate));
-  const renderFrames=historyOutputFrames+tailFrames;
+  const renderFrames=historyOutputFrames+ir.channels[0].length-1+renderedDelayFrames;
   if(!Number.isSafeInteger(renderFrames)||renderFrames<1||typeof Context!=="function")
     throw Error("畳み込み履歴を有限PCMへ再構成できません");
   const offline=new Context(Math.max(history.length,ir.channels.length),renderFrames,ctx.sampleRate);
   const input=offline.createBuffer(history.length,historyFrames,source.sampleRate);
   history.forEach((channel,index)=>input.copyToChannel(channel,index));
   const graph=createLiveConvolutionGraph(offline,{sourceChannels:history.length,ir,wet:1,
-    predelaySeconds});
+    predelaySeconds:renderedDelaySeconds});
   const inputNode=offline.createBufferSource();inputNode.buffer=input;
   inputNode.connect(graph.input);graph.output.connect(offline.destination);inputNode.start();
-  const rendered=await offline.startRendering();
-  const channels=Array.from({length:Math.max(history.length,ir.channels.length)},(_,index)=>
-    rendered.getChannelData(index).slice(historyOutputFrames,
-      historyOutputFrames+tailFrames));
-  if(!channels.every(channel=>channel.every(Number.isFinite)))throw RangeError("畳み込み履歴が有限PCMではありません");
-  return {startFrame:targetFrame,sampleRate:ctx.sampleRate,channels};
+  try{
+    const rendered=await offline.startRendering();
+    // The returned tail still includes the complete pending history. For
+    // integer delay, read the undelayed convolution at Hout-D; only the
+    // missing negative portion is zero. No future source input is used.
+    const offset=historyOutputFrames-virtualDelay;
+    const channels=Array.from({length:Math.max(history.length,ir.channels.length)},(_,index)=>{
+      const data=rendered.getChannelData(index);
+      if(offset>=0)return data.slice(offset,offset+tailFrames);
+      const tail=new Float32Array(tailFrames);
+      tail.set(data.subarray(0,tailFrames+offset),-offset);
+      return tail;
+    });
+    if(!channels.every(channel=>channel.length===tailFrames&&channel.every(Number.isFinite)))throw RangeError("畳み込み履歴が有限PCMではありません");
+    return {startFrame:targetFrame,sampleRate:ctx.sampleRate,channels};
+  }finally{graph.dispose();inputNode.disconnect();}
 }

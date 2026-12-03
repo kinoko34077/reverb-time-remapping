@@ -21,3 +21,5 @@
 
 
 旧 `ir-window-wave.browser.test.mjs` はB実入口へ移管。B端点・ドラッグ中適用revision不変・範囲幅を保つ移動は `b-v2-workspace`、A端点の静止pointer非漂移・再描画後のhit・通常wheelのIR参照操作・Ctrl+wheelの音響非変更・素材終端範囲は移管後の `ir-window-wave` が検証する。旧画面の窓start/length欄をwheelで移動する固有挙動はSPEC 11.1/11.2のBの参照時刻操作・独立範囲handleに置換し、同一DOM/数値欄の挙動を受入条件としない。共有ATFの端点交差・幅維持・境界試験は保持。旧app/コードと公開URLは変更しない。
+
+長尺MP3のB保証補強候補: `b-v2-workspace.browser.test.mjs` の既存3分ステレオfixtureで2秒正配置、末尾近傍の共通位置seek・原音固定、原音終了後のWet参照、実PCM窓の有限値とDryゼロ、独立Wet再生時計の進行・停止を検証する。旧 `three-minute-mp3.browser.test.mjs` の負配置・長尺波形操作・範囲/反復・独立方向等の未移管保証は維持し、旧試験は削除しない。音切れ・聴感・全長連続再生の受入とは別。

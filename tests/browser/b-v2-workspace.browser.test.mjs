@@ -331,6 +331,47 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
       basis:fixtureEngine.analysis.describe("wet").basis}));
     assert.equal(deferred.ready,"0");assert.match(deferred.status,/全体未計算/);
     assert.equal(deferred.basis,"constructed-wet");assert.ok(deferred.frames>3*60*40000);
+    // A long-file metadata check alone cannot establish end-to-end seeking
+    // or playback in the Wet-only interval. Retain the existing fixture and
+    // use ordinary B controls; positive placement makes that interval wide
+    // enough to measure independently of browser scheduling jitter.
+    await page.$eval("[data-placement]",e=>{e.value="2000";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>{const s=fixtureEngine.getState(),p=s.applied?.materials.placement;
+      return p&&p.frames/p.sampleRate===2&&!s.pending.length;},{timeout:30000});
+    const bounds=await page.evaluate(()=>{
+      const s=fixtureEngine.getState(),w=fixtureEngine.analysis.describe("wet");
+      return {sourceFrames:s.applied.source.frames,sourceRate:s.applied.source.sampleRate,
+        wetFrames:w.frames,wetRate:w.sampleRate,origin:w.origin};
+    });
+    assert.equal(bounds.origin,0);
+    const sourceEnd=bounds.sourceFrames/bounds.sourceRate;
+    assert.ok(bounds.wetFrames/bounds.wetRate>sourceEnd+1.9,JSON.stringify(bounds));
+    const tailTime=sourceEnd+.15,tailFrame=Math.round(tailTime*bounds.wetRate);
+    await page.$eval("[data-common-position]",(e,v)=>{e.value=String(v);e.dispatchEvent(new Event("change"));},sourceEnd-.2);
+    await page.waitForFunction(t=>{const s=fixtureEngine.getState();return Math.abs(s.transport.position.frame/s.applied.timeline.sampleRate-t)<.01;},{timeout:30000},sourceEnd-.2);
+    await page.$eval("[data-source-speed]",e=>{e.value="0";e.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().transport.source?.speed===0,{timeout:30000});
+    const fixed=await page.evaluate(()=>fixtureEngine.getState().transport.source.frame);
+    assert.ok(fixed>=bounds.sourceFrames-.22*bounds.sourceRate);
+    await page.$eval("[data-reference]",(e,v)=>{e.value=String(v);e.dispatchEvent(new Event("change"));},tailTime);
+    await page.waitForFunction(f=>Math.abs(fixtureEngine.getState().transport.wet?.frame-f)<2,{timeout:30000},tailFrame);
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.source.frame),fixed);
+    const tailPCM=await page.evaluate(async start=>{
+      const wet=await fixtureEngine.analysis.readWave({series:"wet",start,frames:2048});
+      const dry=await fixtureEngine.analysis.readWave({series:"dry",start,frames:2048});
+      return {wet:wet.status,dry:dry.status,wetChannels:wet.data?.channels.length,
+        wetFinite:wet.data?.channels.every(c=>c.length===2048&&c.every(Number.isFinite)),
+        dryZero:dry.data?.channels.every(c=>c.length===2048&&c.every(v=>v===0))};
+    },tailFrame);
+    assert.deepEqual(tailPCM,{wet:"accepted",dry:"accepted",wetChannels:2,wetFinite:true,dryZero:true});
+    await page.click('[data-action="play"]');
+    await page.waitForFunction(f=>{const s=fixtureEngine.getState();return s.transport.running&&s.transport.wet?.frame>f+2048;},{timeout:30000},tailFrame);
+    const tailPlayback=await page.evaluate(()=>{const s=fixtureEngine.getState();return {source:s.transport.source.frame,wet:s.transport.wet.frame,error:s.error};});
+    assert.equal(tailPlayback.source,fixed);
+    assert.ok(tailPlayback.wet>tailFrame&&tailPlayback.wet<bounds.wetFrames,JSON.stringify(tailPlayback));
+    assert.equal(tailPlayback.error,null);
+    await page.click('[data-action="stop"]');
+    await page.waitForFunction(()=>!fixtureEngine.getState().transport.running&&fixtureEngine.getState().transport.position.frame===0,{timeout:30000});
     assert.ok(!requests.some(p=>/^\/(app|app-a|prototype)\//.test(p)),JSON.stringify(requests));
     assert.deepEqual(errors,[]);await page.evaluate(()=>fixtureDispose());
   }finally{await cleanupTestProcesses(browser,[server]);}

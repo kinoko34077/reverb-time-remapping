@@ -434,6 +434,26 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(target==="ir")return isWetStrategy(requested.strategy)||["integrated-reference","integrated-live"].includes(requested.strategy)?setStrategy(requested.irReturnStrategy??"normal"):Promise.resolve(receipt(nextId(),"accepted"));
     return unsupported("target pending");
   }
+  // The UI submits ordinary time intent; only the engine selects its
+  // acoustic target and distinguishes T2 placement from time remapping.
+  function ordinaryDirection(){
+    return !isWetStrategy(active?.settings.strategy)&&["normal","reverse"].includes(requested.strategy);
+  }
+  function editTargetTime(patch){
+    if(!patch||typeof patch!=="object"||Array.isArray(patch)||!Object.keys(patch).length)
+      return rejected("invalid reverb time edit");
+    const wet=isWetStrategy(active?.settings.strategy),ordinary=ordinaryDirection();
+    if(Object.hasOwn(patch,"direction")){
+      const direction=patch.direction;
+      if(Object.keys(patch).length!==1||![1,-1].includes(direction))return rejected("invalid reverb direction");
+      const last=ordinary?1:(active?.player.state.integrated?.lastNonzero??
+        (wet?(active.wetLastRate??1):requested.strategy==="ir-spectral"?requested.spectral.lastNonzero:1));
+      patch={rate:direction*Math.abs(last)};
+    }
+    if(ordinary&&Object.keys(patch).length===1&&Object.hasOwn(patch,"rate")&&[1,-1].includes(patch.rate))
+      return setStrategy(patch.rate<0?"reverse":"normal");
+    return wet?editWet(patch):editIR(patch);
+  }
   function editWet(patch){
     const owner=active,axis=owner?.player.state.axes?.wet,t=owner?.bundle.timeline;
     if(!owner?.bundle.independentWet||!axis||owner.settings!==requested||!t)return unsupported("independent Wet target unavailable");
@@ -591,7 +611,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
     sourceSpeed:sourceTimeAvailable(),excitation:!!active?.player.state.excitation,impulseTrigger:canTriggerImpulse(),sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
     integrated:!!active?.bundle.integratedLive&&active.settings===requested,integratedAvailable:!!active&&!active.bundle.progressive&&requested.placement.frames===0&&mix.calibration==="natural",integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference","integrated-live"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
-    ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
+    ordinaryDirection:ordinaryDirection(),ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"
   });}
@@ -654,7 +674,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,seekCommon:p=>seek(p,{linked:true}),
       setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
       setExcitation,triggerImpulse}),
-    reverb:Object.freeze({setTarget,setStrategy,editWet,scrubWet,
+    reverb:Object.freeze({setTarget,setStrategy,editTargetTime,editWet,scrubWet,
       setContributionReference,
       setPlacement:p=>requested.strategy==="integrated-live"&&p?.frames!==0?unsupported("T3 live placement requires zero"):Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
       editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?(requested.strategy==="integrated-live"?editIR({freeze:on}):setRate(on?0:requested.spectral.lastNonzero)):rejected("invalid freeze state"),

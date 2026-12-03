@@ -129,6 +129,39 @@ test("ordinary IR controls choose the necessary finite strategy atomically",asyn
   }finally{await e.dispose();}
 });
 
+test("ordinary target time intent keeps T2 placement and IR remapping distinct",async()=>{
+  const {engine:e}=harness();
+  try{
+    await e.transport.play();
+    assert.equal(e.capabilities().ordinaryDirection,true);
+    assert.equal((await e.reverb.editTargetTime({direction:-1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"reverse");
+    assert.equal((await e.reverb.editIR({rate:1})).status,"unsupported");
+    assert.equal((await e.reverb.editTargetTime({rate:1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"normal");
+    assert.equal((await e.reverb.editTargetTime({rate:-1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"reverse");
+    assert.equal((await e.reverb.editTargetTime({direction:1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"normal");
+    assert.equal((await e.reverb.editTargetTime({rate:-.5})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"ir-spectral");
+    assert.equal(e.capabilities().ordinaryDirection,false);
+    assert.equal((await e.reverb.editTargetTime({freeze:true})).status,"accepted");
+    assert.equal(e.getState().applied.materials.spectral.rate,0);
+    assert.equal((await e.reverb.editTargetTime({direction:1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.spectral.rate,.5);
+    assert.equal((await e.reverb.editTargetTime({direction:-1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.spectral.rate,-.5);
+    assert.equal((await e.reverb.editTargetTime({rate:1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"ir-spectral");
+    assert.equal(e.getState().applied.materials.spectral.rate,1);
+    const before=e.getState().applied.revision;
+    assert.equal((await e.reverb.editTargetTime({direction:0})).status,"rejected");
+    assert.equal((await e.reverb.editTargetTime({direction:1,rate:1})).status,"rejected");
+    assert.equal(e.getState().applied.revision,before);
+  }finally{await e.dispose();}
+});
+
 test("engine disposal mutes the output owner before blocked preparation finishes",async()=>{
   const {engine:e,gates,outputIntents}=harness();
   await e.transport.play();

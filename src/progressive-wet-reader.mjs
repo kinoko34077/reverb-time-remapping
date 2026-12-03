@@ -1,17 +1,9 @@
 import {createProgressivePCMCache} from "../shared/atf/progressive-source-cache.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {validatePCM} from "./convolution.mjs";
-import {matchKernelSampleRate,splitPredelay} from "./progressive-convolution.mjs";
+import {matchKernelSampleRate,splitPredelay,readConvolutionInput,throwIfAborted} from "./progressive-convolution.mjs";
 
 const SOURCE_PRIORITY_BY_CACHE_RANK=Object.freeze({0:"background",2:"playback",3:"scrub"});
-
-function throwIfAborted(signal){
-  if(signal?.aborted){
-    const error=Error("PCM window decode aborted");
-    error.name="AbortError";
-    throw error;
-  }
-}
 
 // Wet PCM is rendered only for requested source-time windows. The shared ATF
 // cache bounds resident output PCM; the input remains the original bounded reader.
@@ -42,26 +34,16 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
     const inputStart=Math.max(0,start-delayFrames-(matched.channels[0].length-1));
     const inputEnd=Math.min(source.sourceFrames,start+length-delayFrames);
     if(inputEnd<=inputStart)return result;
-    const inputChannels=Array.from({length:source.channelCount},()=>new Float32Array(inputEnd-inputStart));
-    const maxSourceRead=source.maxReadFrames??windowFrames*4;
-    for(let offset=0;offset<inputEnd-inputStart;){
-      const count=Math.min(maxSourceRead,inputEnd-inputStart-offset);
-      // Keep the original Source cache's scheduling contract. Wet playback is
-      // a playback read; only an actual Wet scrub should preempt playback.
-      const sourcePriority=SOURCE_PRIORITY_BY_CACHE_RANK[priority]??"background";
-      const read=await source.read(inputStart+offset,count,{priority:sourcePriority});
-      if(read?.startFrame!==inputStart+offset||read.channels?.length!==source.channelCount||
-         !read.channels.every(channel=>channel instanceof Float32Array&&channel.length===count))
-        throw Error("Wet参照のSource PCM範囲が不正です");
-      read.channels.forEach((channel,index)=>inputChannels[index].set(channel,offset));
-      offset+=count;
-    }
-    throwIfAborted(abortSignal);
-    const renderFrames=inputChannels[0].length+matched.channels[0].length-1+renderedDelayFrames;
+    const inputFrames=inputEnd-inputStart;
+    const renderFrames=inputFrames+matched.channels[0].length-1+renderedDelayFrames;
     if(!Number.isSafeInteger(renderFrames)||renderFrames<1)throw RangeError("Wet参照の計算範囲が不正です");
     const offline=new Context(channels,renderFrames,source.sampleRate);
-    const input=offline.createBuffer(source.channelCount,inputChannels[0].length,source.sampleRate);
-    inputChannels.forEach((channel,index)=>input.copyToChannel(channel,index));
+    // Keep Source cache priority unchanged. Only a real Wet scrub may
+    // preempt playback; cancellation does not dispose a borrowed Source.
+    const input=await readConvolutionInput(offline,source,inputStart,inputFrames,{
+      blockLimit:source.maxReadFrames??windowFrames*4,priority:SOURCE_PRIORITY_BY_CACHE_RANK[priority]??"background",
+      signal:abortSignal,errorMessage:"Wet参照のSource PCM範囲が不正です"});
+    throwIfAborted(abortSignal);
     const graph=createLiveConvolutionGraph(offline,{sourceChannels:source.channelCount,ir:matched,
       wet:1,solo:"wet",predelaySeconds:renderedDelaySeconds});
     const node=offline.createBufferSource();node.buffer=input;node.connect(graph.input);graph.output.connect(offline.destination);node.start();

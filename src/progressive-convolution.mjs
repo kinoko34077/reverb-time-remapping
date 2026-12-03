@@ -28,6 +28,34 @@ export function splitPredelay(seconds,sampleRate){
     renderedDelaySeconds:virtualDelay?0:seconds};
 }
 
+export function throwIfAborted(signal){
+  if(signal?.aborted){
+    const error=Error("PCM window decode aborted");
+    error.name="AbortError";
+    throw error;
+  }
+}
+
+// Both bounded offline convolution routes already own a native input
+// AudioBuffer. Fill it from the existing Source reader without a second
+// whole-input Float32Array per channel. No graph is connected before success.
+export async function readConvolutionInput(offline,source,start,frames,{blockLimit,priority,signal,errorMessage}){
+  if(!Number.isSafeInteger(blockLimit)||blockLimit<1)throw RangeError(errorMessage);
+  throwIfAborted(signal);
+  const input=offline.createBuffer(source.channelCount,frames,source.sampleRate);
+  for(let offset=0;offset<frames;){
+    const count=Math.min(blockLimit,frames-offset);
+    const range=await source.read(start+offset,count,{priority});
+    throwIfAborted(signal);
+    if(range?.startFrame!==start+offset||range.channels?.length!==source.channelCount||
+       !range.channels.every(channel=>channel instanceof Float32Array&&channel.length===count))
+      throw Error(errorMessage);
+    range.channels.forEach((channel,index)=>input.copyToChannel(channel,index,offset));
+    offset+=count;
+  }
+  return input;
+}
+
 export async function renderConvolutionHistory(ctx,source,kernel,targetFrame,{predelaySeconds=0,
   Context=globalThis.OfflineAudioContext}={}){
   const ir=validatePCM(kernel);
@@ -47,25 +75,15 @@ export async function renderConvolutionHistory(ctx,source,kernel,targetFrame,{pr
   const historyFrames=Math.min(targetFrame,Math.ceil(tailFrames*source.sampleRate/ctx.sampleRate));
   if(historyFrames<1)return null;
   const startFrame=targetFrame-historyFrames;
-  const history=Array.from({length:source.channelCount},()=>new Float32Array(historyFrames));
-  const blockLimit=Math.max(1,source.maxReadFrames??source.windowFrames??65_536);
-  for(let offset=0;offset<historyFrames;){
-    const count=Math.min(blockLimit,historyFrames-offset);
-    const range=await source.read(startFrame+offset,count,{priority:"playback"});
-    if(range?.startFrame!==startFrame+offset||range.channels?.length!==history.length||
-       !range.channels.every(channel=>channel instanceof Float32Array&&channel.length===count))
-      throw Error("逐次音源readerが畳み込み履歴を返しませんでした");
-    range.channels.forEach((channel,index)=>history[index].set(channel,offset));
-    offset+=count;
-  }
   const historyOutputFrames=Math.max(1,Math.round(historyFrames*ctx.sampleRate/source.sampleRate));
   const renderFrames=historyOutputFrames+ir.channels[0].length-1+renderedDelayFrames;
   if(!Number.isSafeInteger(renderFrames)||renderFrames<1||typeof Context!=="function")
     throw Error("畳み込み履歴を有限PCMへ再構成できません");
-  const offline=new Context(Math.max(history.length,ir.channels.length),renderFrames,ctx.sampleRate);
-  const input=offline.createBuffer(history.length,historyFrames,source.sampleRate);
-  history.forEach((channel,index)=>input.copyToChannel(channel,index));
-  const graph=createLiveConvolutionGraph(offline,{sourceChannels:history.length,ir,wet:1,
+  const offline=new Context(Math.max(source.channelCount,ir.channels.length),renderFrames,ctx.sampleRate);
+  const input=await readConvolutionInput(offline,source,startFrame,historyFrames,{
+    blockLimit:Math.max(1,source.maxReadFrames??source.windowFrames??65_536),priority:"playback",
+    errorMessage:"逐次音源readerが畳み込み履歴を返しませんでした"});
+  const graph=createLiveConvolutionGraph(offline,{sourceChannels:source.channelCount,ir,wet:1,
     predelaySeconds:renderedDelaySeconds});
   const inputNode=offline.createBufferSource();inputNode.buffer=input;
   inputNode.connect(graph.input);graph.output.connect(offline.destination);inputNode.start();
@@ -75,7 +93,7 @@ export async function renderConvolutionHistory(ctx,source,kernel,targetFrame,{pr
     // integer delay, read the undelayed convolution at Hout-D; only the
     // missing negative portion is zero. No future source input is used.
     const offset=historyOutputFrames-virtualDelay;
-    const channels=Array.from({length:Math.max(history.length,ir.channels.length)},(_,index)=>{
+    const channels=Array.from({length:Math.max(source.channelCount,ir.channels.length)},(_,index)=>{
       const data=rendered.getChannelData(index);
       if(offset>=0)return data.slice(offset,offset+tailFrames);
       const tail=new Float32Array(tailFrames);

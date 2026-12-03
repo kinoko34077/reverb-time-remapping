@@ -64,16 +64,14 @@ export function mountAuditionWorkspace(root,engine){
   const targetAxis=()=>wetMode()?"wet":"ir";
   const targetMaterial=()=>wetMode()?engine.analysis.describe("wet"):state.applied?.ir;
   const editable=()=>engine.capabilities().ordinaryWet||engine.capabilities().ordinaryIR;
-  const normalDirection=()=>!wetMode()&&["normal","reverse"].includes(state.requested.materials.strategy);
   const reversedIR=()=>state.requested.materials.strategy==="reverse";
   const rate=()=>state.transport.integrated?.rate??(wetMode()?state.transport.wet?.speed??1:reversedIR()?-1:state.requested.materials.strategy==="ir-spectral"?state.requested.materials.spectral.rate:1);
-  const lastRate=()=>state.transport.integrated?.lastNonzero??(wetMode()?state.transport.wet?.lastNonzero??1:state.requested.materials.strategy==="ir-spectral"?state.requested.materials.spectral.lastNonzero:1);
   const currentRange=()=>{
     const a=state.applied,w=state.transport.wet;if(!a||!editable())return null;
     if(wetMode())return rangeDraft??(w?{axis:"wet",start:w.rangeStartFrame,end:w.rangeEndFrame,sampleRate:a.timeline.sampleRate}:null);
     return rangeDraft??(["ir-window","ir-spectral"].includes(a.materials.strategy)?a.irRange:{axis:"ir",start:0,end:a.ir.frames,sampleRate:a.ir.sampleRate});
   };
-  const editTarget=patch=>wetMode()?engine.reverb.editWet(patch):engine.reverb.editIR(patch);
+  const editTarget=engine.reverb.editTargetTime;
   const applyEdit=patch=>call(editTarget(patch));
   const sourceFrame=()=>{const p=state.transport.position,t=state.applied?.timeline,s=state.applied?.source;
     return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
@@ -356,10 +354,10 @@ export function mountAuditionWorkspace(root,engine){
     excitationStatus.textContent=excitation?.history==="retained-contributions"?"入力停止 · 実寄与履歴を保持":excitation?.history==="reset-after-discontinuity"?"実履歴未保持のため残響を再初期化（推定復元なし）":"入力停止後の実残響は進行 · シーク/再開時の履歴保持は未対応";
     paintSourceFields(caps);
     action("full-range").disabled=!editable();action("freeze").disabled=!editable()&&!caps.integrated;
-    for(const name of ["reverse","forward","unit-rate"])action(name).disabled=!editable()&&!normalDirection()&&!caps.integrated;
-    action("reverse").setAttribute("aria-label",normalDirection()?"逆残響（原音方向維持）":"参照逆行");
-    action("forward").setAttribute("aria-label",normalDirection()?"通常残響":"参照順行");
-    action("reverse").setAttribute("aria-pressed",String(normalDirection()&&reversedIR()));
+    for(const name of ["reverse","forward","unit-rate"])action(name).disabled=!editable()&&!caps.ordinaryDirection&&!caps.integrated;
+    action("reverse").setAttribute("aria-label",caps.ordinaryDirection?"逆残響（原音方向維持）":"参照逆行");
+    action("forward").setAttribute("aria-label",caps.ordinaryDirection?"通常残響":"参照順行");
+    action("reverse").setAttribute("aria-pressed",String(caps.ordinaryDirection&&reversedIR()));
     for(const name of ["rate","boundary","reference"])$("[data-"+name+"]").disabled=!editable()&&!(caps.integrated&&name==="rate");
     for(const el of root.querySelectorAll("[data-digit-for]"))el.disabled=(!editable()&&!(caps.integrated&&el.dataset.digitFor==="rate"))||(["start","end"].includes(el.dataset.digitFor)&&!currentRange());
     const target=$("[data-reverb-target]"),wetRequested=["wet-buffer","wet-spectral"].includes(s.strategy);
@@ -425,10 +423,10 @@ export function mountAuditionWorkspace(root,engine){
   const handlers={"trigger-impulse":()=>engine.transport.triggerImpulse(),excitation:()=>engine.transport.setExcitation(!state.transport.excitation?.enabled),"source-unit":()=>engine.transport.setSpeed(1),play:()=>engine.transport.play(),pause:()=>engine.transport.pause(),stop:()=>engine.transport.stop(),
     bypass:()=>engine.mix.setBypass(!state.requested.mix.bypass),
     "full-range":()=>{const m=targetMaterial();return editTarget({range:{axis:targetAxis(),start:0,end:m.frames,sampleRate:m.sampleRate}});},
-    reverse:()=>normalDirection()?engine.reverb.setStrategy("reverse"):editTarget({rate:-Math.abs(lastRate())}),
-    forward:()=>normalDirection()?engine.reverb.setStrategy("normal"):editTarget({rate:Math.abs(lastRate())}),
+    reverse:()=>editTarget({direction:-1}),
+    forward:()=>editTarget({direction:1}),
     freeze:()=>editTarget({freeze:rate()!==0}),
-    "unit-rate":()=>normalDirection()?engine.reverb.setStrategy("normal"):editTarget({rate:1}),
+    "unit-rate":()=>editTarget({rate:1}),
     retry:()=>engine.retry(),"cancel-preparation":()=>engine.cancel("preparation"),"save-a":()=>engine.compare.save("A"),"save-b":()=>engine.compare.save("B"),
     "recall-a":()=>engine.compare.recall("A"),"recall-b":()=>engine.compare.recall("B")};
   for(const [name,fn] of Object.entries(handlers))action(name).onclick=()=>{void call(fn());};
@@ -465,7 +463,7 @@ export function mountAuditionWorkspace(root,engine){
   $("[data-strategy]").onchange=e=>call(engine.reverb.setStrategy(e.target.value));
   $("[data-reverb-target]").onchange=e=>call(engine.reverb.setTarget(e.target.value));
   $("[data-rate]").onchange=e=>{const v=e.target.valueAsNumber;if(!Number.isFinite(v)){e.target.value=String(rate());return;}
-    if(normalDirection()&&(v===1||v===-1))void call(engine.reverb.setStrategy(v<0?"reverse":"normal"));else applyEdit({rate:v});};
+    applyEdit({rate:v});};
   $("[data-boundary]").onchange=e=>applyEdit({boundary:e.target.value});
   $("[data-reference]").onchange=e=>{const sr=targetMaterial()?.sampleRate;if(sr)applyEdit({reference:{axis:targetAxis(),sampleRate:sr,frame:Math.round(Number(e.target.value)*sr)}});};
   $("[data-placement]").onchange=e=>{const rate=state.applied?.ir.sampleRate??48000;call(engine.reverb.setPlacement({frames:Math.round(Number(e.target.value)*rate/1000),sampleRate:rate}));};

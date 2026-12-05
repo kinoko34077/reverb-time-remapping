@@ -1,4 +1,5 @@
 {
+  "publicBaseUrl": "https://kinoko34077.github.io/reverb-time-remapping/app-b/",
   "apps": [
     {
       "entry": "index.html",

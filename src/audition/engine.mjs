@@ -213,7 +213,13 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         // Commit only with the accepted candidate; a failed or superseded
         // preparation must never erase the old axis or its parked settings.
         parkedWet=bundle.independentWet?null:retainedWet;
-        parkedSource=targetSource?null:retainedSource;
+        // Unlike an absent Wet reference, the common Source passage can
+        // still advance on a non-independent route. Retain a fixed anchor,
+        // but never rewind a moving source to its pre-switch cursor.
+        parkedSource=targetSource||!retainedSource?null:{
+          ...retainedSource,config:{...retainedSource.config,
+            frame:retainedSource.config.speed===0?retainedSource.config.frame:undefined}
+        };
         active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain},wetLastRate:restore?.lastNonzero??1};
         // A/B stores settings for the accepted material pair, not a file
         // library. An incompatible slot cannot be recalled by this API.

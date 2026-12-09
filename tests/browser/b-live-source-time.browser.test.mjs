@@ -111,9 +111,18 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     const parked=await page.evaluate(()=>e.getState().transport.source);
     assert.equal(await page.evaluate(async()=>(await e.reverb.setStrategy("reverse")).status),"accepted");
     assert.equal(await page.evaluate(()=>e.getState().transport.source),null);
+    await seekSeconds(.55);
     assert.equal(await page.evaluate(async()=>(await e.reverb.setStrategy("normal")).status),"accepted");
     const restored=await page.evaluate(()=>e.getState().transport.source);
     for(const key of ["speed","start","end","boundary"])assert.equal(restored[key],parked[key],key);
+    assert.equal(restored.frame,26400,"moving source must return at the current passage");
+    await set("[data-source-speed]",0);
+    await page.waitForFunction(()=>e.getState().transport.source.speed===0);
+    const fixedAnchor=await page.evaluate(()=>e.getState().transport.source.frame);
+    assert.equal(await page.evaluate(async()=>(await e.reverb.setStrategy("reverse")).status),"accepted");
+    await seekSeconds(.3);
+    assert.equal(await page.evaluate(async()=>(await e.reverb.setStrategy("normal")).status),"accepted");
+    assert.equal(await page.evaluate(()=>e.getState().transport.source.frame),fixedAnchor,"frozen source must retain its fixed anchor");
     // Use the same actual ATF detail-canvas motion as the Wet acceptance.
     await set("[data-source-speed]",1);
     await page.waitForFunction(()=>e.getState().transport.source.speed===1);

@@ -471,3 +471,23 @@ test("same-source candidate preparation leaves applied source controls and gestu
     assert.equal(e.getState().transport.source.speed,1);
   }finally{await e.dispose();}
 });
+
+
+test("returning to the source axis uses current passage for moving sources and preserves a fixed anchor",async()=>{
+  const {engine:e,routes}=harness({sourceAxes:true,timelineFor:settings=>createComparisonTimeline({interval:{start:settings.strategy==="reverse"?-4800:0,end:48000},sampleRate:48000})});
+  try{
+    await e.transport.play();await e.transport.setSpeed(-.5);
+    routes.at(-1).state.axes.source.frame=1000;
+    await e.reverb.setStrategy("reverse");
+    await e.transport.seek({domain:"comparison",sampleRate:48000,frame:6800});
+    await e.reverb.setStrategy("normal");
+    assert.equal(e.getState().transport.source.frame,2000,"moving source follows current physical passage");
+    assert.equal(e.getState().transport.source.speed,-.5);
+    await e.transport.setSpeed(0);
+    await e.reverb.setStrategy("reverse");
+    await e.transport.seek({domain:"comparison",sampleRate:48000,frame:9800});
+    await e.reverb.setStrategy("normal");
+    assert.equal(e.getState().transport.source.frame,2000,"fixed source retains its anchor");
+    assert.equal(e.getState().transport.source.speed,0);
+  }finally{await e.dispose();}
+});

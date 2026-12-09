@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createAuditionEngine} from "../src/audition/engine.mjs";
 import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 
-function harness({progressive=false,activate=async()=>{},timelineFor=()=>createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000})}={}){
+function harness({sourceAxes=false,progressive=false,activate=async()=>{},timelineFor=()=>createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000})}={}){
   const routes=[],bundles=[],gates=[];
   const makeBundle=settings=>{
     const independentWet=["wet-buffer","wet-spectral"].includes(settings.strategy),integratedLive=settings.strategy==="integrated-live";
@@ -23,6 +23,18 @@ function harness({progressive=false,activate=async()=>{},timelineFor=()=>createC
             assert.equal(axis,"wet");
             Object.assign(player.state.axes.wet,config);notify(player.state);
           };
+        }
+        if(sourceAxes){
+          bundle.series.source={pcm:{sampleRate:48000,channels:[new Float32Array(48000)]},domain:"source",origin:0};
+          if(independentWet)bundle.series.wet={pcm:{sampleRate:48000,channels:[new Float32Array(bundle.timeline.length)]},domain:"comparison",origin:bundle.timeline.start};
+          if(settings.strategy==="normal"||independentWet){
+            player.state.axes??={};
+            player.state.axes.source={frame:0,speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:bundle.timeline.length,loopStyle:"repeat",returning:false};
+            player.configureAxis=async(axis,config)=>{Object.assign(player.state.axes[axis],config);notify(player.state);};
+            player.gestures=[];
+            player.beginWaveGesture=name=>player.gestures.push([name,"begin"]);
+            player.waveScrub=async(name,frame,speed,phase)=>{player.gestures.push([name,phase,frame,speed]);};
+          }
         }
         if(integratedLive){
           player.state.integrated={rate:1,lastNonzero:1};
@@ -390,4 +402,47 @@ test("transport progress subscription avoids full material snapshots without cha
     await e.compare.save("B");assert.equal(view.at(-1).comparisonSlots.B,true);
     assert.equal(e.getState().transport.position.frame,1600);
   }finally{stopFull();stopView();await e.dispose();}
+});
+
+
+test("source settings survive absent-axis routes and failed candidates, then reset on accepted source change",async()=>{
+  const {engine:e}=harness({sourceAxes:true,timelineFor:settings=>createComparisonTimeline({interval:{start:settings.strategy==="reverse"?-4800:0,end:48000},sampleRate:48000})});
+  try{
+    await e.transport.play();
+    await e.transport.setLoop({domain:"source",sampleRate:48000,start:500,end:4000,boundary:"pingpong"});
+    await e.transport.setSpeed(-.5);
+    await e.reverb.setStrategy("reverse");
+    assert.equal(e.getState().transport.source,null);
+    assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed");
+    e.cancel();
+    assert.equal((await e.reverb.setStrategy("normal")).status,"accepted");
+    const restored=e.getState().transport.source;
+    assert.equal(restored.speed,-.5);assert.equal(restored.boundary,"pingpong");
+    assert.equal(restored.start,500);assert.equal(restored.end,4000);
+    await e.reverb.setStrategy("reverse");await e.transport.stop();
+    await e.reverb.setStrategy("normal");
+    assert.equal(e.getState().transport.source.speed,-.5);
+    await e.materials.selectSource({kind:"sine"});
+    assert.equal(e.getState().transport.source.speed,1);
+    assert.equal(e.getState().transport.source.boundary,"zero");
+  }finally{await e.dispose();}
+});
+
+test("one axis gesture queue coalesces movement, fences stale coordinates, and transfers ownership",async()=>{
+  const {engine:e,routes}=harness({sourceAxes:true,timelineFor:()=>createComparisonTimeline({interval:{start:-4800,end:48000},sampleRate:48000})});
+  try{
+    await e.transport.play();await e.reverb.setTarget("wet");
+    const source=e.analysis.describe("source"),wet=e.analysis.describe("wet"),player=routes.at(-1);
+    const a={gesture:1,sampleRate:source.sampleRate,seriesRevision:source.seriesRevision,frame:100,speed:-.5,phase:"move"};
+    assert.equal((await e.transport.scrubSource({...a,seriesRevision:-1})).status,"rejected");
+    const first=e.transport.scrubSource(a),middle=e.transport.scrubSource({...a,frame:200}),last=e.transport.scrubSource({...a,frame:300,phase:"release"});
+    assert.equal((await first).status,"accepted");assert.equal((await middle).status,"superseded");assert.equal((await last).status,"accepted");
+    assert.deepEqual(player.gestures,[["source","begin"],["source","move",4900,-.5],["source","move",5100,-.5],["source","release",5100,-.5]]);
+    const b={gesture:1,sampleRate:wet.sampleRate,seriesRevision:wet.seriesRevision,frame:600,speed:.5,phase:"move"};
+    assert.equal((await e.reverb.scrubWet(b)).status,"accepted");
+    assert.deepEqual(player.gestures.slice(-3),[["source","cancel",undefined,0],["wet","begin"],["wet","move",600,.5]]);
+    assert.equal((await e.transport.scrubSource({...a,phase:"cancel"})).status,"superseded");
+    await e.transport.pause();
+    assert.deepEqual(player.gestures.at(-1),["wet","cancel",undefined,0]);
+  }finally{await e.dispose();}
 });

@@ -99,7 +99,7 @@ export function mountAuditionWorkspace(root,engine){
     if(!r||!a||!engine.capabilities().sourceLoop||r.sampleRate!==a.sampleRate)return;
     return call(engine.transport.setLoop({domain:"source",sampleRate:r.sampleRate,start:r.start,end:r.end,boundary:r.boundary})).then(refreshSourceDraft);
   }
-  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,onViewportChange:viewportChanged,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly||!!state.transport.integrated,onSeek:seekCommon,getRange:sourceRange,
+  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,onViewportChange:viewportChanged,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly||!!state.transport.integrated,onSeek:seekCommon,getRange:sourceRange,canLiveScrub:()=>engine.capabilities().liveSourceScrub,onLiveScrub:p=>void call(engine.transport.scrubSource(p)),
     onRangeDraft:(edge,frame,r)=>sourceRangeDraft=sourceEdge(edge,frame,r),
     onRangeMoveDraft:(delta,r)=>{
       const a=state.transport.source;if(!a)return r;

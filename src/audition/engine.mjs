@@ -360,7 +360,6 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       return command(async()=>{if(active!==owner)throw Error("T3 route changed");await owner.player.setIntegratedRate(rate);++revision;error=null;});
     }
     if(isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference")return unsupported("select the IR target first");
-    if(requested.strategy==="reverse")return unsupported("reverse placement: select a current-input IR strategy in detail");
     const ir=active.bundle.ir,prior=requested.strategy,hasRange=Object.hasOwn(patch,"range");
     let range=prior==="normal"?null:requested.range??(prior==="ir-window"?active.bundle.irRange:null);
     if(hasRange){
@@ -369,6 +368,17 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         return rejected("invalid IR range");
       range={...p};
     }
+    // Linear IR selection and placement are independent: crop first, then
+    // choose signed T2 placement. Neither operation selects a spectral algorithm.
+    if(["normal","ir-window","reverse"].includes(prior)&&
+       Object.keys(patch).every(k=>k==="range"||k==="rate")&&
+       (!Object.hasOwn(patch,"rate")||[1,-1].includes(patch.rate))){
+      const selected=range&&(range.start!==0||range.end!==ir.frames)?range:null;
+      const direction=patch.rate??(prior==="reverse"?-1:1);
+      return updateSettings({strategy:direction<0?"reverse":selected?"ir-window":"normal",range:selected,
+        spectral:{...requested.spectral,rate:1,lastNonzero:1,reference:null,boundary:"zero"}});
+    }
+    if(prior==="reverse")return unsupported("逆配置の非等速・参照・反復は未対応。有限IR再合成とは別処理です");
     const timeEdit=Object.hasOwn(patch,"reference")||
       (Object.hasOwn(patch,"rate")&&(prior==="ir-spectral"||patch.rate!==1))||
       (Object.hasOwn(patch,"boundary")&&(prior==="ir-spectral"||patch.boundary!=="zero"))||
@@ -437,7 +447,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   // The UI submits ordinary time intent; only the engine selects its
   // acoustic target and distinguishes T2 placement from time remapping.
   function ordinaryDirection(){
-    return !isWetStrategy(active?.settings.strategy)&&["normal","reverse"].includes(requested.strategy);
+    return !isWetStrategy(active?.settings.strategy)&&["normal","ir-window","reverse"].includes(requested.strategy);
   }
   function editTargetTime(patch){
     if(!patch||typeof patch!=="object"||Array.isArray(patch)||!Object.keys(patch).length)
@@ -450,8 +460,6 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         (wet?(active.wetLastRate??1):requested.strategy==="ir-spectral"?requested.spectral.lastNonzero:1));
       patch={rate:direction*Math.abs(last)};
     }
-    if(ordinary&&Object.keys(patch).length===1&&Object.hasOwn(patch,"rate")&&[1,-1].includes(patch.rate))
-      return setStrategy(patch.rate<0?"reverse":"normal");
     return wet?editWet(patch):editIR(patch);
   }
   function editWet(patch){
@@ -610,7 +618,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function capabilities(){return Object.freeze({
     targets:active&&(!active.bundle.progressive||requested.placement.frames/requested.placement.sampleRate<=60)?["ir","wet"]:["ir"],strategies:["normal","reverse","ir-window","ir-spectral","wet-buffer","wet-spectral"],positionDomain:"comparison",
     sourceSpeed:sourceTimeAvailable(),excitation:!!active?.player.state.excitation,impulseTrigger:canTriggerImpulse(),sourceLoop:sourceTimeAvailable(),reverbRate:requested.strategy==="ir-spectral",reverbReference:requested.strategy==="ir-spectral",reverbBoundary:requested.strategy==="ir-spectral",rateLimit:SPEED_LIMIT,
-    integrated:!!active?.bundle.integratedLive&&active.settings===requested,integratedAvailable:!!active&&!active.bundle.progressive&&requested.placement.frames===0&&mix.calibration==="natural",integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["reverse","integrated-reference","integrated-live"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
+    integrated:!!active?.bundle.integratedLive&&active.settings===requested,integratedAvailable:!!active&&!active.bundle.progressive&&requested.placement.frames===0&&mix.calibration==="natural",integratedReference:!!active&&!active.bundle.progressive&&active.settings.source===requested.source&&active.settings.ir===requested.ir,background:!!backend.outputState?.().mediaAvailable,spectrogram:true,liveWet:canLiveMix(),ordinaryIR:!!active&&active.settings.ir===requested.ir&&!["integrated-reference","integrated-live"].includes(requested.strategy)&&!isWetStrategy(requested.strategy),
     ordinaryDirection:ordinaryDirection(),ordinaryWet:!!active?.bundle.independentWet&&active.settings===requested,liveWetScrub:canScrubWet(),liveBranches:!!active?.player.hasBranchNodes?.(),
     series:Object.keys(active?.bundle.series??{}),finiteMix:active?.bundle.progressive===false&&canLiveMix()?"live":"candidate",progressiveMix:"live-natural-positive",
     protection:"fixed",reason:"Finite IR time processing; not contribution-age Freeze. Other experimental routes pending"

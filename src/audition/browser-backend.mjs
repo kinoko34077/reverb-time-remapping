@@ -106,8 +106,12 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       const range=settings.range;
       if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
       const irWindow=range?{start:range.start/kernel.sampleRate,duration:(range.end-range.start)/kernel.sampleRate,calibration:"natural"}:undefined;
+      // Apply the same selected age interval to the existing T2 reverse kernel.
+      // Preserve original IR coordinates for editing/analysis; only the DSP input is cropped.
+      const croppedReverse=settings.strategy==="reverse"&&!!irWindow;
+      const effectiveKernel=croppedReverse?extractIRWindow(kernel,irWindow):kernel;
       const deferNormal=!!sourcePCM&&settings.strategy==="normal"&&predelay>=0&&predelay<=60;
-      const reuseFinite=previous?.baseSession&&!previous.baseSession.lazyNormal&&!deferNormal&&!previous.progressive&&cached&&sameIR&&
+      const reuseFinite=!croppedReverse&&!(previous?.settings.strategy==="reverse"&&previous.settings.range)&&previous?.baseSession&&!previous.baseSession.lazyNormal&&!deferNormal&&!previous.progressive&&cached&&sameIR&&
         previous.settings.placement.frames===placement.frames&&previous.settings.placement.sampleRate===placement.sampleRate;
       // Reuse actual accepted finite comparison and its immutable convolution
       // assets. Do not share mutable progressive output readers.
@@ -131,8 +135,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         // comparison coordinate and accepted Dry buffer across switches.
         const requiredMode=["wet-buffer","wet-spectral"].includes(settings.strategy)?"normal":settings.strategy;
         const baseSession=reuseFinite?previous.baseSession:reader?
-          createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
-          await prepareComparison(sourcePCM,kernel,{predelay,irWindow,requiredMode,boundedAlignment:true,
+          createProgressiveSession(reader,effectiveKernel,{predelay,irWindowSettings:croppedReverse?undefined:irWindow,processingRate:ctx.sampleRate}):
+          await prepareComparison(sourcePCM,effectiveKernel,{predelay,irWindow:croppedReverse?undefined:irWindow,requiredMode,boundedAlignment:true,
             prepareNormalWet:deferNormal?({interval,delay,channelCount})=>{
               lazyNormal=createLazyFiniteNormalWet(sourcePCM,kernel,{interval,delay,channelCount});
               return lazyNormal;
@@ -234,7 +238,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         series,mode,settings,kernel,sourcePCM,sourceReader:reader,baseSession:reusableBase,
         spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
         contribution:session.contribution??null,
-        irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
+        irRange:mode==="reverse"?(range??{axis:"ir",start:0,end:framesOf(kernel),sampleRate:kernel.sampleRate}):
+          {axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
           end:mode==="ir-spectral"?session.irSpectral.loopEndFrame:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
         async createRoute(mix,onState,{normalCalibrationFrame=0}={}){
           if(disposed)throw Error("session disposed");

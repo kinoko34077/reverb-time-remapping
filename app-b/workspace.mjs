@@ -69,7 +69,7 @@ export function mountAuditionWorkspace(root,engine){
   const currentRange=()=>{
     const a=state.applied,w=state.transport.wet;if(!a||!editable())return null;
     if(wetMode())return rangeDraft??(w?{axis:"wet",start:w.rangeStartFrame,end:w.rangeEndFrame,sampleRate:a.timeline.sampleRate}:null);
-    return rangeDraft??(["ir-window","ir-spectral"].includes(a.materials.strategy)?a.irRange:{axis:"ir",start:0,end:a.ir.frames,sampleRate:a.ir.sampleRate});
+    return rangeDraft??(["ir-window","ir-spectral","reverse"].includes(a.materials.strategy)?a.irRange:{axis:"ir",start:0,end:a.ir.frames,sampleRate:a.ir.sampleRate});
   };
   const editTarget=engine.reverb.editTargetTime;
   const applyEdit=patch=>call(editTarget(patch));
@@ -353,13 +353,13 @@ export function mountAuditionWorkspace(root,engine){
     excitationStatus.hidden=!excitation?.diverged;
     excitationStatus.textContent=excitation?.history==="retained-contributions"?"入力停止 · 実寄与履歴を保持":excitation?.history==="reset-after-discontinuity"?"実履歴未保持のため残響を再初期化（推定復元なし）":"入力停止後の実残響は進行 · シーク/再開時の履歴保持は未対応";
     paintSourceFields(caps);
-    action("full-range").disabled=!editable();action("freeze").disabled=!editable()&&!caps.integrated;
+    action("full-range").disabled=!editable();action("freeze").disabled=reversedIR()||(!editable()&&!caps.integrated);
     for(const name of ["reverse","forward","unit-rate"])action(name).disabled=!editable()&&!caps.ordinaryDirection&&!caps.integrated;
     action("reverse").setAttribute("aria-label",caps.ordinaryDirection?"逆残響（原音方向維持）":"参照逆行");
     action("forward").setAttribute("aria-label",caps.ordinaryDirection?"通常残響":"参照順行");
     action("reverse").setAttribute("aria-pressed",String(caps.ordinaryDirection&&reversedIR()));
-    for(const name of ["rate","boundary","reference"])$("[data-"+name+"]").disabled=!editable()&&!(caps.integrated&&name==="rate");
-    for(const el of root.querySelectorAll("[data-digit-for]"))el.disabled=(!editable()&&!(caps.integrated&&el.dataset.digitFor==="rate"))||(["start","end"].includes(el.dataset.digitFor)&&!currentRange());
+    for(const name of ["rate","boundary","reference"])$("[data-"+name+"]").disabled=(reversedIR()&&name!=="rate")||(!editable()&&!(caps.integrated&&name==="rate"));
+    for(const el of root.querySelectorAll("[data-digit-for]"))el.disabled=(reversedIR()&&el.dataset.digitFor==="reference")||(!editable()&&!(caps.integrated&&el.dataset.digitFor==="rate"))||(["start","end"].includes(el.dataset.digitFor)&&!currentRange());
     const target=$("[data-reverb-target]"),wetRequested=["wet-buffer","wet-spectral"].includes(s.strategy);
     target.querySelector('[value="wet"]').disabled=!caps.targets.includes("wet")||m.calibration!=="natural";
     target.querySelector('[value="contribution"]').disabled=!caps.integratedAvailable;
@@ -370,7 +370,7 @@ export function mountAuditionWorkspace(root,engine){
     setField($("[data-rate]"),rate());setField($("[data-boundary]"),wetMode()?(w?.repeat?w.loopStyle:"zero"):spectral?s.spectral.boundary:"zero");
     action("freeze").setAttribute("aria-pressed",String(rate()===0));
     if(a)setField($("[data-reference]"),wetMode()?frameSeconds(w?.frame??0,a.timeline.sampleRate):frameSeconds(spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0),a.ir.sampleRate));
-    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.basis==="constructed-wet"?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-live"?"疎入力・実時間寄与別操作":s.strategy==="integrated-reference"?"有限スケジュールの事前計算":s.strategy==="reverse"?"原音方向維持 · 原音に向かう逆残響":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
+    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.basis==="constructed-wet"?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-live"?"疎入力・実時間寄与別操作":s.strategy==="integrated-reference"?"有限スケジュールの事前計算":s.strategy==="reverse"?"原音方向維持 · 選択IRの逆残響 · 非等速/参照/反復は未対応":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
     setField($("[data-source]"),s.source.kind??"");setField($("[data-ir]"),s.ir.kind??"");setField($("[data-strategy]"),s.strategy);renderGeneratedParameters();

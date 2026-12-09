@@ -57,6 +57,44 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.waitForFunction(start=>fixtureEngine.getState().applied.irRange.start>start,{timeout:30000},editedRange.start);
     const moved=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
     assert.equal(moved.end-moved.start,editedRange.end-editedRange.start);
+    // Same range and signed placement must give the same PCM independent of
+    // edit order. Compare the actual prepared Wet with an independent sum.
+    const reversedRangePCM=()=>page.evaluate(async()=>{
+      const e=fixtureEngine,a=e.getState().applied,r=a.irRange,t=a.timeline,k=r.end-r.start;
+      const n=-Math.floor(k/2),frames=64;
+      const [x,h,y]=await Promise.all([
+        e.analysis.readWave({series:"source",start:0,frames:k}),
+        e.analysis.readWave({series:"ir",start:r.start,frames:k}),
+        e.analysis.readWave({series:"wet",start:n-t.start,frames})
+      ]);
+      if([x,h,y].some(v=>v.status!=="accepted"))throw Error("reverse PCM unavailable");
+      let error=0,peak=0;
+      for(let c=0;c<y.data.channels.length;c++)for(let j=0;j<frames;j++){
+        let expected=0;
+        const xc=x.data.channels[Math.min(c,x.data.channels.length-1)],hc=h.data.channels[Math.min(c,h.data.channels.length-1)];
+        for(let q=0;q<k;q++){const age=q-(n+j);if(age>=0&&age<k)expected+=xc[q]*hc[age];}
+        peak=Math.max(peak,Math.abs(expected));error=Math.max(error,Math.abs(y.data.channels[c][j]-expected));
+      }
+      return {range:r,error,peak,pcm:y.data.channels.map(c=>Array.from(c))};
+    });
+    await page.click('[data-action="reverse"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="reverse",{timeout:30000});
+    const rangeThenReverse=await reversedRangePCM();
+    assert.deepEqual(rangeThenReverse.range,moved);
+    assert.ok(rangeThenReverse.peak>1e-7&&rangeThenReverse.error<=1e-6*Math.max(1,rangeThenReverse.peak),JSON.stringify(rangeThenReverse));
+    await page.click('[data-action="full-range"]');
+    await page.waitForFunction(()=>{const a=fixtureEngine.getState().applied;return a.materials.strategy==="reverse"&&a.irRange.start===0&&a.irRange.end===a.ir.frames;},{timeout:30000});
+    for(const edge of ["start","end"]){
+      await page.$eval("[data-"+edge+"]",(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},moved[edge]/moved.sampleRate);
+      await page.waitForFunction((edge,frame)=>fixtureEngine.getState().applied.irRange[edge]===frame,{timeout:30000},edge,moved[edge]);
+    }
+    const reverseThenRange=await reversedRangePCM();
+    assert.deepEqual(reverseThenRange.range,moved);
+    assert.ok(reverseThenRange.error<=1e-6*Math.max(1,reverseThenRange.peak));
+    assert.deepEqual(reverseThenRange.pcm,rangeThenReverse.pcm);
+    await page.click('[data-action="forward"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
+    assert.deepEqual(await page.evaluate(()=>fixtureEngine.getState().applied.irRange),moved);
     await page.$eval("[data-wet]",e=>{e.value="70";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
     // Source detail is a view of the same source, not another transport.

@@ -164,6 +164,14 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.$eval("[data-ir-wave] [data-overview]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true}));e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral.startFrame>0,{timeout:30000});
     assert.equal(await page.evaluate(()=>fixtureEngine.analysis.describe("ir").seriesRevision),prior.series);
+    // An original IR reference is not a coordinate in the reconstructed kernel.
+    await page.$eval(".comparison-wave",e=>e.open=true);
+    await page.select("[data-comparison-series]","reconstructed-ir");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-comparison-wave] [data-overview]").dataset.ready)>0);
+    assert.equal(await page.$eval("[data-comparison-wave] [data-position]",el=>el.hidden),true);
+    assert.equal(await page.$eval("[data-comparison-wave] [data-detail-position]",el=>el.hidden&&!Object.hasOwn(el.dataset,"frame")),true);
+    assert.equal(await page.$eval('[data-action="comparison-here"]',el=>el.disabled),true);
+    await page.$eval(".comparison-wave",e=>e.open=false);
     await page.$eval(".spectrogram",e=>e.open=true);
     await page.select("[data-spectrogram-series]","reconstructed-ir");
     await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.analysis==="ready",{timeout:30000});
@@ -177,6 +185,7 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     // Existing measurement remains independent. The original requirement
     // also allows direct time edits on the same actual spectrogram.
     await page.select("[data-spectrogram-series]","ir");
+    await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.appliedFrame===document.querySelector("[data-ir-wave] [data-detail-position]").dataset.frame);
     await page.select("[data-spectrogram-operation]","position");
     const sg=await page.$("[data-spectrogram]");
     await sg.evaluate(el=>el.scrollIntoView({block:"center"}));
@@ -215,6 +224,13 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-overview]").getAttribute("aria-label")==="合成済みWet全体波形");
     await page.waitForFunction(()=>Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
     assert.equal(await page.$eval("[data-ir-wave] [data-overview-actions]",el=>el.hidden),true,"finite prepared Wet still builds its overview automatically");
+    await page.$eval(".spectrogram",el=>el.open=true);
+    await page.select("[data-spectrogram-series]","wet");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-spectrogram]").dataset.rangeEnd)===fixtureEngine.getState().transport.wet.rangeEndFrame);
+    await page.select("[data-spectrogram-series]","ir");
+    await page.waitForFunction(()=>!Object.hasOwn(document.querySelector("[data-spectrogram]").dataset,"rangeEnd"));
+    assert.equal(await page.$eval("[data-spectrogram]",el=>Object.hasOwn(el.dataset,"appliedFrame")),false);
+    await page.$eval(".spectrogram",el=>el.open=false);
     await page.$eval("[data-reference]",e=>{e.value=".3";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().transport.wet?.frame-14400)<2);
     await page.click('[data-action="freeze"]');

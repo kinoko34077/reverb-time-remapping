@@ -69,12 +69,12 @@ test("headless actual state ownership, finite mix session reuse and comparison",
     await e.compare.recall("A");assert.equal(e.getState().applied.mix.wet,.5);
     const view=e.getState();view.requested.materials.source.params.frequency=9;
     assert.equal(e.getState().requested.materials.source.params.frequency,undefined);
-    assert.equal((await e.reverb.freeze(true)).status,"unsupported");
+    assert.equal((await e.reverb.editTargetTime({freeze:true})).status,"accepted");
     assert.equal((await e.reverb.setStrategy("ir-spectral")).status,"accepted");
-    assert.equal((await e.reverb.setRate(-.5)).status,"accepted");
-    assert.equal((await e.reverb.freeze(true)).status,"accepted");
+    assert.equal((await e.reverb.editTargetTime({rate:-.5})).status,"accepted");
+    assert.equal((await e.reverb.editTargetTime({freeze:true})).status,"accepted");
     assert.equal(e.getState().applied.materials.spectral.rate,0);
-    assert.equal((await e.reverb.freeze(false)).status,"accepted");
+    assert.equal((await e.reverb.editTargetTime({freeze:false})).status,"accepted");
     assert.equal(e.getState().applied.materials.spectral.rate,-.5);
     await e.transport.stop();assert.equal(e.getState().transport.running,false);assert.equal(e.getState().transport.position.frame,0);
   }finally{await e.dispose();}
@@ -135,24 +135,24 @@ test("ordinary IR controls choose the necessary finite strategy atomically",asyn
   try{
     await e.transport.play();
     const range={axis:"ir",sampleRate:48000,start:200,end:1200};
-    assert.equal((await e.reverb.editIR({range})).status,"accepted");
+    assert.equal((await e.reverb.editTargetTime({range})).status,"accepted");
     assert.equal(bundles.length,2);assert.equal(routes.length,2);
     assert.equal(e.getState().applied.materials.strategy,"ir-window");
     assert.deepEqual(e.getState().applied.materials.range,range);
     const reference={axis:"ir",sampleRate:48000,frame:400};
-    assert.equal((await e.reverb.editIR({reference,rate:-.5,boundary:"repeat"})).status,"accepted");
+    assert.equal((await e.reverb.editTargetTime({reference,rate:-.5,boundary:"repeat"})).status,"accepted");
     assert.equal(bundles.length,3);assert.equal(routes.length,3);
     const a=e.getState().applied.materials;
     assert.equal(a.strategy,"ir-spectral");assert.equal(a.spectral.reference,400);assert.equal(a.spectral.rate,-.5);assert.equal(a.spectral.boundary,"repeat");
     assert.deepEqual(a.range,range);
     const before=e.getState().applied.revision;
-    assert.equal((await e.reverb.editIR({reference:{...reference,frame:1500}})).status,"rejected");
-    assert.equal((await e.reverb.editIR({rate:1,freeze:true})).status,"rejected");
+    assert.equal((await e.reverb.editTargetTime({reference:{...reference,frame:1500}})).status,"rejected");
+    assert.equal((await e.reverb.editTargetTime({rate:1,freeze:true})).status,"rejected");
     assert.equal(e.getState().applied.revision,before);
-    await e.reverb.editIR({freeze:true});await e.reverb.editIR({freeze:false});
+    await e.reverb.editTargetTime({freeze:true});await e.reverb.editTargetTime({freeze:false});
     assert.equal(e.getState().applied.materials.spectral.rate,-.5);
     await e.reverb.setStrategy("reverse");assert.equal(e.capabilities().ordinaryIR,true);
-    assert.equal((await e.reverb.editIR({rate:1})).status,"accepted");
+    assert.equal((await e.reverb.editTargetTime({rate:1})).status,"accepted");
     assert.equal(e.getState().applied.materials.strategy,"ir-window");
     assert.deepEqual(e.getState().applied.materials.range,range);
   }finally{await e.dispose();}
@@ -165,7 +165,7 @@ test("ordinary target time intent keeps T2 placement and IR remapping distinct",
     assert.equal(e.capabilities().ordinaryDirection,true);
     assert.equal((await e.reverb.editTargetTime({direction:-1})).status,"accepted");
     assert.equal(e.getState().applied.materials.strategy,"reverse");
-    assert.equal((await e.reverb.editIR({rate:.5})).status,"unsupported");
+    assert.equal((await e.reverb.editTargetTime({rate:.5})).status,"unsupported");
     assert.equal((await e.reverb.editTargetTime({rate:1})).status,"accepted");
     assert.equal(e.getState().applied.materials.strategy,"normal");
     assert.equal((await e.reverb.editTargetTime({rate:-1})).status,"accepted");

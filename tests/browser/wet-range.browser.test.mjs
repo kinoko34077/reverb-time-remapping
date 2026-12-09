@@ -41,7 +41,7 @@ test("Wet waveform endpoint drag changes only the applied Wet repeat range",asyn
     await page.$eval("#wet-wave-detail",e=>e.scrollIntoView({block:"center"}));
     const g=await page.evaluate(()=>{
       const c=document.querySelector("#wet-wave-detail"),r=c.getBoundingClientRect(),a=document.querySelector("#wet-wave-a-marker"),m=a.getBoundingClientRect();
-      return {hidden:a.hidden,x:m.x+m.width/2,y:r.y+r.height*.6,left:r.left,w:r.width,span:Number(c.dataset.spanFrames),center:Number(c.getAttribute("aria-valuenow"))};
+      return {hidden:a.hidden,x:m.x+m.width/2,y:m.y+m.height/2,left:r.left,w:r.width,span:Number(c.dataset.spanFrames),center:Number(c.getAttribute("aria-valuenow"))};
     });
     assert.equal(g.hidden,false,JSON.stringify(g));
     const x=Math.max(g.left+5,g.x-g.w*.08);

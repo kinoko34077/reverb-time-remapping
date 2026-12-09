@@ -49,7 +49,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     canvas.setAttribute("aria-valuetext",((cursor+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
     paintDetailPosition();
     const r=getRange();range.hidden=!r;
-    if(r&&!editor){range.style.left=100*r.start/n+"%";range.style.width=100*(r.end-r.start)/n+"%";}
+    if(r&&(!editor||!detailCanvas.clientWidth)){range.style.left=100*r.start/n+"%";range.style.width=100*(r.end-r.start)/n+"%";}
     if(moveHandle){
       moveHandle.hidden=!r||r.end-r.start>=n||getViewOnly();
       if(r){
@@ -116,18 +116,24 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       pointers.add(e.pointerId);
       if(pointers.size>1){cancelLive();multi=true;referenceDraft=null;if(dragRange){dragRange=null;onRangeCancel();}}
     });
-    detailCanvas.addEventListener("pointerup",e=>{
+    const releasePointer=e=>{
       if(!pointers.delete(e.pointerId))return;
       if(!multi&&gestureRevision===revision&&dragRange&&!getViewOnly()){const r=dragRange;dragRange=null;onRangeCommit(r);}
       else if(!liveHandled&&!multi&&gestureRevision===revision&&referenceDraft!==null&&metadata&&!positionViewOnly())seekReference(referenceDraft);
       else if(dragRange){dragRange=null;onRangeCancel();}
       if(!pointers.size){referenceDraft=null;multi=false;rangeAtStart=null;}
-    });
-    for(const event of ["pointercancel","lostpointercapture"])detailCanvas.addEventListener(event,e=>{
-      if(event==="lostpointercapture"&&!(e.pointerType==="mouse"&&e.buttons===0))return;
+    };
+    const cancelPointer=e=>{
+      if(e.type==="lostpointercapture"&&!(e.pointerType==="mouse"&&e.buttons===0))return;
       if(!pointers.delete(e.pointerId))return;
       cancelLive();referenceDraft=null;multi=true;
       if(dragRange){dragRange=null;onRangeCancel();refreshDetail(true);}
+    };
+    detailCanvas.addEventListener("pointerup",releasePointer);
+    detailCanvas.addEventListener("pointercancel",cancelPointer);
+    detailCanvas.addEventListener("lostpointercapture",cancelPointer);
+    for(const [name,handler] of [["pointerup",releasePointer],["pointercancel",cancelPointer]])doc.defaultView.addEventListener(name,e=>{
+      if(!disposed&&pointers.has(e.pointerId)&&!e.composedPath().includes(detailCanvas))handler(e);
     });
   }
   function finishMove(commit){

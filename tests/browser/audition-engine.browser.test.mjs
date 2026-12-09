@@ -20,9 +20,24 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
       AudioContext.prototype.createWaveShaper=function(){protectionCount++;const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
       const mediaElements=[],handlers=new Map(),mediaSession={playbackState:"none",setActionHandler:(name,fn)=>handlers.set(name,fn)};
       let external=false;
-      const e=createAuditionEngine({backend:createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000}),mediaSession,isExternalPause:()=>external,
+      const backend=createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000}),mediaSession,isExternalPause:()=>external,
         createMediaElement:()=>{const node=document.createElement("audio");node.hidden=true;document.body.append(node);mediaElements.push(node);return node;}
-      })}),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
+      });
+      let lastPlayer=null,handoffProbe=null;
+      const prepare=backend.prepare;
+      backend.prepare=async(...args)=>{
+        const bundle=await prepare(...args),create=bundle.createRoute;
+        return {...bundle,async createRoute(...routeArgs){
+          const player=await create(...routeArgs),pause=player.pause,seek=player.seek,play=player.play;
+          player.pause=async()=>{await pause();if(handoffProbe?.old===player)handoffProbe.paused=player.state.position;};
+          player.seek=async frame=>{await seek(frame);if(handoffProbe&&handoffProbe.old!==player&&handoffProbe.first===null){
+            handoffProbe.first=frame;await new Promise(r=>setTimeout(r,120));
+          }};
+          player.play=async()=>{if(handoffProbe&&handoffProbe.old!==player)handoffProbe.started=player.state.position;return play();};
+          lastPlayer=player;return player;
+        }};
+      };
+      const e=createAuditionEngine({backend}),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
       try{
         await check(e.materials.selectSource({kind:"sine",params:{seconds:3,frequency:250}}));
         await check(e.materials.selectIR({kind:"delay",params:{seconds:.102}}));
@@ -60,10 +75,22 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         const liveEvidence={live,initialRoutes,routeCount,dryRMS,wetRMS,branches,reacquire,after,seriesRetained:e.analysis.describe("wet").seriesRevision===seriesRevision};
         const wave=await e.analysis.readWave({series:"source",start:1000,frames:256});
         const spec=await e.analysis.readSpectrum({series:"source",centerFrame:12000,fftFrames:2048});
+        // A real old Worklet keeps advancing while the candidate's first
+        // seek completes. The new route must start at the old pause receipt,
+        // mapped through the signed comparison origin (not the display head).
+        await check(e.transport.seek({domain:"comparison",sampleRate:t.sampleRate,frame:24000}));
+        const oldTimeline=e.getState().applied.timeline;
+        handoffProbe={old:lastPlayer,first:null,paused:null,started:null};
+        await check(e.reverb.setStrategy("reverse"));
+        const newTimeline=e.getState().applied.timeline;
+        const {first,paused,started}=handoffProbe;
+        const handoff={first,paused,started,expected:Math.round((oldTimeline.start+paused)/oldTimeline.sampleRate*newTimeline.sampleRate)-newTimeline.start};
+        handoffProbe=null;
+        await check(e.reverb.setStrategy("normal"));
         const failed=await e.materials.selectSource({kind:"sine",params:{frequency:-1}});
         const retained=e.getState().applied.materials.source.params.frequency;
         await check(e.transport.stop());
-        const baseline={peak,before,liveEvidence,background,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
+        const baseline={peak,before,liveEvidence,background,handoff,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
           spec:spec.data?.db.length,failed:failed.status,retained,running:e.getState().transport.running,frame:e.getState().transport.position.frame};
         const response=await fetch("/tests/fixtures/three-minute-stereo-44k.mp3");
         if(!response.ok)throw Error("long PCM fixture unavailable");
@@ -136,6 +163,8 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     assert.ok(result.peak>.01&&result.peak<=.901,JSON.stringify(result));
     assert.ok(result.before>12000,JSON.stringify(result));assert.equal(result.mix,.7);
     const live=result.liveEvidence;
+    assert.equal(result.handoff.started,result.handoff.expected,JSON.stringify(result.handoff));
+    assert.ok(result.handoff.started>result.handoff.first+1024,JSON.stringify(result.handoff));
     assert.equal(result.protectionCount,1,"all audition routes share one final protection stage");
     assert.equal(live.live,true);assert.equal(live.routeCount,live.initialRoutes);
     assert.equal(live.seriesRetained,true);assert.ok(live.after>result.before,JSON.stringify(live));

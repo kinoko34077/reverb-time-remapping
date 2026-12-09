@@ -264,3 +264,24 @@ test("Dense and Band Decay long-playback presets keep the same usable preview le
   assert.deepEqual(measured.dense,measured.delay);
   assert.deepEqual(measured["band-decay"],measured.delay);
 });
+
+test("progressive IR window metadata and output contract do not copy PCM until selected",async()=>{
+  const source={sourceFrames:48000,channelCount:1,sampleRate:48000,async read(){throw Error("unexpected source read");}};
+  const samples=Float32Array.of(1,.5,.25,.125);
+  let copies=0;
+  samples.slice=function(...args){copies++;return Float32Array.prototype.slice.apply(this,args);};
+  const session=createProgressiveSession(source,{sampleRate:48000,channels:[samples]},
+    {irWindowSettings:{start:1/48000,duration:2/48000}});
+  assert.equal(copies,0);
+  assert.equal(session.outputFor("ir-window").irFrames,2);
+  assert.equal(copies,0);
+  assert.equal((await session.select("normal")).ir.channels[0],samples);
+  assert.equal(copies,0);
+  const selected=await session.select("ir-window");
+  assert.equal(copies,1);
+  assert.equal(selected.ir,session.irWindowKernel);
+  assert.equal((await session.select("ir-window")).ir,selected.ir);
+  assert.equal(copies,1);
+  assert.deepEqual(Array.from(selected.ir.channels[0]),[.5,.25]);
+  session.dispose();
+});

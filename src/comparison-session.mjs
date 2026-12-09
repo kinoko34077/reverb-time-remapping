@@ -1,5 +1,5 @@
 import {renderConvolution,comparisonInterval,alignPCM,mixAligned,secondsToFrames,validatePCM,DEFAULT_PCM_BUDGET_BYTES,checkPCMBudget,estimateConvolutionPCMBytes} from "./convolution.mjs";
-import {extractIRWindow} from "./ir-window.mjs";
+import {planIRWindow} from "./ir-window.mjs";
 import {PREVIEW_LEVEL} from "./output-protection.mjs";
 import {renderIRSpectral} from "./ir-spectral.mjs";
 import {validateCalibration,pcmRMS,rmsCorrection} from "./level-calibration.mjs";
@@ -32,9 +32,11 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
   const initialDry=align(input,initialInterval);
   const aligned=async(kernel,interval,opts)=>align(await renderConvolution(input,kernel,opts),interval);
   async function prepareWindow(settings,interval,opts,render=true){
-    const kernel=extractIRWindow(ir,settings);
-    return {signal:render?await aligned(kernel,interval,opts):undefined,
-      range:kernel.range,calibration:kernel.calibration,scale:kernel.scale};
+    const plan=planIRWindow(ir,settings);
+    const kernel=render?plan.materialize():null;
+    return {signal:kernel?await aligned(kernel,interval,opts):undefined,
+      ...(kernel&&boundedAlignment?{kernel}:{}),
+      range:plan.range,calibration:plan.calibration,scale:plan.scale};
   }
   const initialSpectral=normal=>({signal:normal,calibration:"natural",scale:1,trajectory:{
     startFrame:0,speed:1,boundary:"zero",loopStartFrame:0,loopEndFrame:irFrames,
@@ -84,7 +86,7 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
     }
     return Object.freeze({signals,requiredMode:mode,lazyNormal:!!prepareNormalWet,availableModes:AVAILABLE_MODES,interval,sampleRate:input.sampleRate,length,
       timeline:createComparisonTimeline({interval,sampleRate:input.sampleRate}),outputFor,gain,irWindow:window.range,
-      irFrames,irCalibration:window.calibration,irScale:window.scale,
+      irFrames,irCalibration:window.calibration,irScale:window.scale,irWindowKernel:window.kernel,
       irSpectral:spectral.trajectory,irSpectralCalibration:spectral.calibration,irSpectralScale:spectral.scale,
       async withMode(next,settings){
         if(prepareNormalWet||mode===null||!selectedModes.includes(next))throw RangeError("invalid selected comparison mode transition");

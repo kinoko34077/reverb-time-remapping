@@ -18,7 +18,7 @@ function harness({progressive=false,activate=async()=>{},timelineFor=()=>createC
           async stop(){this.state={position:0,running:false};notify(this.state);},
           dispose(){this.disposed=true;this.state.running=false;}};
         if(independentWet){
-          player.state.axes={wet:{frame:0,speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:bundle.timeline.length,loopStyle:"repeat"}};
+          player.state.axes={wet:{frame:0,speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:bundle.timeline.length,loopStyle:"repeat",returning:false}};
           player.configureAxis=async(axis,config)=>{
             assert.equal(axis,"wet");
             Object.assign(player.state.axes.wet,config);notify(player.state);
@@ -242,6 +242,10 @@ test("Wet axis survives an IR target round trip, but not an incompatible materia
     await edit({freeze:false});assert.equal(e.getState().transport.wet.speed,-.375);
     await e.reverb.setTarget("ir");await e.reverb.setTarget("wet");
     assert.equal(e.getState().transport.wet.frame,12000);
+    await e.reverb.setTarget("ir");await e.transport.stop();await e.reverb.setTarget("wet");
+    assert.equal(e.getState().transport.wet.speed,-.375);
+    assert.equal(e.getState().transport.wet.frame,0);
+    assert.equal(e.getState().transport.wet.rangeStartFrame,1200);
     await e.reverb.setTarget("ir");
     await e.reverb.setPlacement({frames:120,sampleRate:48000});
     await e.reverb.setTarget("wet");

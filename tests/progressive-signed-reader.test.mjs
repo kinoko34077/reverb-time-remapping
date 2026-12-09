@@ -60,3 +60,30 @@ test("finite alignment borrows support, expands without physical padding and own
   await assert.rejects(aligned.read(0,6),/上限/);
   assert.throws(()=>aligned.withInterval({start:4,end:10}),/cover PCM/);
 });
+
+
+test("zero-gain branches skip PCM work while explicit Wet inspection remains available",async()=>{
+  let dryReads=0,wetReads=0;
+  const source=reader([Float32Array.of(1,2,3,4)],10,2),wet=reader([Float32Array.of(2,4,6,8,10,12)],10,6);
+  const sr=source.read,wr=wet.read;
+  source.read=async(s,n)=>{dryReads++;assert.ok(n<=2);return sr(s,n);};
+  wet.read=async(s,n)=>{wetReads++;return wr(s,n);};
+  const c=createProgressiveSignedComparisonReader(source,wet,{originFrame:-1,mix:0,maxReadFrames:6});
+  assert.deepEqual([...(await c.read(0,6)).channels[0]],[0,1,2,3,4,0]);
+  assert.equal(dryReads,2);assert.equal(wetReads,0);
+  assert.throws(()=>createProgressiveSignedComparisonReader({...source,maxReadFrames:0},wet,{originFrame:0,maxReadFrames:6}),/reader/);
+  assert.deepEqual([...(await c.readWet(0,6)).channels[0]],[2,4,6,8,10,12]);
+  c.setMix(1);assert.deepEqual([...(await c.read(0,6)).channels[0]],[2,4,6,8,10,12]);
+  assert.equal(dryReads,2);assert.equal(wetReads,2);
+  c.setMix(.5);assert.deepEqual([...(await c.read(0,6)).channels[0]],[1,2.5,4,5.5,7,6]);
+  c.dispose();await assert.rejects(c.read(0,1),/disposed/);await assert.rejects(c.readWet(0,1),/disposed/);
+});
+test("signed comparison uses one gain snapshot across asynchronous reads",async()=>{
+  const source=reader([Float32Array.of(1,2)]),wet=reader([Float32Array.of(3,4)]);
+  const wr=wet.read;let finish;
+  wet.read=async(s,n)=>{await new Promise(r=>finish=r);return wr(s,n);};
+  const c=createProgressiveSignedComparisonReader(source,wet,{originFrame:0,mix:.5});
+  const pending=c.read(0,2);c.setMix(0);finish();
+  assert.deepEqual([...(await pending).channels[0]],[2,3]);
+  assert.deepEqual([...(await c.read(0,2)).channels[0]],[1,2]);c.dispose();
+});

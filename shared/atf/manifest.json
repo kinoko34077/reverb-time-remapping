@@ -4,7 +4,8 @@
   "files": {
     "source-timeline.mjs": {
       "source": "web-demo/source-timeline.mjs",
-      "gitBlob": "193ec17fe0a907974ff95e7f6866626886060ec3"
+      "gitBlob": "fac6c7531a1c4f77469aef99663914ac5236df34",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     },
     "source-spectral.mjs": {
       "source": "web-demo/source-spectral.mjs",
@@ -45,7 +46,8 @@
     },
     "source-timeline.test.mjs": {
       "source": "web-demo/source-timeline.test.mjs",
-      "gitBlob": "9a6de6c8f64e7641ca5d01b47c3765e0801e8465"
+      "gitBlob": "205170e6db2881fee23c7430962738a60a668c5c",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     },
     "source-spectral.test.mjs": {
       "source": "web-demo/source-spectral.test.mjs",
@@ -94,15 +96,18 @@
     },
     "player-wave-editor.mjs": {
       "source": "web-demo/player-wave-editor.mjs",
-      "gitBlob": "eeb687009ea0aa0d6ca8167d5c2c67f3fc2b909a"
+      "gitBlob": "217da60e1accc33b380333a6e0cb69b4d67946b0",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     },
     "player-wave-editor.test.mjs": {
       "source": "web-demo/player-wave-editor.test.mjs",
-      "gitBlob": "189c2b9f7c74300ba18eb1a8335ae5441aa555b8"
+      "gitBlob": "6768b58f7343ce177dafdc052ef982069a6b265b",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     },
     "press-repeat.mjs": {
       "source": "web-demo/press-repeat.mjs",
-      "gitBlob": "7a758875667c04987da0c17812d6ffb683e3d4dd"
+      "gitBlob": "e7671487fda18732769bc9ed6444d5a14a182885",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     },
     "scrub-kinetics.mjs": {
       "source": "web-demo/scrub-kinetics.mjs",
@@ -118,11 +123,13 @@
     },
     "waveform-range-peaks.mjs": {
       "source": "web-demo/waveform-range-peaks.mjs",
-      "gitBlob": "511704c312598aeab53030efc9d42e00a256a005"
+      "gitBlob": "074783f4776a07ed537f49bc3d5ae07acd7e3bc5",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     },
     "waveform-range-peaks.test.mjs": {
       "source": "web-demo/waveform-range-peaks.test.mjs",
-      "gitBlob": "953fc00ee6e882cdb1f776a31cda2ed202500d2b"
+      "gitBlob": "1ebba38bd2ba4ee2bdec33f22b7410e495e5df96",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     },
     "spectral-transform.mjs": {
       "source": "web-demo/spectral-transform.mjs",
@@ -150,6 +157,31 @@
       "source": "web-demo/player-ab-markers.test.mjs",
       "gitBlob": "ef84f9f7064b71801ea5130fe3c71a3fac0159d4",
       "commit": "2f621a06189cb25d679a8a7f81acfb30848f439e"
+    },
+    "player-display-clock.mjs": {
+      "source": "web-demo/player-display-clock.mjs",
+      "gitBlob": "0fc91df32f86013b81087f91bc23310c2a32b039",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
+    },
+    "player-display-clock.test.mjs": {
+      "source": "web-demo/player-display-clock.test.mjs",
+      "gitBlob": "294a5011b28e2af1af9279b4882a4fa526002565",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
+    },
+    "waveform-appearance.mjs": {
+      "source": "web-demo/waveform-appearance.mjs",
+      "gitBlob": "cb280de3cdc2db87b22372d2cf3c5359e4c86cd1",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
+    },
+    "parameter-units.mjs": {
+      "source": "web-demo/parameter-units.mjs",
+      "gitBlob": "cf99571a60e0e3ba35398363aa60d947efcf7e5f",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
+    },
+    "parameter-units.test.mjs": {
+      "source": "web-demo/parameter-units.test.mjs",
+      "gitBlob": "a088a3fa2685d2a2109dd1b42a3bfb8739e2a396",
+      "commit": "d50a5acfffde96dc9450edbdab3651ad7138bd85"
     }
   }
 }

@@ -90,7 +90,7 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         await check(e.reverb.setStrategy("wet-buffer"));
         const independent=e.analysis.describe("wet"),at=170*src.sampleRate,anchor=Math.round(at);
         await check(e.transport.seek({domain:"source",sampleRate:src.sampleRate,frame:anchor}));
-        await check(e.reverb.editWet({reference:{axis:"wet",sampleRate:independent.sampleRate,frame:anchor},freeze:true}));
+        await check(e.reverb.editTargetTime({reference:{axis:"wet",sampleRate:independent.sampleRate,frame:anchor},freeze:true}));
         await check(e.mix.setSolo("wet"));
         const hold=e.getState().transport.wet.frame,sourceStart=e.getState().transport.position.frame;
         await check(e.transport.play());

@@ -14,7 +14,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   const pointers=new Set();
   // Position navigation and range editing have independent capabilities.
   const positionViewOnly=()=>getViewOnly()||!canSeek();
-  const appliedFrame=()=>metadata?Math.max(0,Math.min(metadata.frames,Number(getFrame())||0)):0;
+  const appliedFrame=()=>{const frame=getFrame();return metadata&&Number.isFinite(frame)?Math.max(0,Math.min(metadata.frames,frame)):null;};
   const navigationKey=e=>!e.ctrlKey&&!e.metaKey&&!e.altKey&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(e.key);
   function paintDetailPosition(){
     if(!detailPosition||!editor||!metadata)return;
@@ -24,6 +24,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     const key=[revision,frame,center,span,width,viewOnly].join(":");
     if(key===lastDetailProjection)return;
     lastDetailProjection=key;
+    if(frame===null){detailPosition.hidden=true;delete detailPosition.dataset.frame;onViewportChange();return;}
     const fraction=.5+(frame-center)/span;
     detailPosition.dataset.frame=String(frame);
     detailPosition.hidden=!width||fraction<0||fraction>1;
@@ -45,9 +46,10 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     if(redraw)drawOverviewPeaks(canvas,reader.overviewPeaks,{source:reader,cssHeight:canvas.clientHeight,minWidth:1,distinguishUnavailable:true,channelView:editor?.getChannelView()??"aggregate"});
     const n=reader.sourceFrames;
     if(redraw)canvas.dataset.ready=String(reader.overviewPeaks?.filter(Boolean).length??0);
-    setStyle(position,"left",100*Math.max(0,Math.min(n,getFrame()))/n+"%");
+    const frame=appliedFrame();setHidden(position,frame===null);
+    if(frame!==null)setStyle(position,"left",100*frame/n+"%");
     setAttr(canvas,"aria-valuemax",n-1);
-    const cursor=detail&&positionViewOnly()?center:appliedFrame();
+    const cursor=detail&&positionViewOnly()?center:frame??center;
     setAttr(canvas,"aria-valuenow",Math.min(n-1,Math.max(0,Math.round(cursor))));
     setAttr(canvas,"aria-valuetext",((cursor+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
     paintDetailPosition();
@@ -207,7 +209,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     revision=next.seriesRevision;metadata=next;seriesName=name;position.hidden=false;
     // A bounded view of already prepared finite PCM is not lazy convolution.
     deferred=!!overviewAction&&next.bounded&&next.basis!=="prepared-material"&&name==="wet";
-    center=Math.min(next.frames-1,Math.round(appliedFrame()));
+    center=Math.min(next.frames-1,Math.round(appliedFrame()??0));
     const candidate={sourceFrames:next.frames,channelCount:next.channels,windowFrames:65536,maxReadFrames:65536,async read(start,count){
       const result=await engine.analysis.readWave({series:name,start,frames:count});
       if(result.status!=="accepted"||reader!==candidate)throw Error("stale PCM");
@@ -226,7 +228,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   };
   canvas.addEventListener("pointerdown",e=>{if(!metadata)return;const rect=canvas.getBoundingClientRect();seek((e.clientX-rect.left)/rect.width*metadata.frames);});
   canvas.addEventListener("keydown",e=>{if(!metadata||!navigationKey(e))return;
-    const frame=keyboardSourceFrame(e.key,detail&&positionViewOnly()?center:appliedFrame(),metadata.frames,e.shiftKey?1:metadata.sampleRate*2);
+    const frame=keyboardSourceFrame(e.key,detail&&positionViewOnly()?center:appliedFrame()??center,metadata.frames,e.shiftKey?1:metadata.sampleRate*2);
     if(frame!==null){e.preventDefault();seek(frame);}});
   const observer=new ResizeObserver(()=>{paint(true);refreshDetail(true);onViewportChange();});observer.observe(root);
   function viewport(){
@@ -236,11 +238,11 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     if(!Number.isFinite(left)||!Number.isFinite(width))return null;
     return {series:seriesName,seriesRevision:revision,start:Math.max(0,Math.floor(left*metadata.frames/100)),end:Math.min(metadata.frames,Math.ceil((left+width)*metadata.frames/100))};
   }
-  return {setSeries,viewport,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));refreshDetail(true);paint();},refresh(){
+  return {setSeries,viewport,centerAtFrame(frame){if(!metadata||!detail||!Number.isFinite(frame))return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));refreshDetail(true);paint();},refresh(){
     if(positionViewOnly()||!canLiveScrub())cancelLive();
     const frame=appliedFrame();
     // Reuse ATF cached shift/delta paint; center the applied head on every display frame.
-    if(metadata&&editor&&!positionViewOnly()&&!pointers.size&&!moveGesture&&!dragRange&&!liveGesture)
+    if(frame!==null&&metadata&&editor&&!positionViewOnly()&&!pointers.size&&!moveGesture&&!dragRange&&!liveGesture)
       center=Math.min(metadata.frames-1,Math.round(frame));
     refreshDetail();paint();
   },dispose(){cancelLive();finishMove(false);disposed=true;reader=null;observer.disconnect();spanObserver?.disconnect();editor?.setSource(null,48000);}};

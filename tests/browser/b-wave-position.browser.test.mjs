@@ -92,6 +92,17 @@ test("B source overview and detail distinguish applied position from viewport an
     assert.equal(await page.evaluate(()=>scrollY),scrollBefore,"status must not scroll the page");
     await page.click('[data-action="pause"]');await page.waitForFunction(()=>!e.getState().transport.running);
     assert.deepEqual(await rects(),beforePlay);
+    const idle=await page.evaluate(async()=>{
+      await new Promise(r=>setTimeout(r,250)); // past final analyser window
+      const ctx=document.querySelector("[data-spectrum]").getContext("2d"),original=ctx.clearRect;
+      let paints=0,writes=0;
+      ctx.clearRect=function(...args){paints++;return original.apply(this,args);};
+      const observer=new MutationObserver(records=>{writes+=records.length;});
+      observer.observe(document.querySelector("[data-output-level]"),{childList:true,subtree:true,characterData:true});
+      for(let i=0;i<18;i++)await new Promise(requestAnimationFrame);
+      observer.disconnect();ctx.clearRect=original;return {paints,writes};
+    });
+    assert.deepEqual(idle,{paints:0,writes:0},"paused workspace must not continuously measure or paint "+JSON.stringify(idle));
     const beforeWheel=await page.evaluate(()=>e.getState().transport.position.frame);
     const detail=await page.$("[data-source-wave] [data-detail]");await detail.evaluate(el=>el.scrollIntoView({block:"center"}));const d=await detail.boundingBox();
     await page.mouse.move(d.x+d.width/2,d.y+d.height/2);await page.mouse.wheel({deltaY:80});

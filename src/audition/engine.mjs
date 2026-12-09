@@ -144,53 +144,74 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         // or replacing that player; do not wait on our own serialized queue.
         const scrub=takeScrubOwner();if(scrub)await cancelScrubOwner(scrub);
         if(stale(job))return receipt(job.id,"superseded");
-        const previous=active,priorPosition=previous?.player.state.position??0;
-        const sameSource=previous&&sameMaterial(previous.settings.source,job.settings.source);
-        const time=sameSource?previous.bundle.timeline.timeAtFrame(priorPosition):bundle.timeline.timeAtFrame(0);
-        const frame=intent==="stopped"||bundle.integratedLive?0:bundle.timeline.clampFrame(bundle.timeline.frameAtTime(time));
+        const previous=active,sameSource=previous&&sameMaterial(previous.settings.source,job.settings.source);
+        const t=bundle.timeline,oldTimeline=previous?.bundle.timeline;
         const gate=sameSource?previous?.player.state.excitation:null;
         if(gate&&(!bundle.integratedLive||!gate.enabled||gate.diverged)){
           const accepted=await player.setExcitation?.(gate.enabled,{diverged:gate.diverged});
           if(!accepted&&!gate.enabled)throw Error("入力停止中は現在入力へのIR経路が必要です。入力再開後に切り替えてください");
         }
-        // New routes already own their initial position. Avoid an extra
-        // reader rebuild or worklet acknowledgement for an unchanged frame.
-        if(player.state.position!==frame)await player.seek(frame);
-        const priorWet=wetSnapshot(previous)??parkedWet;
-        const retainedWet=priorWet&&sameWetMaterials(priorWet.settings,job.settings)?priorWet:null;
-        const t=bundle.timeline;
-        const sameWet=retainedWet&&retainedWet.start===t.start&&retainedWet.length===t.length&&retainedWet.rate===t.sampleRate;
-        const restore=bundle.independentWet?(job.wetRestore??(sameWet?retainedWet.config:null)):null;
-        if(restore){const {lastNonzero,...config}=restore;await player.configureAxis("wet",config);}
-        const priorSource=sourceSnapshot(previous)??parkedSource;
-        const retainedSource=job.sourceRestore?{material:job.settings.source,config:job.sourceRestore}:
-          priorSource&&sameMaterial(priorSource.material,job.settings.source)?priorSource:null;
-        const targetSource=player.state.axes?.source;
-        // Source settings are independent of IR material and placement. Map
-        // the saved comparison coordinates through their physical time.
-        if(targetSource&&retainedSource){
-          const saved=retainedSource.config;
-          const {origin=previous.bundle.timeline.start,rate=previous.bundle.timeline.sampleRate,length=previous.bundle.timeline.length,...config}=saved;
-          const toNew=f=>bundle.timeline.clampFrame(bundle.timeline.frameAtTime((origin+f)/rate));
-          const full=config.rangeStartFrame===0&&config.rangeEndFrame===length;
-          const start=full?0:toNew(config.rangeStartFrame),end=full?bundle.timeline.length:toNew(config.rangeEndFrame);
-          if(start>=end)throw Error("原音反復範囲を新しい比較座標へ移せません");
-          const anchor=intent==="stopped"?frame:config.frame===undefined?frame:toNew(config.frame);
-          if(config.speed!==targetSource.speed||config.repeat!==targetSource.repeat||start!==targetSource.rangeStartFrame||end!==targetSource.rangeEndFrame||config.loopStyle!==targetSource.loopStyle||anchor!==targetSource.frame||!!config.returning!==!!targetSource.returning){
-            await player.configureAxis("source",{...config,rangeStartFrame:start,rangeEndFrame:end,frame:anchor});
+        // The comparison timeline and the installed route's accepted PCM
+        // cursor own this conversion. Never feed a display prediction back.
+        function snapshotHandoff(){
+          const time=sameSource?oldTimeline.timeAtFrame(previous.player.state.position):t.timeAtFrame(0);
+          const frame=intent==="stopped"||bundle.integratedLive?0:t.clampFrame(t.frameAtTime(time));
+          const priorWet=wetSnapshot(previous)??parkedWet;
+          const retainedWet=priorWet&&sameWetMaterials(priorWet.settings,job.settings)?priorWet:null;
+          const sameWet=retainedWet&&retainedWet.start===t.start&&retainedWet.length===t.length&&retainedWet.rate===t.sampleRate;
+          const restore=bundle.independentWet?(job.wetRestore??(sameWet?retainedWet.config:null)):null;
+          const priorSource=sourceSnapshot(previous)??parkedSource;
+          const retainedSource=job.sourceRestore?{material:job.settings.source,config:job.sourceRestore}:
+            priorSource&&sameMaterial(priorSource.material,job.settings.source)?priorSource:null;
+          return {frame,retainedWet,restore,retainedSource};
+        }
+        const axisMatches=(axis,config)=>Object.entries(config).every(([k,v])=>k==="returning"?!!axis[k]===!!v:axis[k]===v);
+        async function applyHandoff({frame,restore,retainedSource}){
+          // Warm up the candidate while the previous route remains audible.
+          // A second pass is necessary only if the authoritative cursor moved.
+          if(player.state.position!==frame)await player.seek(frame);
+          if(restore){
+            const {lastNonzero,...config}=restore;
+            const wet=player.state.axes?.wet;
+            if(!wet||!axisMatches(wet,config))await player.configureAxis("wet",config);
+          }
+          const targetSource=player.state.axes?.source;
+          if(targetSource&&retainedSource){
+            const saved=retainedSource.config;
+            const {origin=oldTimeline.start,rate=oldTimeline.sampleRate,length=oldTimeline.length,...config}=saved;
+            const toNew=f=>t.clampFrame(t.frameAtTime((origin+f)/rate));
+            const full=config.rangeStartFrame===0&&config.rangeEndFrame===length;
+            const start=full?0:toNew(config.rangeStartFrame),end=full?t.length:toNew(config.rangeEndFrame);
+            if(start>=end)throw Error("原音反復範囲を新しい比較座標へ移せません");
+            const anchor=intent==="stopped"?frame:config.frame===undefined?frame:toNew(config.frame);
+            const next={...config,rangeStartFrame:start,rangeEndFrame:end,frame:anchor};
+            if(!axisMatches(targetSource,next))await player.configureAxis("source",next);
           }
         }
+        let handoff=snapshotHandoff();
+        await applyHandoff(handoff);
         if(stale(job))return receipt(job.id,"superseded");
-        // Old audio remains active until the candidate is prepared/seeked.
-        // The existing player owns the audio safety graph. This first
-        // handoff is pause/start, not a claimed sample-continuous crossfade.
         const wasRunning=!!previous?.player.state.running;
-        if(wasRunning)await previous.player.pause();
-        if(stale(job)){
-          if(wasRunning&&intent==="playing"&&playReady&&!closed)await previous.player.play();
-          return receipt(job.id,"superseded");
-        }
+        let paused=false;
+        const resumePrevious=async()=>{
+          if(paused&&intent==="playing"&&playReady&&!closed)await previous.player.play();
+        };
         try{
+          if(wasRunning){
+            await previous.player.pause();paused=true;
+            if(!stale(job)&&sameSource&&!bundle.integratedLive){
+              // pause() acknowledges the render-thread position, which can
+              // differ from the initial snapshot after asynchronous seeking.
+              // Keep the independent Wet/source positions and return direction.
+              const final=snapshotHandoff();
+              if(final.frame!==handoff.frame||
+                !sameFields(final.restore,handoff.restore)||
+                !sameFields(final.retainedSource?.config,handoff.retainedSource?.config))
+                await applyHandoff(final);
+              handoff=final;
+            }
+          }
+          if(stale(job)){await resumePrevious();return receipt(job.id,"superseded");}
           const epoch=intentEpoch;
           if(intent==="playing"&&playReady){
             const accepted=await player.play();
@@ -199,13 +220,14 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
           }
           if(stale(job)){
             await player.pause();
-            if(wasRunning&&intent==="playing"&&playReady&&!closed)await previous.player.play();
+            await resumePrevious();
             return receipt(job.id,"superseded");
           }
         }catch(e){
-          if(wasRunning&&intent==="playing"&&playReady&&!closed)await previous.player.play();
+          await resumePrevious();
           throw e;
         }
+        const {retainedWet,restore,retainedSource}=handoff,targetSource=player.state.axes?.source;
         // Apply the latest independent master volume, even if preparation
         // began before a volume edit. Never replay an outdated play intent.
         player.setVolume(mix.gain);

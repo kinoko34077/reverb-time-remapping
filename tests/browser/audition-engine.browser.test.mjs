@@ -15,8 +15,9 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     const result=await page.evaluate(async()=>{
       const {createAuditionEngine}=await import("/src/audition/engine.mjs");
       const {createBrowserAuditionBackend}=await import("/src/audition/browser-backend.mjs");
-      const old=AudioContext.prototype.createWaveShaper;let tap,routeCount=0;
-      AudioContext.prototype.createWaveShaper=function(){routeCount++;const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
+      const old=AudioContext.prototype.createWaveShaper,Worklet=window.AudioWorkletNode;let tap,routeCount=0,protectionCount=0;
+      window.AudioWorkletNode=class extends Worklet{constructor(...args){super(...args);routeCount++;}};
+      AudioContext.prototype.createWaveShaper=function(){protectionCount++;const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
       const mediaElements=[],handlers=new Map(),mediaSession={playbackState:"none",setActionHandler:(name,fn)=>handlers.set(name,fn)};
       let external=false;
       const e=createAuditionEngine({backend:createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000}),mediaSession,isExternalPause:()=>external,
@@ -125,16 +126,17 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
             dry:b.status==="accepted"&&c.status==="accepted"&&b.data.channels.every((ch,i)=>ch.every((v,j)=>v===c.data.channels[i][j])),
             unchanged:a.status==="accepted"&&after.status==="accepted"&&a.data.channels.every((ch,i)=>ch.every((v,j)=>v===after.data.channels[i][j]))});
         }
-        return {...baseline,signedReferences,independent:{...playback,signedStart:signed.start,expectedStart:delayFrames,leadingSilent:leading.status==="accepted"&&leading.data.channels.every(c=>c.every(v=>v===0)),signedWetAccepted:signedWet.status==="accepted"},long:{bounded:src.bounded&&dry.bounded&&wet.bounded,dryBasis:dry.basis,wetBasis:wet.basis,
+        return {...baseline,protectionCount,signedReferences,independent:{...playback,signedStart:signed.start,expectedStart:delayFrames,leadingSilent:leading.status==="accepted"&&leading.data.channels.every(c=>c.every(v=>v===0)),signedWetAccepted:signedWet.status==="accepted"},long:{bounded:src.bounded&&dry.bounded&&wet.bounded,dryBasis:dry.basis,wetBasis:wet.basis,
           frames:src.frames,wetFrames:wet.frames,dryMatch,wetFinite,wetEnergy,tailSilent,target,tailPosition,
           spectrum:spectrum.status==="accepted"?spectrum.data.results.length:0}};
-      }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;}
+      }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;window.AudioWorkletNode=Worklet;}
     });
     assert.deepEqual(result.background.pause,{route:"stopped",track:"ended",cleared:true,removed:true});
     assert.ok(result.background.newMedia&&result.background.owned&&result.background.cap&&result.background.resume>=result.background.prior,JSON.stringify(result.background));
     assert.ok(result.peak>.01&&result.peak<=.901,JSON.stringify(result));
     assert.ok(result.before>12000,JSON.stringify(result));assert.equal(result.mix,.7);
     const live=result.liveEvidence;
+    assert.equal(result.protectionCount,1,"all audition routes share one final protection stage");
     assert.equal(live.live,true);assert.equal(live.routeCount,live.initialRoutes);
     assert.equal(live.seriesRetained,true);assert.ok(live.after>result.before,JSON.stringify(live));
     // A half-period delayed copy cancels the steady 250Hz input on the

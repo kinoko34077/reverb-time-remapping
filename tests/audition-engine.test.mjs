@@ -491,3 +491,56 @@ test("returning to the source axis uses current passage for moving sources and p
     assert.equal(e.getState().transport.source.speed,0);
   }finally{await e.dispose();}
 });
+
+test("route handoff uses final accepted pause cursor after asynchronous candidate preparation",async()=>{
+  const {engine:e,routes}=harness({sourceAxes:true,timelineFor:settings=>createComparisonTimeline({interval:{start:settings.strategy==="reverse"?-4800:0,end:48000},sampleRate:48000})});
+  try{
+    await e.transport.play();
+    const old=routes.at(-1);
+    old.state.position=1000;old.state.axes.source.frame=1000;
+    const pause=old.pause.bind(old);
+    old.pause=async()=>{old.state.position=2400;old.state.axes.source.frame=2400;await pause();};
+    assert.equal((await e.reverb.setStrategy("reverse")).status,"accepted");
+    assert.equal(e.getState().transport.position.frame,7200);
+    assert.equal(e.getState().transport.running,true);
+    assert.equal(old.disposed,true);
+  }finally{await e.dispose();}
+});
+
+test("handoff snapshots final independent Wet and source return direction, without overriding fixed references",async()=>{
+  const {engine:e,routes}=harness({sourceAxes:true});
+  try{
+    await e.transport.play();await e.reverb.setTarget("wet");
+    const old=routes.at(-1);
+    Object.assign(old.state.axes.source,{frame:1000,speed:-.5,repeat:true,rangeStartFrame:100,rangeEndFrame:4000,loopStyle:"pingpong"});
+    Object.assign(old.state.axes.wet,{frame:3000,speed:.5,repeat:true,rangeStartFrame:100,rangeEndFrame:8000,loopStyle:"pingpong"});
+    old.state.position=1000;
+    const pause=old.pause.bind(old);
+    old.pause=async()=>{old.state.position=1200;Object.assign(old.state.axes.source,{frame:1200,returning:true});Object.assign(old.state.axes.wet,{frame:3400,returning:true});await pause();};
+    assert.equal((await e.reverb.setStrategy("wet-buffer")).status,"accepted");
+    let s=e.getState().transport;
+    assert.equal(s.source.frame,1200);assert.equal(s.source.returning,true);
+    assert.equal(s.wet.frame,3400);assert.equal(s.wet.returning,true);
+    await e.transport.setSpeed(0);await e.reverb.editTargetTime({freeze:true});
+    const fixed=routes.at(-1),sourceFrame=fixed.state.axes.source.frame,wetFrame=fixed.state.axes.wet.frame;
+    assert.equal((await e.reverb.setStrategy("wet-spectral")).status,"accepted");
+    s=e.getState().transport;
+    assert.equal(s.source.frame,sourceFrame);assert.equal(s.wet.frame,wetFrame);
+  }finally{await e.dispose();}
+});
+
+test("failure during final cursor correction restores the last-good running route",async()=>{
+  const {engine:e,routes,bundles}=harness();
+  try{
+    await e.transport.play();
+    const old=routes.at(-1),pause=old.pause.bind(old),make=bundles[0].createRoute.bind(bundles[0]);
+    old.state.position=100;
+    bundles[0].createRoute=async(...args)=>{const next=await make(...args),seek=next.seek.bind(next);
+      next.seek=async frame=>{if(frame===200)throw Error("final cursor failed");return seek(frame);};return next;};
+    old.pause=async()=>{old.state.position=200;await pause();};
+    assert.equal((await e.mix.setWet(.7)).status,"failed");
+    assert.equal(e.getState().transport.running,true);assert.equal(e.getState().transport.position.frame,200);
+    assert.equal(e.getState().applied.mix.wet,.5);assert.equal(old.disposed,false);
+    assert.equal(routes.at(-1).disposed,true);
+  }finally{await e.dispose();}
+});

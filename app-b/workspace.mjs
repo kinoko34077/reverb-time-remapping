@@ -99,7 +99,7 @@ export function mountAuditionWorkspace(root,engine){
     if(!r||!a||!engine.capabilities().sourceLoop||r.sampleRate!==a.sampleRate)return;
     return call(engine.transport.setLoop({domain:"source",sampleRate:r.sampleRate,start:r.start,end:r.end,boundary:r.boundary})).then(refreshSourceDraft);
   }
-  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly||!!state.transport.integrated,onSeek:seekCommon,getRange:sourceRange,
+  const sourceWave=createWorkspaceWave({root:$("[data-source-wave]"),engine,onViewportChange:viewportChanged,series:"source",detail:true,getFrame:sourceFrame,getViewOnly:()=>sourceViewOnly||!!state.transport.integrated,onSeek:seekCommon,getRange:sourceRange,
     onRangeDraft:(edge,frame,r)=>sourceRangeDraft=sourceEdge(edge,frame,r),
     onRangeMoveDraft:(delta,r)=>{
       const a=state.transport.source;if(!a)return r;
@@ -110,7 +110,7 @@ export function mountAuditionWorkspace(root,engine){
   const comparisonName=()=>$("[data-comparison-series]").value;
   const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"?wetFrame():commonFrame();
   const comparisonSeekable=()=>!state.transport.integrated&&comparisonName()!=="reconstructed-ir"&&engine.analysis.describe(comparisonName())?.domain==="comparison";
-  const comparisonWave=createWorkspaceWave({root:$("[data-comparison-wave]"),engine,series:"dry",detail:true,getFrame:comparisonFrame,getViewOnly:()=>!comparisonSeekable(),onSeek:seekCommon});
+  const comparisonWave=createWorkspaceWave({root:$("[data-comparison-wave]"),engine,onViewportChange:viewportChanged,series:"dry",detail:true,getFrame:comparisonFrame,getViewOnly:()=>!comparisonSeekable(),onSeek:seekCommon});
   function updateComparisonWave(){
     if(!$(".comparison-wave").open)return;
     const name=comparisonName(),m=engine.analysis.describe(name);
@@ -125,7 +125,7 @@ export function mountAuditionWorkspace(root,engine){
   action("source-here").onclick=()=>sourceWave.centerAtFrame(sourceFrame());
   action("source-view").onclick=()=>{sourceViewOnly=!sourceViewOnly;action("source-view").setAttribute("aria-pressed",String(sourceViewOnly));sourceWave.refresh();};
   $("[data-source-detail]").ontoggle=()=>{if($("[data-source-detail]").open)sourceWave.centerAtFrame(sourceFrame());};
-  const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,series:"ir",detail:true,getRange:currentRange,
+  const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,onViewportChange:viewportChanged,series:"ir",detail:true,getRange:currentRange,
     getFrame:()=>wetMode()?wetFrame():state.applied?.spectral?.startFrame??currentRange()?.start??0,
     getViewOnly:()=>viewOnly||!editable(),canSeek:timeEditable,canLiveScrub:()=>wetMode()&&engine.capabilities().liveWetScrub,onLiveScrub:p=>void call(engine.reverb.scrubWet(p)),
     onSeek:p=>applyEdit({reference:{axis:targetAxis(),frame:p.frame,sampleRate:p.sampleRate}}),
@@ -260,7 +260,10 @@ export function mountAuditionWorkspace(root,engine){
       }else if(!dead&&$("[data-analysis-target]").value==="material"&&engine.analysis.describe("wet")?.seriesRevision===w.seriesRevision){
         clearSpectrum();lastAnalysis=0;
       }
-    }finally{measuring=false;}
+    }finally{
+      measuring=false;
+      if(!dead&&(!state.transport.running)&&((engine.analysis.describe("dry")?.seriesRevision!==d.seriesRevision)||(engine.analysis.describe("wet")?.seriesRevision!==w.seriesRevision)||Math.min(d.frames-1,Math.max(0,Math.round(state.transport.position.frame)))!==frame||Math.min(w.frames-1,Math.max(0,Math.round(state.transport.wet?.frame??frame)))!==wetFrame))scheduleFrame();
+    }
   }
   const setField=(el,value)=>{const text=String(value);if(document.activeElement!==el&&el.value!==text)el.value=text;};
   const timePrecision=sr=>Math.max(3,Math.ceil(Math.log10(sr)));
@@ -308,6 +311,8 @@ export function mountAuditionWorkspace(root,engine){
       }
     }
   }
+  // ATF-style event-driven display: viewport edits also invalidate a paused spectrogram.
+  function viewportChanged(){if(!state.transport.running&&$(".spectrogram").open)scheduleFrame();}
   function paintTransport(){
     displayFrames=engine.transport.displayFrames();
     const a=state.applied,common=$("[data-common-position]");
@@ -409,7 +414,7 @@ export function mountAuditionWorkspace(root,engine){
     if(sd)sourceWave.setSeries(sd);if(id)irWave.setSeries(id,name);
     $("[data-ir-wave] [data-overview]").setAttribute("aria-label",name==="wet"?"合成済みWet全体波形":"IR全体波形");
     $("[data-ir-wave] [data-detail]").setAttribute("aria-label",name==="wet"?"合成済みWet拡大波形":"IR拡大波形");
-    paintTransport();if($(".spectrogram").open)updateSpectrogram();updateComparisonWave();
+    updateComparisonWave();
   }
   const commonInput=$("[data-common-position]");
   commonInput.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();commonInput.blur();}};
@@ -498,15 +503,16 @@ export function mountAuditionWorkspace(root,engine){
       Math.max(step,Math.min(analysisResults.maxHz,(selectedHz??1000)+(e.key==="ArrowLeft"?-step:step)));
     drawSpectrum();
   };
-  $(".analysis").ontoggle=()=>{if($(".analysis").open){lastAnalysis=0;void analyze();}else engine.analysis.releaseBranches();};
-  const onVisibility=()=>{if(document.hidden)engine.analysis.releaseBranches();};
+  $(".analysis").ontoggle=()=>{if($(".analysis").open){lastAnalysis=0;}else engine.analysis.releaseBranches();scheduleFrame();};
+  const onVisibility=()=>{if(document.hidden){engine.analysis.releaseBranches();if(raf)cancelAnimationFrame(raf);raf=0;}else scheduleFrame();};
   document.addEventListener("visibilitychange",onVisibility);
   function observeOutput(){
     if(dead||document.hidden)return;
     const showSpectrum=$(".analysis").open&&$("[data-analysis-target]").value==="output";
     const result=engine.analysis.readOutput({spectrum:showSpectrum});
     const fmt=v=>v>0?(20*Math.log10(v)).toFixed(1):"−∞";
-    $("[data-output-level]").textContent=result.status==="accepted"?result.data.levels.map(c=>fmt(c.peak)).join(" / ")+" dBFS":"—";
+    const level=$("[data-output-level]"),text=result.status==="accepted"?result.data.levels.map(c=>fmt(c.peak)).join(" / ")+" dBFS":"—";
+    if(level.textContent!==text)level.textContent=text;
     if(showSpectrum){
       $(".legend").hidden=true;
       $("[data-analysis-basis]").textContent="保護後WebAudio出力 · 左右各チャンネルの最大スペクトル";
@@ -522,7 +528,11 @@ export function mountAuditionWorkspace(root,engine){
     if($("[data-analysis-target]").value==="output")observeOutput();else void analyze();
   };
   // One display owner like ATF: ordinary progress must not rerender controls.
-  let lastSlow=0,lastMeter=0,renderKey=null,lastTransportStructure=null;
+  let lastSlow=0,lastMeter=0,renderKey=null,lastTransportStructure=null,drainUntil=0;
+  // Pause/Stop mute the native route with a short gain ramp; retain a
+  // final measured analyser window (2048 frames at 48 kHz) after that ramp.
+  const OUTPUT_DRAIN_MS=150;
+  function scheduleFrame(){if(!dead&&!document.hidden&&!raf)raf=requestAnimationFrame(frame);}
   // Compare only settings that change the controls, not the clock or
   // integrated history counters that paintTransport draws every frame.
   function transportStructure(t){
@@ -532,29 +542,34 @@ export function mountAuditionWorkspace(root,engine){
       !!e,e?.enabled,e?.diverged,e?.history,...axis(a),...axis(w),i?.rate,i?.lastNonzero,i?.fault];
   }
   function acceptState(next,structure=transportStructure(next.transport)){
+    if(state.transport.running&&!next.transport.running)drainUntil=performance.now()+OUTPUT_DRAIN_MS;
     state=next;lastTransportStructure=structure;
     const key=JSON.stringify([next.requested,next.applied?.revision,next.applied?.seriesRevision,next.comparisonSlots,next.pending,next.error,structure]);
     if(key!==renderKey){renderKey=key;render(next);}
+    scheduleFrame();
   }
   function acceptProgress(transport){
     const structure=transportStructure(transport);
     const next={...state,transport};
-    if(lastTransportStructure&&structure.every((value,index)=>Object.is(value,lastTransportStructure[index]))){state=next;return;}
+    if(lastTransportStructure&&structure.every((value,index)=>Object.is(value,lastTransportStructure[index]))){
+      if(transport.running||transport.position.frame!==state.transport.position.frame||transport.wet?.frame!==state.transport.wet?.frame){state=next;scheduleFrame();}else state=next;
+      return;
+    }
     acceptState(next,structure);
   }
   function frame(now){
-    if(dead)return;
-    if(!document.hidden){
-      paintTransport();
-      const target=$("[data-analysis-target]").value,shown=$(".analysis").open;
-      if(shown&&target==="output")observeOutput();
-      else if(now-lastMeter>=33){lastMeter=now;observeOutput();}
-      if(shown&&target==="branches")void analyze();
-      if(now-lastSlow>=150){lastSlow=now;if(shown&&target==="material")void analyze();if($(".spectrogram").open)updateSpectrogram();}
+    raf=0;
+    if(dead||document.hidden)return;
+    const running=state.transport.running,draining=now<drainUntil;
+    paintTransport();
+    const target=$("[data-analysis-target]").value,shown=$(".analysis").open;
+    if(!running||shown&&target==="output"||now-lastMeter>=33){lastMeter=now;observeOutput();}
+    if(shown&&target==="branches")void analyze();
+    if(!running||now-lastSlow>=150){
+      lastSlow=now;if(shown&&target==="material")void analyze();if($(".spectrogram").open)updateSpectrogram();
     }
-    raf=requestAnimationFrame(frame);
+    if(running||draining)scheduleFrame();
   }
   const unsubscribe=engine.subscribe(acceptState,{onProgress:acceptProgress});
-  raf=requestAnimationFrame(frame);
   return {dispose(){dead=true;document.removeEventListener("visibilitychange",onVisibility);engine.analysis.releaseBranches();wheel.close();digitDraft=null;cancelAnimationFrame(raf);unsubscribe();sourceWave.dispose();irWave.dispose();comparisonWave.dispose();spectrogram.dispose();root.replaceChildren();}};
 }

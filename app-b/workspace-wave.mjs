@@ -4,7 +4,7 @@ import {keyboardSourceFrame} from "../shared/atf/source-timeline.mjs";
 
 // Thin presentation adapter. The API supplies bounded PCM; the shared
 // ATF editor and overview own waveform sampling, drawing and gesture geometry.
-export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeMoveDraft=()=>{},onRangeCommit=()=>{},onRangeCancel=()=>{},onSeek=()=>{},getFrame=()=>0,getViewOnly=()=>false,canSeek=()=>true,canLiveScrub=()=>false,onLiveScrub=()=>{}}){
+export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeMoveDraft=()=>{},onRangeCommit=()=>{},onRangeCancel=()=>{},onSeek=()=>{},getFrame=()=>0,getViewOnly=()=>false,canSeek=()=>true,canLiveScrub=()=>false,onLiveScrub=()=>{},onViewportChange=()=>{}}){
   const canvas=root.querySelector("[data-overview]"),position=root.querySelector("[data-position]"),
     range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]"),
     overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]"),overviewActions=root.querySelector("[data-overview-actions]");
@@ -28,7 +28,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     detailPosition.dataset.frame=String(frame);
     detailPosition.hidden=!width||fraction<0||fraction>1;
     detailPosition.style.left=100*fraction+"%";
-
+    onViewportChange();
   }
   function refreshDetail(force=false){
     if(!editor||!metadata||!detailCanvas.clientWidth)return;
@@ -37,27 +37,30 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     paintDetailPosition();
   }
   const setOverviewStatus=text=>{if(overviewStatus)overviewStatus.textContent=text;};
+  const setAttr=(el,name,value)=>{value=String(value);if(el.getAttribute(name)!==value)el.setAttribute(name,value);};
+  const setStyle=(el,name,value)=>{if(el.style[name]!==value)el.style[name]=value;};
+  const setHidden=(el,value)=>{if(el.hidden!==value)el.hidden=value;};
   const paint=(redraw=false)=>{
     if(!reader||disposed||!canvas.clientWidth)return;
     if(redraw)drawOverviewPeaks(canvas,reader.overviewPeaks,{source:reader,cssHeight:canvas.clientHeight,minWidth:1,distinguishUnavailable:true,channelView:editor?.getChannelView()??"aggregate"});
     const n=reader.sourceFrames;
     if(redraw)canvas.dataset.ready=String(reader.overviewPeaks?.filter(Boolean).length??0);
-    position.style.left=100*Math.max(0,Math.min(n,getFrame()))/n+"%";
-    canvas.setAttribute("aria-valuemax",String(n-1));
+    setStyle(position,"left",100*Math.max(0,Math.min(n,getFrame()))/n+"%");
+    setAttr(canvas,"aria-valuemax",n-1);
     const cursor=detail&&positionViewOnly()?center:appliedFrame();
-    canvas.setAttribute("aria-valuenow",String(Math.min(n-1,Math.max(0,Math.round(cursor)))));
-    canvas.setAttribute("aria-valuetext",((cursor+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
+    setAttr(canvas,"aria-valuenow",Math.min(n-1,Math.max(0,Math.round(cursor))));
+    setAttr(canvas,"aria-valuetext",((cursor+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
     paintDetailPosition();
-    const r=getRange();range.hidden=!r;
-    if(r&&(!editor||!detailCanvas.clientWidth)){range.style.left=100*r.start/n+"%";range.style.width=100*(r.end-r.start)/n+"%";}
+    const r=getRange();setHidden(range,!r);
+    if(r&&(!editor||!detailCanvas.clientWidth)){setStyle(range,"left",100*r.start/n+"%");setStyle(range,"width",100*(r.end-r.start)/n+"%");}
     if(moveHandle){
-      moveHandle.hidden=!r||r.end-r.start>=n||getViewOnly();
+      setHidden(moveHandle,!r||r.end-r.start>=n||getViewOnly());
       if(r){
-        moveHandle.style.left=100*(r.start+r.end)/2/n+"%";
-        moveHandle.setAttribute("aria-valuemin","0");
-        moveHandle.setAttribute("aria-valuemax",String(n-r.end+r.start));
-        moveHandle.setAttribute("aria-valuenow",String(r.start));
-        moveHandle.setAttribute("aria-valuetext",(r.start/metadata.sampleRate).toFixed(3)+" s");
+        setStyle(moveHandle,"left",100*(r.start+r.end)/2/n+"%");
+        setAttr(moveHandle,"aria-valuemin",0);
+        setAttr(moveHandle,"aria-valuemax",n-r.end+r.start);
+        setAttr(moveHandle,"aria-valuenow",r.start);
+        setAttr(moveHandle,"aria-valuetext",(r.start/metadata.sampleRate).toFixed(3)+" s");
       }
     }
   };
@@ -225,7 +228,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   canvas.addEventListener("keydown",e=>{if(!metadata||!navigationKey(e))return;
     const frame=keyboardSourceFrame(e.key,detail&&positionViewOnly()?center:appliedFrame(),metadata.frames,e.shiftKey?1:metadata.sampleRate*2);
     if(frame!==null){e.preventDefault();seek(frame);}});
-  const observer=new ResizeObserver(()=>{paint(true);refreshDetail(true);});observer.observe(root);
+  const observer=new ResizeObserver(()=>{paint(true);refreshDetail(true);onViewportChange();});observer.observe(root);
   function viewport(){
     if(!metadata||!editor)return null;
     if(overviewViewport.hidden)return null;

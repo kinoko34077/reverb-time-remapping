@@ -33,12 +33,12 @@ test("B IR waveform preserves endpoint drag geometry, reference scroll and visua
     await accepted(()=>e.getState().applied?.irRange.start===1920&&!e.getState().pending.length);
     const canvas=await page.$("[data-ir-wave] [data-detail]");
     await canvas.evaluate(el=>el.scrollIntoView({block:"center"}));
-    const marker=()=>page.$eval("[data-ir-wave] [data-edge-a]",el=>({hidden:el.hidden,x:el.getBoundingClientRect().left+el.getBoundingClientRect().width/2,left:el.style.left}));
+    const marker=()=>page.$eval("[data-ir-wave] [data-edge-a]",el=>({hidden:el.hidden,x:el.getBoundingClientRect().left+el.getBoundingClientRect().width/2,y:el.getBoundingClientRect().top+el.getBoundingClientRect().height/2,left:el.style.left}));
     const range=()=>page.evaluate(()=>({range:e.getState().applied.irRange,revision:e.getState().applied.revision}));
     const interaction=()=>page.$eval("[data-ir-wave] .detail-wave",el=>el.dataset.interaction);
     await accepted(()=>!document.querySelector("[data-ir-wave] [data-edge-a]").hidden&&
       Number(document.querySelector("[data-ir-wave] [data-detail]").dataset.spanFrames)>0);
-    const prior=await range(),m=await marker(),box=await canvas.boundingBox(),y=box.y+box.height/2;
+    const prior=await range(),m=await marker(),box=await canvas.boundingBox(),y=m.y;
     assert.equal(m.hidden,false);
     const targetX=Math.min(box.x+box.width-20,m.x+40);
     await page.mouse.move(m.x,y);await page.mouse.down();
@@ -60,7 +60,7 @@ test("B IR waveform preserves endpoint drag geometry, reference scroll and visua
     assert.ok(edited.range.start<edited.range.end);
     await accepted(()=>!document.querySelector("[data-ir-wave] [data-edge-a]").hidden);
     const repainted=await marker(),rect=await canvas.boundingBox(),midY=rect.y+rect.height/2;
-    await page.mouse.move(repainted.x,midY);await page.mouse.down();
+    await page.mouse.move(repainted.x,repainted.y);await page.mouse.down();
     assert.equal(await interaction(),"a","the repainted handle remains directly selectable");
     await page.mouse.up();
     // In B, plain scroll moves IR reference (not the legacy window-start

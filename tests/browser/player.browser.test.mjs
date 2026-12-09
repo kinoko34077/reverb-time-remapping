@@ -5,6 +5,8 @@ import puppeteer from "puppeteer-core";
 import {cleanupTestProcesses} from "../../shared/atf/test-process-cleanup.mjs";
 
 async function tapWave(page,canvasSelector,seekSelector){
+  await page.$eval(canvasSelector,canvas=>canvas.scrollIntoView({block:"center"}));
+  await page.waitForFunction(({canvasSelector,seekSelector})=>{const c=document.querySelector(canvasSelector),s=document.querySelector(seekSelector);return !s.disabled&&!c.parentElement.dataset.interaction;},{},{canvasSelector,seekSelector});
   const tap=await page.evaluate(({canvasSelector,seekSelector})=>{
     const canvas=document.querySelector(canvasSelector),rect=canvas.getBoundingClientRect();
     const max=Number(canvas.getAttribute("aria-valuemax")),local=Number(canvas.getAttribute("aria-valuenow"));
@@ -15,12 +17,7 @@ async function tapWave(page,canvasSelector,seekSelector){
       tolerance:Math.max(2,Math.ceil(span*.005)),expected:Math.round(before+target-center)};
   },{canvasSelector,seekSelector});
   assert.ok(Math.abs(tap.expected-tap.before)>1,JSON.stringify({canvasSelector,seekSelector,tap}));
-  await page.evaluate(({canvasSelector,x,y})=>{
-    const canvas=document.querySelector(canvasSelector),options={pointerId:71,pointerType:"touch",isPrimary:true,
-      button:0,clientX:x,clientY:y,bubbles:true,cancelable:true};
-    canvas.dispatchEvent(new PointerEvent("pointerdown",{...options,buttons:1}));
-    canvas.dispatchEvent(new PointerEvent("pointerup",{...options,buttons:0}));
-  },{canvasSelector,x:tap.x,y:tap.y});
+  await page.touchscreen.tap(tap.x,tap.y);
   await page.waitForFunction((selector,frame,tolerance)=>Math.abs(Number(document.querySelector(selector).value)-frame)<=tolerance,
     {timeout:2000},seekSelector,tap.expected,tap.tolerance).catch(async error=>{throw Error(`${error.message}; tap=${JSON.stringify({
       ...tap,actual:Number(await page.$eval(seekSelector,element=>element.value)),

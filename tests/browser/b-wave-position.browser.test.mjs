@@ -81,11 +81,12 @@ test("B source overview and detail distinguish applied position from viewport an
       const samples=[];let spectrumPaints=0;
       const spectrum=document.querySelector("[data-spectrum]"),ctx=spectrum.getContext("2d"),original=ctx.clearRect;
       ctx.clearRect=function(...args){spectrumPaints++;return original.apply(this,args);};
-      for(let i=0;i<12;i++){await new Promise(requestAnimationFrame);const el=document.querySelector("[data-source-wave] [data-detail-position]");samples.push({frame:Number(el.dataset.frame),left:parseFloat(el.style.left)});}
+      for(let i=0;i<24;i++){const time=await new Promise(requestAnimationFrame);const el=document.querySelector("[data-source-wave] [data-detail-position]");samples.push({time,frame:Number(el.dataset.frame),left:parseFloat(el.style.left),applied:e.getState().transport.position.frame,display:e.transport.displayFrames().position});}
       ctx.clearRect=original;return {samples,spectrumPaints};
     });
     assert.ok(observed.spectrumPaints>=6,"actual spectrum should repaint at display cadence "+JSON.stringify(observed));
-    assert.ok(new Set(observed.samples.map(x=>x.frame)).size>=3,"playhead should advance during consecutive frames");
+    assert.ok(new Set(observed.samples.map(x=>x.frame)).size>=18,"playhead should advance on most display frames "+JSON.stringify(observed));
+    assert.ok(observed.samples.some(x=>x.display>x.applied),"real render clock should support interpolation between progress reports");
     assert.ok(observed.samples.every(x=>Math.abs(x.left-50)<1),"follow must keep the actual head centered "+JSON.stringify(observed));
     assert.deepEqual(await rects(),beforePlay,"output status must not move transport buttons");
     assert.equal(await page.evaluate(()=>scrollY),scrollBefore,"status must not scroll the page");

@@ -2,7 +2,7 @@ import {createSourcePCMBridge} from "../shared/atf/source-pcm-bridge.mjs";
 import {createScrubPair} from "./scrub-pair.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {matchKernelSampleRate,renderConvolutionHistory} from "./progressive-convolution.mjs";
-import {axisPlan,axisSource} from "./scrub-pair.mjs";
+import {axisPlan,axisSource,displayAxisFrame} from "./scrub-pair.mjs";
 import {createPreviewOutputProtection} from "./output-protection.mjs";
 import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuration} from "../shared/atf/scrub-kinetics.mjs";
 
@@ -79,7 +79,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(ctx.currentTime<branchObservation.readyAt)return null;
     return {dry:branchObservation.dry.analysers,wet:branchObservation.wet.analysers};
   }
-  const report=(extra={})=>onState({position,running,wetSignal:current?.wetSignal,...extra});
+  let displayProgress=null;
+  const report=(extra={})=>{displayProgress=extra.event?.type==="progress"?extra.event:null;onState({position,running,wetSignal:current?.wetSignal,...extra});};
   function ensure(){if(disposed)throw Error("再生機構は終了済みです");}
   function gestureFor(name){
     let gesture=waveGestures.get(name);
@@ -268,6 +269,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   // A new load, Stop or disposal invalidates only pending candidate waits.
   // Old bridges remain audible until the accepted handoff.
   function invalidateCandidates(){
+    displayProgress=null;
     const token=++revision;
     for(const cancel of [...candidateWaits])cancel();
     return token;
@@ -641,6 +643,13 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   function isWaveGestureActive(name){return waveGestures.has(name);}
   return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,triggerImpulse,
     setIntegratedRate:rate=>current?.setIntegratedRate?.(rate),isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
+    displayFrames(){
+      const now=ctx.currentTime;
+      if(current?.displayFrames){const axes=current.displayFrames(now);return {position:axes.source??position,wet:axes.wet??null};}
+      const length=currentSignal?.sourceFrames??currentSignal?.channels?.[0]?.length;
+      return {position:Number.isSafeInteger(length)&&length>0?
+        displayAxisFrame(displayProgress,liveSourceMapping?.reader??currentSignal?.source,position,length,currentSignal.sampleRate,now,running&&liveSourceConfig?.speed!==0):position,wet:null};
+    },
     get state(){return {position,running,integrated:current?.integrated??null,excitation:currentGraph?{enabled:excitationEnabled,diverged:historyDiverged,
       history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:current?.excitation??null,axes:liveSourceConfig?{source:liveSourceState()}:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

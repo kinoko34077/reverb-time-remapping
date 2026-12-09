@@ -170,7 +170,7 @@ test("real Wet Buffer/PV Worklets keep independent axes and non-DC freeze output
     const geometry=await page.evaluate(()=>{
       const c=document.querySelector("#wave-detail"),m=document.querySelector("#wave-a-marker");
       const r=c.getBoundingClientRect(),a=m.getBoundingClientRect();
-      return {x:a.x+a.width/2,y:r.y+r.height*.6,w:r.width,span:Number(c.dataset.spanFrames),center:Number(c.getAttribute("aria-valuenow")),left:r.left};
+      return {x:a.x+a.width/2,y:a.y+a.height/2,w:r.width,span:Number(c.dataset.spanFrames),center:Number(c.getAttribute("aria-valuenow")),left:r.left};
     });
     const targetX=geometry.x-geometry.w*.10;
     const desired=geometry.center+(targetX-geometry.left-geometry.w/2)*geometry.span/geometry.w;

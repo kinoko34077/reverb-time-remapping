@@ -1,5 +1,6 @@
 import {createPlayerWaveEditor} from "../shared/atf/player-wave-editor.mjs";
 import {buildWaveformOverview,drawOverviewPeaks} from "../shared/atf/waveform-range-peaks.mjs";
+import {keyboardSourceFrame} from "../shared/atf/source-timeline.mjs";
 
 // Thin presentation adapter. The API supplies bounded PCM; the shared
 // ATF editor and overview own waveform sampling, drawing and gesture geometry.
@@ -8,13 +9,13 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]"),
     overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]"),overviewActions=root.querySelector("[data-overview-actions]");
   let reader=null,metadata=null,revision=-1,work=null,disposed=false,center=0,editor=null,dragRange=null,moveGesture=null,deferred=false,seriesName=null;
-  let detailCanvas=null,detailPosition=null,overviewViewport=null,spanObserver=null;
+  let detailCanvas=null,detailPosition=null,overviewViewport=null,spanObserver=null,lastRefreshKey=null;
   let lastDetailProjection=null;
   const pointers=new Set();
   // Position navigation and range editing have independent capabilities.
   const positionViewOnly=()=>getViewOnly()||!canSeek();
   const appliedFrame=()=>metadata?Math.max(0,Math.min(metadata.frames,Number(getFrame())||0)):0;
-  const navigationKey=e=>!e.ctrlKey&&!e.metaKey&&!e.altKey&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key);
+  const navigationKey=e=>!e.ctrlKey&&!e.metaKey&&!e.altKey&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(e.key);
   function paintDetailPosition(){
     if(!detailPosition||!editor||!metadata)return;
     const frame=appliedFrame(),span=editor.spanFrames,width=detailCanvas.clientWidth,viewOnly=positionViewOnly();
@@ -27,22 +28,18 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     detailPosition.dataset.frame=String(frame);
     detailPosition.hidden=!width||fraction<0||fraction>1;
     detailPosition.style.left=100*fraction+"%";
-    // The pinned shared editor exposes its actual span; project that
-    // existing geometry without installing a second viewport state.
-    const a=Math.max(0,center-span/2),b=Math.min(metadata.frames,center+span/2);
-    overviewViewport.style.left=100*a/metadata.frames+"%";
-    overviewViewport.style.width=100*Math.max(0,b-a)/metadata.frames+"%";
-    overviewViewport.hidden=!width;
-    if(!viewOnly){
-      detailCanvas.setAttribute("aria-valuenow",String(Math.min(metadata.frames-1,Math.round(frame))));
-      detailCanvas.setAttribute("aria-valuetext",((frame+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
-    }
+
   }
-  function refreshDetail(force=false){editor?.refresh(force);paintDetailPosition();}
+  function refreshDetail(force=false){
+    if(!editor||!metadata||!detailCanvas.clientWidth)return;
+    const r=getRange(),key=[revision,center,editor.spanFrames,r?.start,r?.end,getViewOnly(),detailCanvas.clientWidth,detailCanvas.clientHeight].join(":");
+    if(force||key!==lastRefreshKey){lastRefreshKey=key;editor.refresh(force,center/metadata.sampleRate);}
+    paintDetailPosition();
+  }
   const setOverviewStatus=text=>{if(overviewStatus)overviewStatus.textContent=text;};
   const paint=(redraw=false)=>{
     if(!reader||disposed||!canvas.clientWidth)return;
-    if(redraw)drawOverviewPeaks(canvas,reader.overviewPeaks,{source:reader,cssHeight:canvas.clientHeight,minWidth:1});
+    if(redraw)drawOverviewPeaks(canvas,reader.overviewPeaks,{source:reader,cssHeight:canvas.clientHeight,minWidth:1,distinguishUnavailable:true,channelView:editor?.getChannelView()??"aggregate"});
     const n=reader.sourceFrames;
     if(redraw)canvas.dataset.ready=String(reader.overviewPeaks?.filter(Boolean).length??0);
     position.style.left=100*Math.max(0,Math.min(n,getFrame()))/n+"%";
@@ -52,7 +49,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     canvas.setAttribute("aria-valuetext",((cursor+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
     paintDetailPosition();
     const r=getRange();range.hidden=!r;
-    if(r){range.style.left=100*r.start/n+"%";range.style.width=100*(r.end-r.start)/n+"%";}
+    if(r&&(!editor||!detailCanvas.clientWidth)){range.style.left=100*r.start/n+"%";range.style.width=100*(r.end-r.start)/n+"%";}
     if(moveHandle){
       moveHandle.hidden=!r||r.end-r.start>=n||getViewOnly();
       if(r){
@@ -70,9 +67,10 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   if(detail){
     let multi=false,referenceDraft=null,gestureRevision=-1,rangeAtStart=null;
     detailCanvas=root.querySelector("[data-detail]");const wrap=detailCanvas.parentElement,doc=root.ownerDocument;
-    overviewViewport=doc.createElement("i");overviewViewport.dataset.overviewViewport="";overviewViewport.hidden=true;overviewViewport.setAttribute("aria-hidden","true");canvas.parentElement.insertBefore(overviewViewport,position);
-    detailPosition=doc.createElement("i");detailPosition.dataset.detailPosition="";detailPosition.hidden=true;detailPosition.setAttribute("aria-hidden","true");wrap.append(detailPosition);
-    editor=createPlayerWaveEditor({canvas:detailCanvas,wrap,overviewSelection:range,continuousRefresh:true,
+    overviewViewport=doc.createElement("i");overviewViewport.dataset.overviewViewport="";overviewViewport.className="wave-overview-viewport";overviewViewport.hidden=true;overviewViewport.setAttribute("aria-hidden","true");canvas.parentElement.insertBefore(overviewViewport,position);
+    detailPosition=doc.createElement("i");detailPosition.dataset.detailPosition="";detailPosition.className="wave-center-head";detailPosition.hidden=true;detailPosition.setAttribute("aria-hidden","true");wrap.append(detailPosition);
+    editor=createPlayerWaveEditor({canvas:detailCanvas,wrap,overviewSelection:range,overviewViewport,isDisplayActive:()=>!disposed&&!root.ownerDocument.hidden&&!!detailCanvas.clientWidth,
+      channelToggle:wrap.querySelector(".wave-channel-toggle"),onChannelViewChange:()=>paint(true),
       markerA:root.querySelector("[data-edge-a]"),markerB:root.querySelector("[data-edge-b]"),
       zoomIn:root.querySelector("[data-zoom-in]"),zoomOut:root.querySelector("[data-zoom-out]"),
       zoomLabel:root.querySelector("[data-zoom-label]"),rulerTicks:[...root.querySelectorAll("[data-ruler-tick]")],
@@ -81,9 +79,12 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       // reference is committed once per deliberate single-pointer gesture.
       onPosition:seconds=>{
         center=Math.round(seconds*(metadata?.sampleRate??48000));
-        if(metadata&&gestureRevision===revision&&pointers.size===1&&!multi&&!positionViewOnly()&&wrap.dataset.interaction==="pan")
-          referenceDraft=Math.min(metadata.frames-1,Math.max(0,center));
-        refreshDetail();
+        if(metadata&&!positionViewOnly()){
+          const frame=Math.min(metadata.frames-1,Math.max(0,center));
+          if(!pointers.size)seekReference(frame);
+          else if(gestureRevision===revision&&pointers.size===1&&!multi&&wrap.dataset.interaction==="pan")referenceDraft=frame;
+        }
+        paintDetailPosition();
       },
       onStart:()=>{},onScrubMotion:(speed,phase,frame)=>{
         if(phase==="cancel"){cancelLive();return;}
@@ -108,23 +109,6 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
         }
         return current?{a:current.start,b:current.end,enabled:!getViewOnly()}:{a:-(metadata?.frames??1),b:2*(metadata?.frames??1),enabled:false};
       }});
-    // ATF owns the keyboard geometry. In normal operation its movement is
-    // a seek; explicit view-only mode keeps the exact same key visual-only.
-    detailCanvas.addEventListener("keydown",e=>{
-      if(metadata&&navigationKey(e)&&!positionViewOnly()&&!pointers.size)center=Math.min(metadata.frames-1,Math.round(appliedFrame()));
-    },true);
-    detailCanvas.addEventListener("keydown",e=>{
-      if(metadata&&navigationKey(e)&&!positionViewOnly()&&!pointers.size)seekReference(Math.min(metadata.frames-1,Math.max(0,center)));
-      paintDetailPosition();
-    });
-    // The shared editor already owns wheel geometry. Plain scroll moves time;
-    // Ctrl/Command+wheel is visual zoom, never a seek.
-    detailCanvas.addEventListener("wheel",e=>{
-      if(metadata&&!positionViewOnly()&&!e.ctrlKey&&!e.metaKey&&!pointers.size)center=Math.min(metadata.frames-1,Math.round(appliedFrame()));
-    },true);
-    detailCanvas.addEventListener("wheel",e=>{
-      if(metadata&&!positionViewOnly()&&!e.ctrlKey&&!e.metaKey&&!pointers.size)seekReference(Math.min(metadata.frames-1,Math.max(0,center)));
-    },{passive:true});
     spanObserver=new MutationObserver(paintDetailPosition);spanObserver.observe(detailCanvas,{attributes:true,attributeFilter:["data-span-frames"]});
     detailCanvas.addEventListener("pointerdown",e=>{
       if(e.pointerType==="mouse"&&e.button!==0)return;
@@ -132,17 +116,24 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       pointers.add(e.pointerId);
       if(pointers.size>1){cancelLive();multi=true;referenceDraft=null;if(dragRange){dragRange=null;onRangeCancel();}}
     });
-    detailCanvas.addEventListener("pointerup",e=>{
+    const releasePointer=e=>{
       if(!pointers.delete(e.pointerId))return;
       if(!multi&&gestureRevision===revision&&dragRange&&!getViewOnly()){const r=dragRange;dragRange=null;onRangeCommit(r);}
       else if(!liveHandled&&!multi&&gestureRevision===revision&&referenceDraft!==null&&metadata&&!positionViewOnly())seekReference(referenceDraft);
       else if(dragRange){dragRange=null;onRangeCancel();}
       if(!pointers.size){referenceDraft=null;multi=false;rangeAtStart=null;}
-    });
-    for(const event of ["pointercancel","lostpointercapture"])detailCanvas.addEventListener(event,e=>{
+    };
+    const cancelPointer=e=>{
+      if(e.type==="lostpointercapture"&&!(e.pointerType==="mouse"&&e.buttons===0))return;
       if(!pointers.delete(e.pointerId))return;
       cancelLive();referenceDraft=null;multi=true;
       if(dragRange){dragRange=null;onRangeCancel();refreshDetail(true);}
+    };
+    detailCanvas.addEventListener("pointerup",releasePointer);
+    detailCanvas.addEventListener("pointercancel",cancelPointer);
+    detailCanvas.addEventListener("lostpointercapture",cancelPointer);
+    for(const [name,handler] of [["pointerup",releasePointer],["pointercancel",cancelPointer]])doc.defaultView.addEventListener(name,e=>{
+      if(!disposed&&pointers.has(e.pointerId)&&!e.composedPath().includes(detailCanvas))handler(e);
     });
   }
   function finishMove(commit){
@@ -194,7 +185,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       if(!metadata)return;
       cancelLive();finishMove(false);reader=null;metadata=null;revision=-1;seriesName=null;work=null;dragRange=null;onRangeCancel();
       editor?.setSource(null,48000);
-      lastDetailProjection=null;
+      lastDetailProjection=lastRefreshKey=null;
       if(detailPosition){detailPosition.hidden=true;delete detailPosition.dataset.frame;}
       if(overviewViewport)overviewViewport.hidden=true;
       const detailCanvas=root.querySelector("[data-detail]");
@@ -209,12 +200,12 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     if(next.seriesRevision===revision&&name===seriesName)return;
     cancelLive();finishMove(false);
     if(dragRange){dragRange=null;onRangeCancel();}
-    lastDetailProjection=null;
+    lastDetailProjection=lastRefreshKey=null;
     revision=next.seriesRevision;metadata=next;seriesName=name;position.hidden=false;
     // A bounded view of already prepared finite PCM is not lazy convolution.
     deferred=!!overviewAction&&next.bounded&&next.basis!=="prepared-material"&&name==="wet";
     center=Math.min(next.frames-1,Math.round(appliedFrame()));
-    const candidate={sourceFrames:next.frames,windowFrames:65536,maxReadFrames:65536,async read(start,count){
+    const candidate={sourceFrames:next.frames,channelCount:next.channels,windowFrames:65536,maxReadFrames:65536,async read(start,count){
       const result=await engine.analysis.readWave({series:name,start,frames:count});
       if(result.status!=="accepted"||reader!==candidate)throw Error("stale PCM");
       return result.data;
@@ -232,14 +223,15 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   };
   canvas.addEventListener("pointerdown",e=>{if(!metadata)return;const rect=canvas.getBoundingClientRect();seek((e.clientX-rect.left)/rect.width*metadata.frames);});
   canvas.addEventListener("keydown",e=>{if(!metadata||!navigationKey(e))return;
-    const step=e.shiftKey?1:Math.max(1,Math.round(metadata.frames/100));
-    const frame=e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail&&positionViewOnly()?center:appliedFrame())+(e.key==="ArrowLeft"?-step:step);
-    e.preventDefault();seek(frame);});
+    const frame=keyboardSourceFrame(e.key,detail&&positionViewOnly()?center:appliedFrame(),metadata.frames,e.shiftKey?1:metadata.sampleRate*2);
+    if(frame!==null){e.preventDefault();seek(frame);}});
   const observer=new ResizeObserver(()=>{paint(true);refreshDetail(true);});observer.observe(root);
   function viewport(){
     if(!metadata||!editor)return null;
-    const span=editor.spanFrames;
-    return {series:seriesName,seriesRevision:revision,start:Math.max(0,Math.floor(center-span/2)),end:Math.min(metadata.frames,Math.ceil(center+span/2))};
+    if(overviewViewport.hidden)return null;
+    const left=parseFloat(overviewViewport.style.left),width=parseFloat(overviewViewport.style.width);
+    if(!Number.isFinite(left)||!Number.isFinite(width))return null;
+    return {series:seriesName,seriesRevision:revision,start:Math.max(0,Math.floor(left*metadata.frames/100)),end:Math.min(metadata.frames,Math.ceil((left+width)*metadata.frames/100))};
   }
   return {setSeries,viewport,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));refreshDetail(true);paint();},refresh(){
     if(positionViewOnly()||!canLiveScrub())cancelLive();

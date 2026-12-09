@@ -38,11 +38,12 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     const detail=await page.$("[data-ir-wave] [data-detail]");
     await detail.evaluate(e=>e.scrollIntoView({block:"center"}));
     await page.waitForFunction(()=>!document.querySelector("[data-ir-wave] [data-edge-b]").hidden);
-    const box=await detail.boundingBox(),edge=await page.$eval("[data-ir-wave] [data-edge-b]",e=>e.getBoundingClientRect().left+e.getBoundingClientRect().width/2);
+    const box=await detail.boundingBox(),badge=await page.$eval("[data-ir-wave] [data-edge-b]",e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,text:e.textContent};});
+    assert.equal(badge.text,"B");const edge=badge.x;
     const revision=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
-    await page.mouse.move(edge,box.y+box.height/2);await page.mouse.down();
+    await page.mouse.move(edge,badge.y);await page.mouse.down();
     assert.equal(await page.$eval("[data-ir-wave] .detail-wave",e=>e.dataset.interaction),"b");
-    await page.mouse.move(Math.min(box.x+box.width-10,edge+24),box.y+box.height/2,{steps:4});
+    await page.mouse.move(Math.min(box.x+box.width-10,edge+24),badge.y,{steps:4});
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),revision);
     await page.mouse.up();
     await page.waitForFunction(end=>fixtureEngine.getState().applied.irRange.end>end,{timeout:30000},range.end);

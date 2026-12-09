@@ -64,12 +64,13 @@ export function mountAuditionWorkspace(root,engine){
   const targetAxis=()=>wetMode()?"wet":"ir";
   const targetMaterial=()=>wetMode()?engine.analysis.describe("wet"):state.applied?.ir;
   const editable=()=>engine.capabilities().ordinaryWet||engine.capabilities().ordinaryIR;
+  const timeEditable=()=>engine.capabilities().ordinaryWet||engine.capabilities().ordinaryIRTime;
   const reversedIR=()=>state.requested.materials.strategy==="reverse";
   const rate=()=>state.transport.integrated?.rate??(wetMode()?state.transport.wet?.speed??1:reversedIR()?-1:state.requested.materials.strategy==="ir-spectral"?state.requested.materials.spectral.rate:1);
   const currentRange=()=>{
     const a=state.applied,w=state.transport.wet;if(!a||!editable())return null;
     if(wetMode())return rangeDraft??(w?{axis:"wet",start:w.rangeStartFrame,end:w.rangeEndFrame,sampleRate:a.timeline.sampleRate}:null);
-    return rangeDraft??(["ir-window","ir-spectral"].includes(a.materials.strategy)?a.irRange:{axis:"ir",start:0,end:a.ir.frames,sampleRate:a.ir.sampleRate});
+    return rangeDraft??(["ir-window","ir-spectral","reverse"].includes(a.materials.strategy)?a.irRange:{axis:"ir",start:0,end:a.ir.frames,sampleRate:a.ir.sampleRate});
   };
   const editTarget=engine.reverb.editTargetTime;
   const applyEdit=patch=>call(editTarget(patch));
@@ -121,7 +122,7 @@ export function mountAuditionWorkspace(root,engine){
   $("[data-source-detail]").ontoggle=()=>{if($("[data-source-detail]").open)sourceWave.centerAtFrame(sourceFrame());};
   const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,series:"ir",detail:true,getRange:currentRange,
     getFrame:()=>wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0,
-    getViewOnly:()=>viewOnly||!editable(),canLiveScrub:()=>wetMode()&&engine.capabilities().liveWetScrub,onLiveScrub:p=>void call(engine.reverb.scrubWet(p)),
+    getViewOnly:()=>viewOnly||!editable(),canSeek:timeEditable,canLiveScrub:()=>wetMode()&&engine.capabilities().liveWetScrub,onLiveScrub:p=>void call(engine.reverb.scrubWet(p)),
     onSeek:p=>applyEdit({reference:{axis:targetAxis(),frame:p.frame,sampleRate:p.sampleRate}}),
     onRangeDraft:(edge,frame,r)=>{
       const result=editAxisRange({rangeStartFrame:r.start,rangeEndFrame:r.end},edge,frame,targetMaterial().frames);
@@ -152,7 +153,7 @@ export function mountAuditionWorkspace(root,engine){
         return;
       }
       if(name!==targetAxis()||!editable())return;
-      if(p.mode==="position")applyEdit({reference:{axis:name,sampleRate:m.sampleRate,frame:p.frame}});
+      if(p.mode==="position"&&timeEditable())applyEdit({reference:{axis:name,sampleRate:m.sampleRate,frame:p.frame}});
       else if(p.mode==="range")applyEdit({range:{axis:name,sampleRate:m.sampleRate,start:p.start,end:p.end}});
     }});
   let spectrogramWindow=null;
@@ -160,7 +161,7 @@ export function mountAuditionWorkspace(root,engine){
     if(dead)return;
     const select=$("[data-spectrogram-series]"),name=select.value,m=engine.analysis.describe(name);
     const canReverb=!!m&&name===targetAxis()&&editable();
-    const canPosition=!!m&&(name==="source"||canReverb);
+    const canPosition=!!m&&(name==="source"||canReverb&&timeEditable());
     specOperation.querySelector('[value="position"]').disabled=!canPosition;
     specOperation.querySelector('[value="range"]').disabled=!(canReverb||(name==="source"&&!!sourceRange()));
     if(specOperation.selectedOptions[0]?.disabled)specOperation.value="measure";
@@ -353,13 +354,13 @@ export function mountAuditionWorkspace(root,engine){
     excitationStatus.hidden=!excitation?.diverged;
     excitationStatus.textContent=excitation?.history==="retained-contributions"?"入力停止 · 実寄与履歴を保持":excitation?.history==="reset-after-discontinuity"?"実履歴未保持のため残響を再初期化（推定復元なし）":"入力停止後の実残響は進行 · シーク/再開時の履歴保持は未対応";
     paintSourceFields(caps);
-    action("full-range").disabled=!editable();action("freeze").disabled=!editable()&&!caps.integrated;
+    action("full-range").disabled=!editable();action("freeze").disabled=!timeEditable()&&!caps.integrated;
     for(const name of ["reverse","forward","unit-rate"])action(name).disabled=!editable()&&!caps.ordinaryDirection&&!caps.integrated;
     action("reverse").setAttribute("aria-label",caps.ordinaryDirection?"逆残響（原音方向維持）":"参照逆行");
     action("forward").setAttribute("aria-label",caps.ordinaryDirection?"通常残響":"参照順行");
     action("reverse").setAttribute("aria-pressed",String(caps.ordinaryDirection&&reversedIR()));
-    for(const name of ["rate","boundary","reference"])$("[data-"+name+"]").disabled=!editable()&&!(caps.integrated&&name==="rate");
-    for(const el of root.querySelectorAll("[data-digit-for]"))el.disabled=(!editable()&&!(caps.integrated&&el.dataset.digitFor==="rate"))||(["start","end"].includes(el.dataset.digitFor)&&!currentRange());
+    for(const name of ["boundary","reference"])$("[data-"+name+"]").disabled=!timeEditable();
+    $("[data-rate]").disabled=!timeEditable()&&!caps.ordinaryDirection&&!caps.integrated;
     const target=$("[data-reverb-target]"),wetRequested=["wet-buffer","wet-spectral"].includes(s.strategy);
     target.querySelector('[value="wet"]').disabled=!caps.targets.includes("wet")||m.calibration!=="natural";
     target.querySelector('[value="contribution"]').disabled=!caps.integratedAvailable;
@@ -370,7 +371,7 @@ export function mountAuditionWorkspace(root,engine){
     setField($("[data-rate]"),rate());setField($("[data-boundary]"),wetMode()?(w?.repeat?w.loopStyle:"zero"):spectral?s.spectral.boundary:"zero");
     action("freeze").setAttribute("aria-pressed",String(rate()===0));
     if(a)setField($("[data-reference]"),wetMode()?frameSeconds(w?.frame??0,a.timeline.sampleRate):frameSeconds(spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0),a.ir.sampleRate));
-    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.basis==="constructed-wet"?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-live"?"疎入力・実時間寄与別操作":s.strategy==="integrated-reference"?"有限スケジュールの事前計算":s.strategy==="reverse"?"原音方向維持 · 原音に向かう逆残響":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
+    $("[data-capability]").textContent=wetMode()?(targetMaterial()?.basis==="constructed-wet"?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-live"?"疎入力・実時間寄与別操作":s.strategy==="integrated-reference"?"有限スケジュールの事前計算":s.strategy==="reverse"?"原音方向維持 · 選択IRの逆残響 · 非等速/参照/反復は未対応":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";
     setField($("[data-source]"),s.source.kind??"");setField($("[data-ir]"),s.ir.kind??"");setField($("[data-strategy]"),s.strategy);renderGeneratedParameters();
@@ -384,6 +385,7 @@ export function mountAuditionWorkspace(root,engine){
     const range=currentRange();
     for(const el of [$("[data-start]"),$("[data-end]")])el.disabled=!range;
     if(range){setField($("[data-start]"),frameSeconds(range.start,range.sampleRate));setField($("[data-end]"),frameSeconds(range.end,range.sampleRate));}
+    for(const el of root.querySelectorAll("[data-digit-for]"))el.disabled=$("[data-"+el.dataset.digitFor+"]").disabled||(["start","end"].includes(el.dataset.digitFor)&&!currentRange());
     $("[data-range-label]").textContent=range?((range.end-range.start)/range.sampleRate).toFixed(3)+" s":wetMode()?"全Wet":"全IR";
     const pending=state.pending.includes("preparation");
     paintStatus();

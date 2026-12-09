@@ -139,9 +139,10 @@ test("ordinary IR controls choose the necessary finite strategy atomically",asyn
     assert.equal(e.getState().applied.revision,before);
     await e.reverb.editIR({freeze:true});await e.reverb.editIR({freeze:false});
     assert.equal(e.getState().applied.materials.spectral.rate,-.5);
-    await e.reverb.setStrategy("reverse");assert.equal(e.capabilities().ordinaryIR,false);
-    assert.equal((await e.reverb.editIR({rate:1})).status,"unsupported");
-    assert.equal(e.getState().applied.materials.strategy,"reverse");
+    await e.reverb.setStrategy("reverse");assert.equal(e.capabilities().ordinaryIR,true);
+    assert.equal((await e.reverb.editIR({rate:1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"ir-window");
+    assert.deepEqual(e.getState().applied.materials.range,range);
   }finally{await e.dispose();}
 });
 
@@ -152,12 +153,28 @@ test("ordinary target time intent keeps T2 placement and IR remapping distinct",
     assert.equal(e.capabilities().ordinaryDirection,true);
     assert.equal((await e.reverb.editTargetTime({direction:-1})).status,"accepted");
     assert.equal(e.getState().applied.materials.strategy,"reverse");
-    assert.equal((await e.reverb.editIR({rate:1})).status,"unsupported");
+    assert.equal((await e.reverb.editIR({rate:.5})).status,"unsupported");
     assert.equal((await e.reverb.editTargetTime({rate:1})).status,"accepted");
     assert.equal(e.getState().applied.materials.strategy,"normal");
     assert.equal((await e.reverb.editTargetTime({rate:-1})).status,"accepted");
     assert.equal(e.getState().applied.materials.strategy,"reverse");
     assert.equal((await e.reverb.editTargetTime({direction:1})).status,"accepted");
+    assert.equal(e.getState().applied.materials.strategy,"normal");
+    const range={axis:"ir",sampleRate:48000,start:200,end:1200};
+    await e.reverb.editTargetTime({range});
+    assert.equal(e.getState().applied.materials.strategy,"ir-window");
+    await e.reverb.editTargetTime({direction:-1});
+    assert.equal(e.getState().applied.materials.strategy,"reverse");
+    assert.deepEqual(e.getState().applied.materials.range,range);
+    await e.reverb.editTargetTime({range:{...range,start:0,end:4800}});
+    assert.equal(e.getState().applied.materials.range,null);
+    await e.reverb.editTargetTime({range});
+    assert.equal(e.getState().applied.materials.strategy,"reverse");
+    assert.deepEqual(e.getState().applied.materials.range,range);
+    await e.reverb.editTargetTime({direction:1});
+    assert.equal(e.getState().applied.materials.strategy,"ir-window");
+    assert.deepEqual(e.getState().applied.materials.range,range);
+    await e.reverb.editTargetTime({range:{...range,start:0,end:4800}});
     assert.equal(e.getState().applied.materials.strategy,"normal");
     assert.equal((await e.reverb.editTargetTime({rate:-.5})).status,"accepted");
     assert.equal(e.getState().applied.materials.strategy,"ir-spectral");

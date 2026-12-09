@@ -142,6 +142,6 @@ export function createProgressiveSignedComparisonReader(source,wet,{originFrame,
     return {startFrame,channels:output};
   }
   return Object.freeze({sourceFrames,channelCount,sampleRate:source.sampleRate,origin:originFrame,
-    maxReadFrames,read,setMix,stats:()=>({wet:wet.stats?.()??null}),
+    maxReadFrames,read,readWet:(start,count,options)=>wet.read(start,count,options),setMix,stats:()=>({wet:wet.stats?.()??null}),
     dispose(){wet.dispose?.();}});
 }

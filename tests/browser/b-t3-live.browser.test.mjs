@@ -33,6 +33,14 @@ test("B actual entry T3 live retains a contribution across hold, reverse, pause 
     await page.select("[data-reverb-target]","contribution");
     await page.waitForFunction(()=>e.capabilities().integrated,{timeout:30000});
     assert.equal(await page.evaluate(()=>e.analysis.describe("wet")),null);
+    await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-position]").hidden);
+    await page.$eval(".spectrogram",el=>el.open=true);
+    await page.select("[data-spectrogram-series]","ir");
+    await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.analysis==="ready");
+    assert.equal(await page.$eval("[data-spectrogram]",el=>Object.hasOwn(el.dataset,"appliedFrame")),false);
+    assert.equal(await page.$eval("[data-ir-wave] [data-detail-position]",el=>el.hidden&&!Object.hasOwn(el.dataset,"frame")),true);
+    assert.equal(await page.$eval("[data-reference]",el=>el.value),"");
+    await page.$eval(".spectrogram",el=>el.open=false);
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.integrated?.age>=4096);
     await page.click('[data-action="freeze"]');

@@ -108,7 +108,18 @@ export function mountAuditionWorkspace(root,engine){
     },
     onRangeCommit:commitSourceRange,onRangeCancel:()=>{sourceRangeDraft=null;}});
   const comparisonName=()=>$("[data-comparison-series]").value;
-  const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"?wetFrame():commonFrame();
+  // A reference belongs to its own material coordinate. Reconstructed IR
+  // is a static output kernel, and T3 has no selected reference excitation.
+  function seriesFrame(name){
+    const a=state.applied;if(!a)return null;
+    if(name==="source")return sourceFrame();
+    if(name==="wet")return wetFrame();
+    if(name==="dry")return commonFrame();
+    if(name==="ir"&&["normal","reverse","ir-window","ir-spectral"].includes(a.materials.strategy))
+      return a.spectral?.startFrame??(a.materials.strategy==="normal"?0:a.irRange?.start??0);
+    return null;
+  }
+  const comparisonFrame=()=>seriesFrame(comparisonName());
   const comparisonSeekable=()=>!state.transport.integrated&&comparisonName()!=="reconstructed-ir"&&engine.analysis.describe(comparisonName())?.domain==="comparison";
   const comparisonWave=createWorkspaceWave({root:$("[data-comparison-wave]"),engine,onViewportChange:viewportChanged,series:"dry",detail:true,getFrame:comparisonFrame,getViewOnly:()=>!comparisonSeekable(),onSeek:seekCommon});
   function updateComparisonWave(){
@@ -116,7 +127,7 @@ export function mountAuditionWorkspace(root,engine){
     const name=comparisonName(),m=engine.analysis.describe(name);
     comparisonWave.setSeries(m,name);comparisonWave.refresh();
     $("[data-comparison-basis]").textContent=!m?"現在の経路では取得不可":m.basis==="material-reference"?"素材参照計算 · 実出力ではない":m.basis==="constructed-wet"?"再生用合成素材 · 実出力ではない":"準備済み素材 · 実出力ではない";
-    action("comparison-here").disabled=!m;
+    action("comparison-here").disabled=!m||!Number.isFinite(comparisonFrame());
     for(const canvas of $("[data-comparison-wave]").querySelectorAll("canvas"))canvas.setAttribute("aria-label",comparisonSeekable()?"比較波形・共通再生位置":"比較波形・参照表示");
   }
   $(".comparison-wave").ontoggle=()=>{if($(".comparison-wave").open){updateComparisonWave();comparisonWave.centerAtFrame(comparisonFrame());}else comparisonWave.setSeries(null);};
@@ -126,7 +137,7 @@ export function mountAuditionWorkspace(root,engine){
   action("source-view").onclick=()=>{sourceViewOnly=!sourceViewOnly;action("source-view").setAttribute("aria-pressed",String(sourceViewOnly));sourceWave.refresh();};
   $("[data-source-detail]").ontoggle=()=>{if($("[data-source-detail]").open)sourceWave.centerAtFrame(sourceFrame());};
   const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,onViewportChange:viewportChanged,series:"ir",detail:true,getRange:currentRange,
-    getFrame:()=>wetMode()?wetFrame():state.applied?.spectral?.startFrame??currentRange()?.start??0,
+    getFrame:()=>seriesFrame(targetAxis()),
     getViewOnly:()=>viewOnly||!editable(),canSeek:timeEditable,canLiveScrub:()=>wetMode()&&engine.capabilities().liveWetScrub,onLiveScrub:p=>void call(engine.reverb.scrubWet(p)),
     onSeek:p=>applyEdit({reference:{axis:targetAxis(),frame:p.frame,sampleRate:p.sampleRate}}),
     onRangeDraft:(edge,frame,r)=>{
@@ -176,8 +187,8 @@ export function mountAuditionWorkspace(root,engine){
     const viewport=linked?.viewport();
     const sameView=viewport?.series===name&&viewport.seriesRevision===m.seriesRevision;
     const key=name+":"+m.seriesRevision;
-    const frame=spectrogramFrame(name);
-    $("[data-spectrogram-here]").hidden=!local&&!sameView;
+    const frame=seriesFrame(name);
+    $("[data-spectrogram-here]").hidden=!Number.isFinite(frame)||!local&&!sameView;
     if(recenter&&sameView&&Number.isFinite(frame))linked.centerAtFrame(frame);
     const actual=linked?.viewport();
     // Keep a pointer gesture on the same analysis window until it commits.
@@ -194,11 +205,11 @@ export function mountAuditionWorkspace(root,engine){
     spectrogram.update({series:m,origin:m.origin,start,end,label,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})});
     paintSpectrogramMarkers();
   }
-  function spectrogramFrame(name){return name==="source"?sourceFrame():name==="ir"?(state.applied?.spectral?.startFrame??currentRange()?.start??null):name==="wet"?wetFrame():name==="dry"?commonFrame():null;}
   function paintSpectrogramMarkers(){
-    const name=specName(),source=state.transport.source,wet=state.transport.wet;
-    const range=name==="source"&&source?{start:source.start,end:source.end}:name==="wet"&&wet?{start:wet.rangeStartFrame,end:wet.rangeEndFrame}:name==="ir"?currentRange():null;
-    spectrogram.setMarkers(spectrogramFrame(name),range);
+    const name=specName();
+    // Range overlays are typed by their material, not by the selected UI target.
+    const range=name==="source"?sourceRange():name===targetAxis()?currentRange():null;
+    spectrogram.setMarkers(seriesFrame(name),range);
   }
   $("[data-spectrogram-series]").onchange=()=>updateSpectrogram();
   $("[data-spectrogram-here]").onclick=()=>updateSpectrogram(true);
@@ -386,7 +397,10 @@ export function mountAuditionWorkspace(root,engine){
     const w=state.transport.wet;
     setField($("[data-rate]"),rate());setField($("[data-boundary]"),wetMode()?(w?.repeat?w.loopStyle:"zero"):spectral?s.spectral.boundary:"zero");
     action("freeze").setAttribute("aria-pressed",String(rate()===0));
-    if(a)setField($("[data-reference]"),wetMode()?frameSeconds(w?.frame??0,a.timeline.sampleRate):frameSeconds(spectral?(s.spectral.reference??a.spectral?.startFrame??currentRange()?.start??0):(currentRange()?.start??0),a.ir.sampleRate));
+    if(a){
+      const frame=wetMode()?w?.frame:spectral?s.spectral.reference??seriesFrame("ir"):seriesFrame("ir");
+      setField($("[data-reference]"),Number.isFinite(frame)?frameSeconds(frame,wetMode()?a.timeline.sampleRate:a.ir.sampleRate):"");
+    }
     $("[data-capability]").textContent=wetMode()?(targetMaterial()?.basis==="constructed-wet"?"長尺Wetの局所合成・独立参照 · T3ではない":"合成済み残響の独立参照 · T3ではない")+(caps.liveWetScrub?" · 再生中ドラッグ試聴":""):s.strategy==="integrated-live"?"疎入力・実時間寄与別操作":s.strategy==="integrated-reference"?"有限スケジュールの事前計算":s.strategy==="reverse"?"原音方向維持 · 選択IRの逆残響 · 非等速/参照/反復は未対応":"IR位置・範囲は確定時に適用 · 発生済み残響の固定は未接続";
     setField($("[data-wet]"),m.wet*100);setField($("[data-gain]"),m.gain*100);
     $("[data-wet-value]").textContent=(m.wet*100).toFixed(1)+"%";$("[data-gain-value]").textContent=Math.round(m.gain*100)+"%";

@@ -357,29 +357,6 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(requested.strategy!=="ir-spectral")return unsupported("select finite IR time processing first");
     return updateSettings({spectral:{...requested.spectral,...patch}});
   }
-  function setRate(value){
-    if(requested.strategy==="integrated-live")return editIR({rate:value});
-    try{const rate=validatePlaybackSpeed(value);return spectralPatch({rate,...(rate===0?{}:{lastNonzero:rate})});}
-    catch(e){return rejected(e.message);}
-  }
-  function setReference(p){
-    if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.frame)||p.frame<0||p.frame>=active.bundle.ir.frames)return rejected("invalid IR reference");
-    const r=requested.range;
-    if(requested.spectral.boundary!=="zero"&&r&&(p.frame<r.start||p.frame>=r.end))return rejected("reference outside repeated range");
-    return spectralPatch({reference:p.frame});
-  }
-  function setRange(p){
-    if(requested.strategy==="integrated-live")return unsupported("T3 live range changes require retained-history mapping");
-    if(isWetStrategy(requested.strategy)||requested.strategy==="integrated-reference")return unsupported("select the IR target first");
-    if(p?.axis!=="ir"||!active||p.sampleRate!==active.bundle.ir.sampleRate||!Number.isSafeInteger(p.start)||!Number.isSafeInteger(p.end)||p.start<0||p.end<=p.start||p.end>active.bundle.ir.frames)return rejected("invalid IR range");
-    const sp=requested.spectral,reference=sp.reference;
-    return updateSettings({range:{...p},spectral:{...sp,reference:reference===null?null:Math.max(p.start,Math.min(p.end-1,reference))}});
-  }
-  function setBoundary(boundary){
-    if(!["zero","repeat","pingpong"].includes(boundary))return rejected("invalid boundary");
-    const range=requested.range,ref=requested.spectral.reference;
-    return spectralPatch({boundary,reference:boundary!=="zero"&&range&&ref!==null?Math.max(range.start,Math.min(range.end-1,ref)):ref});
-  }
   // Ordinary controls describe the requested IR operation, not a sequence
   // of strategy selection followed by a second preparation. The advanced
   // strategy selector remains explicit and reverse placement is non-equivalent.
@@ -731,11 +708,10 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     transport:Object.freeze({displayFrames:()=>active?.player.displayFrames?.()??{position:active?.player.state.position??0,wet:active?.player.state.axes?.wet?.frame??null},play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,seekCommon:p=>seek(p,{linked:true}),
       scrubSource:p=>scrubAxis("source",p),setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
       setExcitation,triggerImpulse}),
-    reverb:Object.freeze({setTarget,setStrategy,editTargetTime,editWet,scrubWet:p=>scrubAxis("wet",p),
+    reverb:Object.freeze({setTarget,setStrategy,editTargetTime,scrubWet:p=>scrubAxis("wet",p),
       setContributionReference,
       setPlacement:p=>requested.strategy==="integrated-live"&&p?.frames!==0?unsupported("T3 live placement requires zero"):Number.isSafeInteger(p?.frames)&&finite(p.sampleRate,1,Infinity)?updateSettings({placement:{...p}}):rejected("invalid placement coordinate"),
-      editIR,setRange,setRate,freeze:on=>typeof on==="boolean"?(requested.strategy==="integrated-live"?editIR({freeze:on}):setRate(on?0:requested.spectral.lastNonzero)):rejected("invalid freeze state"),
-      setReference,setBoundary,setExperiment:patch=>{
+      setExperiment:patch=>{
         if(!patch||Object.keys(patch).some(k=>!["outputFrames","fftFrames","hopFrames","phaseLock"].includes(k)))return rejected("invalid experiment patch");
         const p={...requested.spectral,...patch};
         if(p.outputFrames!==null&&(!Number.isSafeInteger(p.outputFrames)||p.outputFrames<1)||![1024,2048,4096,8192].includes(p.fftFrames)||!Number.isSafeInteger(p.hopFrames)||p.hopFrames<1||p.fftFrames%p.hopFrames!==0||p.hopFrames>p.fftFrames/4||typeof p.phaseLock!=="boolean")return rejected("invalid spectral experiment");

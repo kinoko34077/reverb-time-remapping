@@ -109,7 +109,23 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         const leading=await e.analysis.readWave({series:"dry",start:0,frames:128});
         const signedWet=await e.analysis.readWave({series:"wet",start:Math.round(170*src.sampleRate),frames:128});
         await check(e.transport.stop());
-        return {...baseline,independent:{...playback,signedStart:signed.start,expectedStart:delayFrames,leadingSilent:leading.status==="accepted"&&leading.data.channels.every(c=>c.every(v=>v===0)),signedWetAccepted:signedWet.status==="accepted"},long:{bounded:src.bounded&&dry.bounded&&wet.bounded,dryBasis:dry.basis,wetBasis:wet.basis,
+        const signedReferences=[];
+        for(const mode of ["normal","reverse"]){
+          await check(e.reverb.setStrategy(mode));
+          await check(e.mix.setSolo("wet"));
+          const m=e.analysis.describe("wet"),d=e.analysis.describe("dry"),timeline=e.getState().applied.timeline;
+          const position=Math.round(170*src.sampleRate)-timeline.start;
+          const a=await e.analysis.readWave({series:"wet",start:position,frames:256});
+          const b=await e.analysis.readWave({series:"dry",start:position,frames:256});
+          const c=await e.analysis.readWave({series:"source",start:position+timeline.start,frames:256});
+          await check(e.mix.setSolo("dry"));
+          const after=await e.analysis.readWave({series:"wet",start:position,frames:256});
+          signedReferences.push({mode,origin:m?.origin,expected:timeline.start,bounded:m?.bounded&&d?.bounded,
+            wet:a.status==="accepted"&&a.data.channels.some(ch=>ch.some(v=>v!==0)),
+            dry:b.status==="accepted"&&c.status==="accepted"&&b.data.channels.every((ch,i)=>ch.every((v,j)=>v===c.data.channels[i][j])),
+            unchanged:a.status==="accepted"&&after.status==="accepted"&&a.data.channels.every((ch,i)=>ch.every((v,j)=>v===after.data.channels[i][j]))});
+        }
+        return {...baseline,signedReferences,independent:{...playback,signedStart:signed.start,expectedStart:delayFrames,leadingSilent:leading.status==="accepted"&&leading.data.channels.every(c=>c.every(v=>v===0)),signedWetAccepted:signedWet.status==="accepted"},long:{bounded:src.bounded&&dry.bounded&&wet.bounded,dryBasis:dry.basis,wetBasis:wet.basis,
           frames:src.frames,wetFrames:wet.frames,dryMatch,wetFinite,wetEnergy,tailSilent,target,tailPosition,
           spectrum:spectrum.status==="accepted"?spectrum.data.results.length:0}};
       }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;}
@@ -142,6 +158,7 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     assert.ok(independent.rms?.some(v=>v>1e-4),JSON.stringify(independent));
     assert.equal(independent.error,null);assert.equal(independent.signedStart,independent.expectedStart);
     assert.equal(independent.leadingSilent,true);assert.equal(independent.signedWetAccepted,true);
+    for(const ref of result.signedReferences){assert.equal(ref.origin,ref.expected);assert.ok(ref.bounded&&ref.wet&&ref.dry&&ref.unchanged,JSON.stringify(ref));}
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

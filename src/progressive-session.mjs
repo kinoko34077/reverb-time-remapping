@@ -107,6 +107,13 @@ export function createProgressiveSession(source,ir,{predelay=0,
     },
     withProcessingRate(rate){return createProgressiveSession(source,kernel,{predelay,irWindowSettings,processingRate:rate,reverseReaderOptions,
       renderedIR:spectralKernel,irSpectralCalibration,irSpectralScale});},
+    // Borrow the accepted playback reader's unscaled Wet cache. Never change
+    // its mix/solo or construct another convolution reader for inspection.
+    async readWetReference(mode,start,count,options){
+      const reader=outputReaders.get(mode==="reverse"?mode:`signed-mix:${mode}`);
+      if(!reader?.readWet)throw Error("Wet reference unavailable");
+      return reader.readWet(start,count,options);
+    },
     async select(mode,mix=.25,solo="mix",{normalCalibration="natural",normalCalibrationFrame=0}={}){
     if(!PROGRESSIVE_MODES.has(mode)&&mode!=="reverse")throw Error("この長尺音源では選択方式の比較準備は未対応です");
       if(!Number.isFinite(mix)||mix<0||mix>1||!["mix","dry","wet"].includes(solo))

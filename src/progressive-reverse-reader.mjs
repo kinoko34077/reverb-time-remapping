@@ -1,6 +1,6 @@
 import {createProgressivePCMCache} from "../shared/atf/progressive-source-cache.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
-import {matchKernelSampleRate} from "./progressive-convolution.mjs";
+import {matchKernelSampleRate,sourcePriorityForCacheRank} from "./progressive-convolution.mjs";
 import {validatePCM} from "./convolution.mjs";
 
 function throwIfAborted(signal){
@@ -31,7 +31,7 @@ export async function createProgressiveReversePCMReader(source,kernel,contract,{
     channels:matched.channels.map(channel=>Float32Array.from(channel).reverse())};
   const channelCount=Math.max(source.channelCount,reversed.channels.length);
 
-  async function render(startFrame,frameCount,{signal}={}){
+  async function render(startFrame,frameCount,{signal,priority=0}={}){
     throwIfAborted(signal);
     const required=contract.requiredSourceRange(startFrame,frameCount);
     const inputFrames=required.end-required.start;
@@ -41,7 +41,7 @@ export async function createProgressiveReversePCMReader(source,kernel,contract,{
     for(let offset=0;offset<inputFrames;){
       throwIfAborted(signal);
       const count=Math.min(source.maxReadFrames??maxReadFrames,maxReadFrames,inputFrames-offset);
-      const block=await source.read(required.start+offset,count,{priority:"playback",signal});
+      const block=await source.read(required.start+offset,count,{priority:sourcePriorityForCacheRank(priority),signal});
       if(block?.startFrame!==required.start+offset||block.channels?.length!==source.channelCount||
          !block.channels.every(channel=>channel instanceof Float32Array&&channel.length===count))
         throw Error("Reverse source readerが要求範囲のPCMを返しませんでした");
@@ -124,5 +124,5 @@ export async function createProgressiveReversePCMReader(source,kernel,contract,{
     mix=value;solo=nextSolo;
   }
   return Object.freeze({sourceFrames:contract.timeline.length,channelCount,sampleRate:source.sampleRate,
-    windowFrames,maxReadFrames,read,setMix,stats:()=>cache.stats(),dispose:()=>cache.dispose()});
+    windowFrames,maxReadFrames,read,readWet:(start,count,options)=>cache.read(start,count,options),setMix,stats:()=>cache.stats(),dispose:()=>cache.dispose()});
 }

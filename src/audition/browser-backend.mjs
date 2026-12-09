@@ -232,6 +232,19 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           maxReadFrames:reader.maxReadFrames??SOURCE_WINDOW_FRAMES,read:readWet}),
           domain:"comparison",origin:timeline.start,basis:independentWet?"constructed-wet":"material-reference"};
       }
+      // For precomputed signed playback, the accepted session already owns
+      // the bounded convolution cache. Inspect that unmixed Wet rather than
+      // constructing a second renderer or changing the route's mix.
+      if(reader&&!independentWet&&(mode==="reverse"||predelay<0)){
+        const referenceDry=createProgressiveShiftedSourceReader(reader,{
+          originFrame:timeline.start,outputFrames:timeline.length});
+        series.dry={pcm:referenceDry,domain:"comparison",origin:timeline.start,basis:"material-reference"};
+        series.wet={pcm:Object.freeze({sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
+          channelCount:Math.max(reader.channelCount,kernel.channels.length),
+          maxReadFrames:reader.maxReadFrames??SOURCE_WINDOW_FRAMES,
+          read:(start,count,options)=>session.readWetReference(mode,start,count,options)}),
+          domain:"comparison",origin:timeline.start,basis:"material-reference"};
+      }
       const dryReader=liveFinite?series.dry.pcm:null;
       const liveMix=liveFinite||liveProgressive||independentWet;
       return {timeline,progressive:!!reader,liveMix,independentWet,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),

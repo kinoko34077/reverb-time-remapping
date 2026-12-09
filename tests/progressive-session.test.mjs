@@ -40,6 +40,8 @@ test("progressive Reverse reader renders signed output windows from bounded sour
   assert.ok(reads.every(([,count])=>count<=source.maxReadFrames),JSON.stringify(reads));
   assert.ok(signal.source.stats().residentWindows<=2);
   await session.select("reverse",0,"dry");
+  const reference=await session.readWetReference("reverse",0,4,{priority:"waveform"});
+  assert.ok(reference.channels[0].every((value,index)=>Math.abs(value-expected[index])<1e-6));
   const dry=[];
   for(let start=0;start<signal.sourceFrames;start+=4){
     const count=Math.min(4,signal.sourceFrames-start);

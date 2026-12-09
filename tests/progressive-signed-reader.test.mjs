@@ -33,6 +33,7 @@ test("signed comparison aligns Wet to negative origin, mixes Source at its real 
   const comparison=createProgressiveSignedComparisonReader(source,wet,{originFrame:-2,mix:.5});
   assert.deepEqual([...(await comparison.read(0,6)).channels[0]],[.5,1,6.5,12,17.5,23]);
   comparison.setMix(1,"wet",2);
+  assert.deepEqual([...(await comparison.readWet(0,6)).channels[0]],[1,2,3,4,5,6]);
   assert.deepEqual([...(await comparison.read(0,6)).channels[0]],[2,4,6,8,10,12]);
 });
 

@@ -3,7 +3,7 @@ import {buildWaveformOverview,drawOverviewPeaks} from "../shared/atf/waveform-ra
 
 // Thin presentation adapter. The API supplies bounded PCM; the shared
 // ATF editor and overview own waveform sampling, drawing and gesture geometry.
-export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeMoveDraft=()=>{},onRangeCommit=()=>{},onRangeCancel=()=>{},onSeek=()=>{},getFrame=()=>0,getViewOnly=()=>false,canLiveScrub=()=>false,onLiveScrub=()=>{}}){
+export function createWorkspaceWave({root,engine,series,detail=false,getRange=()=>null,onRangeDraft=()=>{},onRangeMoveDraft=()=>{},onRangeCommit=()=>{},onRangeCancel=()=>{},onSeek=()=>{},getFrame=()=>0,getViewOnly=()=>false,canSeek=()=>true,canLiveScrub=()=>false,onLiveScrub=()=>{}}){
   const canvas=root.querySelector("[data-overview]"),position=root.querySelector("[data-position]"),
     range=root.querySelector("[data-range]"),moveHandle=root.querySelector("[data-range-move]"),
     overviewAction=root.querySelector("[data-build-overview]"),overviewStatus=root.querySelector("[data-overview-status]"),overviewActions=root.querySelector("[data-overview-actions]");
@@ -11,11 +11,13 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   let detailCanvas=null,detailPosition=null,overviewViewport=null,spanObserver=null;
   let lastDetailProjection=null;
   const pointers=new Set();
+  // Position navigation and range editing have independent capabilities.
+  const positionViewOnly=()=>getViewOnly()||!canSeek();
   const appliedFrame=()=>metadata?Math.max(0,Math.min(metadata.frames,Number(getFrame())||0)):0;
   const navigationKey=e=>!e.ctrlKey&&!e.metaKey&&!e.altKey&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key);
   function paintDetailPosition(){
     if(!detailPosition||!editor||!metadata)return;
-    const frame=appliedFrame(),span=editor.spanFrames,width=detailCanvas.clientWidth,viewOnly=getViewOnly();
+    const frame=appliedFrame(),span=editor.spanFrames,width=detailCanvas.clientWidth,viewOnly=positionViewOnly();
     // The shared editor owns signal rendering. Only project changed overlay
     // geometry; paused RAF and repeated callbacks need no DOM writes.
     const key=[revision,frame,center,span,width,viewOnly].join(":");
@@ -45,7 +47,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     if(redraw)canvas.dataset.ready=String(reader.overviewPeaks?.filter(Boolean).length??0);
     position.style.left=100*Math.max(0,Math.min(n,getFrame()))/n+"%";
     canvas.setAttribute("aria-valuemax",String(n-1));
-    const cursor=detail&&getViewOnly()?center:appliedFrame();
+    const cursor=detail&&positionViewOnly()?center:appliedFrame();
     canvas.setAttribute("aria-valuenow",String(Math.min(n-1,Math.max(0,Math.round(cursor)))));
     canvas.setAttribute("aria-valuetext",((cursor+(metadata.origin??0))/metadata.sampleRate).toFixed(3)+" s");
     paintDetailPosition();
@@ -62,7 +64,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       }
     }
   };
-  const seekReference=frame=>onSeek({domain:metadata.domain,frame,sampleRate:metadata.sampleRate});
+  const seekReference=frame=>{if(!positionViewOnly())onSeek({domain:metadata.domain,frame,sampleRate:metadata.sampleRate});};
   let liveGesture=null,liveHandled=false,gestureCounter=0;
   function cancelLive(){if(liveGesture){const g=liveGesture;liveGesture=null;onLiveScrub({...g,phase:"cancel",speed:0});}}
   if(detail){
@@ -79,7 +81,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
       // reference is committed once per deliberate single-pointer gesture.
       onPosition:seconds=>{
         center=Math.round(seconds*(metadata?.sampleRate??48000));
-        if(metadata&&gestureRevision===revision&&pointers.size===1&&!multi&&!getViewOnly()&&wrap.dataset.interaction==="pan")
+        if(metadata&&gestureRevision===revision&&pointers.size===1&&!multi&&!positionViewOnly()&&wrap.dataset.interaction==="pan")
           referenceDraft=Math.min(metadata.frames-1,Math.max(0,center));
         refreshDetail();
       },
@@ -89,7 +91,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
           if(liveGesture){const g=liveGesture;liveGesture=null;onLiveScrub({...g,speed,phase});}
           return;
         }
-        if(!metadata||gestureRevision!==revision||pointers.size!==1||multi||getViewOnly()||!canLiveScrub()){
+        if(!metadata||gestureRevision!==revision||pointers.size!==1||multi||positionViewOnly()||!canLiveScrub()){
           cancelLive();return;
         }
         // No playback change on an initial tap or stationary pinch.
@@ -109,19 +111,19 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     // ATF owns the keyboard geometry. In normal operation its movement is
     // a seek; explicit view-only mode keeps the exact same key visual-only.
     detailCanvas.addEventListener("keydown",e=>{
-      if(metadata&&navigationKey(e)&&!getViewOnly()&&!pointers.size)center=Math.min(metadata.frames-1,Math.round(appliedFrame()));
+      if(metadata&&navigationKey(e)&&!positionViewOnly()&&!pointers.size)center=Math.min(metadata.frames-1,Math.round(appliedFrame()));
     },true);
     detailCanvas.addEventListener("keydown",e=>{
-      if(metadata&&navigationKey(e)&&!getViewOnly()&&!pointers.size)seekReference(Math.min(metadata.frames-1,Math.max(0,center)));
+      if(metadata&&navigationKey(e)&&!positionViewOnly()&&!pointers.size)seekReference(Math.min(metadata.frames-1,Math.max(0,center)));
       paintDetailPosition();
     });
     // The shared editor already owns wheel geometry. Plain scroll moves time;
     // Ctrl/Command+wheel is visual zoom, never a seek.
     detailCanvas.addEventListener("wheel",e=>{
-      if(metadata&&!getViewOnly()&&!e.ctrlKey&&!e.metaKey&&!pointers.size)center=Math.min(metadata.frames-1,Math.round(appliedFrame()));
+      if(metadata&&!positionViewOnly()&&!e.ctrlKey&&!e.metaKey&&!pointers.size)center=Math.min(metadata.frames-1,Math.round(appliedFrame()));
     },true);
     detailCanvas.addEventListener("wheel",e=>{
-      if(metadata&&!getViewOnly()&&!e.ctrlKey&&!e.metaKey&&!pointers.size)seekReference(Math.min(metadata.frames-1,Math.max(0,center)));
+      if(metadata&&!positionViewOnly()&&!e.ctrlKey&&!e.metaKey&&!pointers.size)seekReference(Math.min(metadata.frames-1,Math.max(0,center)));
     },{passive:true});
     spanObserver=new MutationObserver(paintDetailPosition);spanObserver.observe(detailCanvas,{attributes:true,attributeFilter:["data-span-frames"]});
     detailCanvas.addEventListener("pointerdown",e=>{
@@ -133,7 +135,7 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     detailCanvas.addEventListener("pointerup",e=>{
       if(!pointers.delete(e.pointerId))return;
       if(!multi&&gestureRevision===revision&&dragRange&&!getViewOnly()){const r=dragRange;dragRange=null;onRangeCommit(r);}
-      else if(!liveHandled&&!multi&&gestureRevision===revision&&referenceDraft!==null&&metadata&&!getViewOnly())seekReference(referenceDraft);
+      else if(!liveHandled&&!multi&&gestureRevision===revision&&referenceDraft!==null&&metadata&&!positionViewOnly())seekReference(referenceDraft);
       else if(dragRange){dragRange=null;onRangeCancel();}
       if(!pointers.size){referenceDraft=null;multi=false;rangeAtStart=null;}
     });
@@ -225,13 +227,13 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
   }
   const seek=frame=>{
     if(!metadata)return;frame=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));
-    if(detail){center=frame;refreshDetail(true);paint();if(!getViewOnly())seekReference(frame);}
+    if(detail){center=frame;refreshDetail(true);paint();seekReference(frame);}
     else seekReference(frame);
   };
   canvas.addEventListener("pointerdown",e=>{if(!metadata)return;const rect=canvas.getBoundingClientRect();seek((e.clientX-rect.left)/rect.width*metadata.frames);});
   canvas.addEventListener("keydown",e=>{if(!metadata||!navigationKey(e))return;
     const step=e.shiftKey?1:Math.max(1,Math.round(metadata.frames/100));
-    const frame=e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail&&getViewOnly()?center:appliedFrame())+(e.key==="ArrowLeft"?-step:step);
+    const frame=e.key==="Home"?0:e.key==="End"?metadata.frames-1:(detail&&positionViewOnly()?center:appliedFrame())+(e.key==="ArrowLeft"?-step:step);
     e.preventDefault();seek(frame);});
   const observer=new ResizeObserver(()=>{paint(true);refreshDetail(true);});observer.observe(root);
   function viewport(){
@@ -240,10 +242,10 @@ export function createWorkspaceWave({root,engine,series,detail=false,getRange=()
     return {series:seriesName,seriesRevision:revision,start:Math.max(0,Math.floor(center-span/2)),end:Math.min(metadata.frames,Math.ceil(center+span/2))};
   }
   return {setSeries,viewport,centerAtFrame(frame){if(!metadata||!detail)return;center=Math.max(0,Math.min(metadata.frames-1,Math.round(frame)));refreshDetail(true);paint();},refresh(){
-    if(getViewOnly()||!canLiveScrub())cancelLive();
+    if(positionViewOnly()||!canLiveScrub())cancelLive();
     const frame=appliedFrame();
     // Reuse ATF cached shift/delta paint; center the applied head on every display frame.
-    if(metadata&&editor&&!getViewOnly()&&!pointers.size&&!moveGesture&&!dragRange&&!liveGesture)
+    if(metadata&&editor&&!positionViewOnly()&&!pointers.size&&!moveGesture&&!dragRange&&!liveGesture)
       center=Math.min(metadata.frames-1,Math.round(frame));
     refreshDetail();paint();
   },dispose(){cancelLive();finishMove(false);disposed=true;reader=null;observer.disconnect();spanObserver?.disconnect();editor?.setSource(null,48000);}};

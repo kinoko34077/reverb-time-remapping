@@ -61,7 +61,8 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     // edit order. Compare the actual prepared Wet with an independent sum.
     const reversedRangePCM=()=>page.evaluate(async()=>{
       const e=fixtureEngine,a=e.getState().applied,r=a.irRange,t=a.timeline,k=r.end-r.start;
-      const n=-Math.floor(k/2),frames=64;
+      const d=Math.round(a.materials.placement.frames/a.materials.placement.sampleRate*t.sampleRate);
+      const n=d-Math.floor(k/2),frames=64;
       const [x,h,y]=await Promise.all([
         e.analysis.readWave({series:"source",start:0,frames:k}),
         e.analysis.readWave({series:"ir",start:r.start,frames:k}),
@@ -72,7 +73,7 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
       for(let c=0;c<y.data.channels.length;c++)for(let j=0;j<frames;j++){
         let expected=0;
         const xc=x.data.channels[Math.min(c,x.data.channels.length-1)],hc=h.data.channels[Math.min(c,h.data.channels.length-1)];
-        for(let q=0;q<k;q++){const age=q-(n+j);if(age>=0&&age<k)expected+=xc[q]*hc[age];}
+        for(let q=0;q<k;q++){const age=q+d-(n+j);if(age>=0&&age<k)expected+=xc[q]*hc[age];}
         peak=Math.max(peak,Math.abs(expected));error=Math.max(error,Math.abs(y.data.channels[c][j]-expected));
       }
       return {range:r,error,peak,pcm:y.data.channels.map(c=>Array.from(c))};
@@ -92,6 +93,13 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     assert.deepEqual(reverseThenRange.range,moved);
     assert.ok(reverseThenRange.error<=1e-6*Math.max(1,reverseThenRange.peak));
     assert.deepEqual(reverseThenRange.pcm,rangeThenReverse.pcm);
+    for(const ms of [-7,7,0]){
+      await page.$eval("[data-placement]",(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},ms);
+      await page.waitForFunction(v=>{const p=fixtureEngine.getState().applied.materials.placement;return Math.abs(p.frames/p.sampleRate-v/1000)<1e-9;},{timeout:30000},ms);
+      const shifted=await reversedRangePCM();
+      assert.deepEqual(shifted.range,moved);
+      assert.ok(shifted.error<=1e-6*Math.max(1,shifted.peak),JSON.stringify({ms,error:shifted.error,peak:shifted.peak}));
+    }
     await page.click('[data-action="forward"]');
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
     assert.deepEqual(await page.evaluate(()=>fixtureEngine.getState().applied.irRange),moved);

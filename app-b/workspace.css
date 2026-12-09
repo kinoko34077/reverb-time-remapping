@@ -7,7 +7,35 @@
 
 .material-picker{min-width:0;background:#1b242a;border:1px solid #34454d;border-radius:6px;padding:6px;display:flex;flex-direction:column;gap:4px}.material-picker strong{overflow-wrap:anywhere}.material-picker label{min-width:0;flex-wrap:wrap;padding:2px}.material-picker input[type=file]{width:100%;min-width:0;max-width:100%}.material-picker details{min-width:0}.material-picker details>summary{min-height:28px;padding:4px 6px}.transport-seek{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.transport-seek input[type=number]{width:7em}
 
-.overview>[data-overview-viewport]{background:transparent;border:1px dashed #c8d8dd;border-radius:2px;pointer-events:none}.detail-wave>[data-detail-position]{position:absolute;inset-block:0;width:2px;background:#eee;pointer-events:none;z-index:1}
+.wave-center-head{position:absolute;z-index:4;pointer-events:none;top:0;bottom:0;left:50%;width:2px;transform:translateX(-50%);background:#ffac72;box-shadow:0 0 6px #ffb76a82}
+.wave-center-head::before{content:"";position:absolute;top:0;left:-6px;width:14px;height:9px;background:#ffac72;border-radius:0 0 4px 4px}
+.wave-marker{position:absolute;z-index:5;pointer-events:none;top:0;left:0;transform:translateX(-50%);min-width:27px;height:27px;line-height:27px;text-align:center;font-size:12px;font-weight:800;border:1px solid #cef6ee;border-radius:0 0 8px 8px;color:#11232a;background:#6be2c4}
+.wave-marker-b{background:#ffd38a;border-color:#ffedc4}
+.wave-detail-wrap[data-ab-overlap="true"] .wave-marker-b{transform:translate(-50%,100%)}
+.wave-marker[hidden]{display:none!important}
+.wave-detail-wrap[data-interaction="a"] .wave-marker-a,
+.wave-detail-wrap[data-interaction="b"] .wave-marker-b{filter:brightness(1.23)}
+.wave-overview-selection{position:absolute;top:0;bottom:0;left:0;width:100%;box-shadow:inset 2px 0 #71e2c7,inset -2px 0 #ffcd88;background:#83ceb733;pointer-events:none;z-index:1}
+.wave-overview-viewport{position:absolute;top:0;bottom:0;left:0;width:0;pointer-events:none;z-index:1;
+  box-shadow:inset 0 2px #d9eaf1,inset 0 -2px #d9eaf1,inset 1px 0 #d9eaf1,inset -1px 0 #d9eaf1}
+.wave-overview-viewport[hidden]{display:none}
+/* One small channel selector works at every waveform zoom level. */
+.wave-detail-wrap>.wave-channel-toggle{position:absolute;z-index:8;top:20px;left:5px;
+  min-width:40px;height:26px;padding:3px 7px;border:1px solid #78909355;
+  border-radius:6px;background:#071820f2;color:#e7f1ee;
+  font:700 11px/1 ui-monospace,monospace;touch-action:manipulation;
+  user-select:none;-webkit-user-select:none;opacity:1;transition:opacity 180ms ease}
+.wave-channel-toggle[data-idle="true"]{opacity:.2}
+.wave-channel-toggle:hover,.wave-channel-toggle:focus-visible{opacity:1!important}
+.wave-channel-toggle:focus-visible{outline:2px solid #ffd38a;outline-offset:1px}
+.wave-channel-toggle[hidden]{display:none!important}
+
+/* Read state is independent of transport, with no layout or hit-area shift. */
+.wave-data-status{display:none;position:absolute;bottom:7px;left:6px;z-index:6;
+  pointer-events:none;font:10px/1.2 ui-monospace,monospace;color:#e0c89b;
+  background:#0a1e27d9;padding:2px 3px;border-radius:3px}
+.wave-detail-wrap[data-waveform-availability="unavailable"] .wave-data-status{display:block}
+.overview>.wave-overview-viewport{background:transparent;border:0;width:0}.overview>.wave-overview-selection{border:0}.detail-wave>.wave-marker{top:24px}.detail-wave>.wave-channel-toggle{top:24px;min-height:26px}
 
 /* Stable status regions never participate in the transport button line. */
 .transport-notices{height:1.4em;display:grid;grid-template-columns:6em minmax(0,1fr);gap:6px;align-items:center;overflow:hidden}

@@ -139,6 +139,11 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       if(stale(job))return receipt(job.id,"superseded");
       return await serialized(async()=>{
         if(stale(job))return receipt(job.id,"superseded");
+        // A source gesture can continue while a same-material candidate is
+        // prepared. Restore the accepted configuration before snapshotting
+        // or replacing that player; do not wait on our own serialized queue.
+        const scrub=takeScrubOwner();if(scrub)await cancelScrubOwner(scrub);
+        if(stale(job))return receipt(job.id,"superseded");
         const previous=active,priorPosition=previous?.player.state.position??0;
         const sameSource=previous&&sameMaterial(previous.settings.source,job.settings.source);
         const time=sameSource?previous.bundle.timeline.timeAtFrame(priorPosition):bundle.timeline.timeAtFrame(0);
@@ -208,7 +213,13 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         // Commit only with the accepted candidate; a failed or superseded
         // preparation must never erase the old axis or its parked settings.
         parkedWet=bundle.independentWet?null:retainedWet;
-        parkedSource=targetSource?null:retainedSource;
+        // Unlike an absent Wet reference, the common Source passage can
+        // still advance on a non-independent route. Retain a fixed anchor,
+        // but never rewind a moving source to its pre-switch cursor.
+        parkedSource=targetSource||!retainedSource?null:{
+          ...retainedSource,config:{...retainedSource.config,
+            frame:retainedSource.config.speed===0?retainedSource.config.frame:undefined}
+        };
         active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain},wetLastRate:restore?.lastNonzero??1};
         // A/B stores settings for the accepted material pair, not a file
         // library. An incompatible slot cannot be recalled by this API.
@@ -526,21 +537,28 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   // temporary speed/inertia and restoration; this API owns generation and
   // command ordering. Do not queue one route rebuild per pointer event.
   let scrubEpoch=0,scrubPending=null,scrubPumping=false,scrubOwner=null;
-  function canScrub(name){return !!active?.player.state.axes?.[name]&&active.settings===requested&&intent==="playing"&&active.player.state.running&&typeof active.player.waveScrub==="function";}
-  function invalidateScrub(){
+  function axisAvailable(name,owner=active){
+    return !!owner?.player.state.axes?.[name]&&(name==="source"?sameMaterial(owner.settings.source,requested.source):owner.settings===requested);
+  }
+  function canScrub(name){return axisAvailable(name)&&intent==="playing"&&active.player.state.running&&typeof active.player.waveScrub==="function";}
+  function takeScrubOwner(){
     ++scrubEpoch;
     if(scrubPending){scrubPending.resolve(receipt(scrubPending.id,"superseded"));scrubPending=null;}
-    const prior=scrubOwner;scrubOwner=null;
-    if(prior)void serialized(async()=>{
-      if(active===prior.owner)await prior.owner.player.waveScrub(prior.name,undefined,0,"cancel");
-    }).catch(()=>{});
+    const prior=scrubOwner;scrubOwner=null;return prior;
+  }
+  async function cancelScrubOwner(prior){
+    if(prior&&active===prior.owner)await prior.owner.player.waveScrub(prior.name,undefined,0,"cancel");
+  }
+  function invalidateScrub(){
+    const prior=takeScrubOwner();
+    if(prior)void serialized(()=>cancelScrubOwner(prior)).catch(()=>{});
   }
   function scrubAxis(name,input){
     if(!input||!["move","hold","release","cancel"].includes(input.phase)||!Number.isSafeInteger(input.gesture)||input.gesture<1)
       return rejected("invalid axis gesture");
     const owner=active,t=owner?.bundle.timeline;
     const series=describe(name);
-    if(!owner||!t||!owner.player.state.axes?.[name]||owner.settings!==requested)return unsupported("independent axis unavailable");
+    if(!t||!axisAvailable(name,owner))return unsupported("independent axis unavailable");
     if(input.phase!=="cancel"&&(!canScrub(name)||!series||input.sampleRate!==series.sampleRate||input.seriesRevision!==series.seriesRevision||
        !Number.isSafeInteger(input.frame)||input.frame<0||input.frame>=series.frames||!Number.isFinite(input.speed)||Math.abs(input.speed)>SPEED_LIMIT))
       return rejected("invalid or inactive axis gesture coordinate");
@@ -556,7 +574,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     if(scrubPumping||!scrubPending)return;
     const job=scrubPending;scrubPending=null;scrubPumping=true;
     void serialized(async()=>{
-      if(closed||active!==job.owner||job.epoch!==scrubEpoch||requested!==job.owner.settings)return receipt(job.id,"superseded");
+      if(closed||active!==job.owner||job.epoch!==scrubEpoch||!axisAvailable(job.name,job.owner))return receipt(job.id,"superseded");
       const player=job.owner.player;
       try{
         const prior=scrubOwner;
@@ -593,7 +611,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     }).then(job.resolve,err=>job.resolve(receipt(job.id,"failed",String(err?.message??err))))
       .finally(()=>{scrubPumping=false;pumpScrub();});
   }
-  function sourceTimeAvailable(){return !!active&&active.settings===requested&&!!sourceAxis();}
+  function sourceTimeAvailable(){return axisAvailable("source")&&!!sourceAxis();}
   function editSourceTime(patch){
     if(!sourceTimeAvailable())return unsupported("source time control requires an independent source route");
     const owner=active,axis=sourceAxis(owner),t=owner.bundle.timeline,config={};
@@ -617,11 +635,11 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
     }catch(error){return rejected(error.message);}
     invalidateScrub();
     return command(async()=>{
-      if(active!==owner||requested!==owner.settings)throw Error("source axis revision changed");
+      if(active!==owner||!sourceTimeAvailable())throw Error("source axis revision changed");
       const result=await owner.player.configureAxis("source",config);
       if(result?.stale)throw Error("source time edit superseded");
       if(intent==="stopped")intent="paused";
-      ++revision;error=null;
+      ++revision;if(error?.scope!=="preparation")error=null;
     });
   }
   function setExcitation(enabled){

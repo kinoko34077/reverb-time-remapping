@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createAuditionEngine} from "../src/audition/engine.mjs";
 import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 
-function harness({sourceAxes=false,progressive=false,activate=async()=>{},timelineFor=()=>createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000})}={}){
+function harness({gateIR=false,sourceAxes=false,progressive=false,activate=async()=>{},timelineFor=()=>createComparisonTimeline({interval:{start:0,end:48000},sampleRate:48000})}={}){
   const routes=[],bundles=[],gates=[];
   const makeBundle=settings=>{
     const independentWet=["wet-buffer","wet-spectral"].includes(settings.strategy),integratedLive=settings.strategy==="integrated-live";
@@ -51,7 +51,7 @@ function harness({sourceAxes=false,progressive=false,activate=async()=>{},timeli
   const outputIntents=[];
   const backend={updateOutput:value=>outputIntents.push({...value}),activate,async prepare(settings,{signal}){
     if(settings.source.kind==="noise")throw Error("fixture failure");
-    if(settings.source.kind==="saw")await new Promise(resolve=>gates.push(resolve));
+    if(settings.source.kind==="saw"||gateIR&&settings.ir.kind==="delay")await new Promise(resolve=>gates.push(resolve));
     if(signal.aborted)throw Error("cancelled");
     return makeBundle(settings);
   },async dispose(){}};
@@ -444,5 +444,50 @@ test("one axis gesture queue coalesces movement, fences stale coordinates, and t
     assert.equal((await e.transport.scrubSource({...a,phase:"cancel"})).status,"superseded");
     await e.transport.pause();
     assert.deepEqual(player.gestures.at(-1),["wet","cancel",undefined,0]);
+  }finally{await e.dispose();}
+});
+
+
+test("same-source candidate preparation leaves applied source controls and gesture available",async()=>{
+  const {engine:e,routes,gates}=harness({sourceAxes:true,gateIR:true});
+  try{
+    await e.transport.play();
+    const change=e.materials.selectIR({kind:"delay"});await tick();
+    assert.equal(e.getState().pending.includes("preparation"),true);
+    assert.equal(e.capabilities().sourceSpeed,true);assert.equal(e.capabilities().liveSourceScrub,true);
+    assert.equal((await e.transport.setLoop({domain:"source",sampleRate:48000,start:500,end:4000,boundary:"repeat"})).status,"accepted");
+    assert.equal((await e.transport.setSpeed(-.5)).status,"accepted");
+    const owner=routes.at(-1),source=e.analysis.describe("source"),input={gesture:1,sampleRate:source.sampleRate,seriesRevision:source.seriesRevision,frame:1000,speed:.5,phase:"move"};
+    assert.equal((await e.transport.scrubSource(input)).status,"accepted");
+    gates.shift()();assert.equal((await change).status,"accepted");
+    assert.deepEqual(owner.gestures.at(-1),["source","cancel",undefined,0]);
+    assert.equal(e.getState().transport.source.speed,-.5);
+    assert.equal(e.getState().transport.source.start,500);
+    const newSource=e.materials.selectSource({kind:"saw"});await tick();
+    assert.equal(e.capabilities().sourceSpeed,false);
+    assert.equal((await e.transport.setSpeed(0)).status,"unsupported");
+    gates.shift()();
+    assert.equal((await newSource).status,"accepted");
+    assert.equal(e.getState().transport.source.speed,1);
+  }finally{await e.dispose();}
+});
+
+
+test("returning to the source axis uses current passage for moving sources and preserves a fixed anchor",async()=>{
+  const {engine:e,routes}=harness({sourceAxes:true,timelineFor:settings=>createComparisonTimeline({interval:{start:settings.strategy==="reverse"?-4800:0,end:48000},sampleRate:48000})});
+  try{
+    await e.transport.play();await e.transport.setSpeed(-.5);
+    routes.at(-1).state.axes.source.frame=1000;
+    await e.reverb.setStrategy("reverse");
+    await e.transport.seek({domain:"comparison",sampleRate:48000,frame:6800});
+    await e.reverb.setStrategy("normal");
+    assert.equal(e.getState().transport.source.frame,2000,"moving source follows current physical passage");
+    assert.equal(e.getState().transport.source.speed,-.5);
+    await e.transport.setSpeed(0);
+    await e.reverb.setStrategy("reverse");
+    await e.transport.seek({domain:"comparison",sampleRate:48000,frame:9800});
+    await e.reverb.setStrategy("normal");
+    assert.equal(e.getState().transport.source.frame,2000,"fixed source retains its anchor");
+    assert.equal(e.getState().transport.source.speed,0);
   }finally{await e.dispose();}
 });

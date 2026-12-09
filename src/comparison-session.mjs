@@ -7,12 +7,12 @@ import {createComparisonTimeline,createModeOutputContract} from "./comparison-ti
 import {createFiniteAlignedReader,createProgressiveSignedComparisonReader} from "./progressive-signed-reader.mjs";
 export const MODES=["dry","normal","reverse","ir-window","wet-buffer","wet-spectral","ir-spectral"];
 const AVAILABLE_MODES=Object.freeze([...MODES]);
-export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PCM_BUDGET_BYTES,renderMono,irWindow,requiredMode=null,boundedAlignment=false,prepareNormalWet=null}={}){
+export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PCM_BUDGET_BYTES,renderMono,irWindow,requiredMode=null,boundedAlignment=false,prepareSelectedWet=null}={}){
   const selectedModes=["normal","reverse","ir-window","ir-spectral"];
   if(requiredMode!==null&&!selectedModes.includes(requiredMode))throw RangeError("invalid required comparison mode");
   if(boundedAlignment&&requiredMode===null)throw RangeError("bounded alignment requires a selected mode");
-  if(prepareNormalWet!==null&&(!boundedAlignment||requiredMode!=="normal"||typeof prepareNormalWet!=="function"))
-    throw RangeError("lazy normal Wet requires bounded selected normal mode");
+  if(prepareSelectedWet!==null&&(!boundedAlignment||!["normal","ir-window","ir-spectral"].includes(requiredMode)||typeof prepareSelectedWet!=="function"))
+    throw RangeError("lazy Wet requires bounded selected forward mode");
   const delay=secondsToFrames(predelay,input.sampleRate);
   const initialInterval=comparisonInterval(input,ir,delay),count=Math.max(input.channels.length,ir.channels.length);
   const irFrames=ir.channels[0].length,sourceEnd=(input.origin??0)+input.channels[0].length;
@@ -30,7 +30,14 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
     (signal.withInterval?signal.withInterval(interval):createFiniteAlignedReader(signal,{...interval,channelCount:count})):
     alignPCM(signal,{...interval,channelCount:count,maxBytes});
   const initialDry=align(input,initialInterval);
-  const aligned=async(kernel,interval,opts)=>align(await renderConvolution(input,kernel,opts),interval);
+  const aligned=async(kernel,interval,opts)=>{
+    if(prepareSelectedWet){
+      checkPCMBudget(estimateConvolutionPCMBytes({inputFrames:input.channels[0].length,inputChannels:input.channels.length,
+        kernelFrames:kernel.channels[0].length,kernelChannels:kernel.channels.length}),opts.maxBytes);
+      return prepareSelectedWet(kernel,{interval,delay,channelCount:count});
+    }
+    return align(await renderConvolution(input,kernel,opts),interval);
+  };
   async function prepareWindow(settings,interval,opts,render=true){
     const plan=planIRWindow(ir,settings);
     const kernel=render?plan.materialize():null;
@@ -48,11 +55,7 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
   async function prepareSelected(mode,settings,interval,dry){
     const opts=optionsFor(interval),base={dry};
     if(mode===null||mode==="normal"){
-      if(prepareNormalWet){
-        checkPCMBudget(estimateConvolutionPCMBytes({inputFrames:input.channels[0].length,
-          inputChannels:input.channels.length,kernelFrames:irFrames,kernelChannels:ir.channels.length}),opts.maxBytes);
-        base.normal=await prepareNormalWet({interval,delay,channelCount:count});
-      }else base.normal=await aligned(ir,interval,opts);
+      base.normal=await aligned(ir,interval,opts);
     }
     if(mode===null||mode==="reverse")
       base.reverse=align(await renderConvolution(input,ir,{...opts,reverse:true}),interval);
@@ -84,19 +87,19 @@ export async function prepareComparison(input,ir,{predelay=0,maxBytes=DEFAULT_PC
         sourceSampleRate:input.sampleRate,irFrames:selectedKernel,
         delayFrames:delay,sourceRevision,irRevision,mixRevision});
     }
-    return Object.freeze({signals,requiredMode:mode,lazyNormal:!!prepareNormalWet,availableModes:AVAILABLE_MODES,interval,sampleRate:input.sampleRate,length,
+    return Object.freeze({signals,requiredMode:mode,lazyWet:!!prepareSelectedWet,availableModes:AVAILABLE_MODES,interval,sampleRate:input.sampleRate,length,
       timeline:createComparisonTimeline({interval,sampleRate:input.sampleRate}),outputFor,gain,irWindow:window.range,
       irFrames,irCalibration:window.calibration,irScale:window.scale,irWindowKernel:window.kernel,
       irSpectral:spectral.trajectory,irSpectralCalibration:spectral.calibration,irSpectralScale:spectral.scale,
       async withMode(next,settings){
-        if(prepareNormalWet||mode===null||!selectedModes.includes(next))throw RangeError("invalid selected comparison mode transition");
+        if(prepareSelectedWet||mode===null||!selectedModes.includes(next))throw RangeError("invalid selected comparison mode transition");
         return prepareSelected(next,settings,interval,base.dry);
       },
       async withIRWindow(settings){
         return session(await prepareWindow(settings,interval,optionsFor(interval),mode===null||mode==="ir-window"),spectral,interval,base,mode);
       },
       async withIRSpectral(settings={},renderKernel=renderIRSpectral){
-        if(prepareNormalWet)throw RangeError("lazy normal session is not an IR Spectral owner");
+        if(prepareSelectedWet&&mode!=="ir-spectral")throw RangeError("lazy Wet session is not an IR Spectral owner");
         const outputFrames=settings.outputFrames??irFrames;
         if(!Number.isSafeInteger(outputFrames)||outputFrames<1)
           throw RangeError("再合成長は正の有限サンプル数にしてください");

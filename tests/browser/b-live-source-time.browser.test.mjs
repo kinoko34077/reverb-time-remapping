@@ -45,6 +45,34 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     });
     assert.equal(reference.basis,"material-reference");assert.ok(reference.offlineConvolvers>0);
     assert.ok(reference.error<=1e-6*Math.max(1,reference.peak),JSON.stringify(reference));
+    // Forward IR variants must not eagerly construct a second full Wet.
+    await page.click('[data-action="stop"]');
+    await page.waitForFunction(()=>!e.getState().transport.running&&e.getState().transport.position.frame===0);
+    const beforeBand=await page.evaluate(()=>offlineConvolvers);
+    await page.select("[data-ir]","band-decay");
+    await page.waitForFunction(()=>e.getState().applied?.materials.ir.kind==="band-decay");
+    await page.$eval("[data-end]",el=>{el.value=".1";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>e.getState().applied?.materials.strategy==="ir-window");
+    await page.$eval("[data-rate]",el=>{el.value=".5";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>e.getState().applied?.materials.strategy==="ir-spectral");
+    assert.equal(await page.evaluate(()=>offlineConvolvers),beforeBand,"band-decay forward routes do not pre-render full Wet");
+    const bandReference=await page.evaluate(async()=>{
+      const m=e.analysis.describe("wet"),frames=1024,start=-m.origin;
+      const x=(await e.analysis.readWave({series:"source",start:0,frames})).data.channels;
+      const h=(await e.analysis.readWave({series:"reconstructed-ir",start:0,frames})).data.channels;
+      const y=(await e.analysis.readWave({series:"wet",start,frames})).data.channels;
+      let error=0,peak=0;
+      for(let c=0;c<y.length;c++)for(let n=0;n<frames;n++){
+        let expected=0;for(let k=0;k<=n;k++)expected+=x[Math.min(c,x.length-1)][k]*h[Math.min(c,h.length-1)][n-k];
+        error=Math.max(error,Math.abs(y[c][n]-expected));peak=Math.max(peak,Math.abs(expected));
+      }
+      return {error,peak,basis:m.basis,offlineConvolvers};
+    });
+    assert.equal(bandReference.basis,"material-reference");assert.ok(bandReference.offlineConvolvers>beforeBand);
+    assert.ok(bandReference.error<=1e-6*Math.max(1,bandReference.peak),JSON.stringify(bandReference));
+    assert.equal(await page.evaluate(async()=>(await e.reverb.setStrategy("normal")).status),"accepted");
+    await page.select("[data-ir]","dense");
+    await page.waitForFunction(()=>e.getState().applied?.materials.ir.kind==="dense");
     await page.select("[data-source]","sine");
     await page.waitForFunction(()=>e.getState().applied?.materials.source.kind==="sine");
     assert.equal(await page.evaluate(()=>e.getState().applied.materials.strategy),"normal");
@@ -160,6 +188,22 @@ test("B normal IR manipulates the actual live source without constructing Wet PC
     });
     assert.equal(cancelled.first,"accepted");assert.equal(cancelled.next,"accepted");assert.equal(cancelled.reused,true,"pointer movement must reuse the mapped PV bridge");assert.equal(cancelled.held,"accepted");assert.equal(cancelled.temporary,0);
     assert.equal(cancelled.stop,"accepted");assert.equal(cancelled.state.source.gestureSpeed,null);assert.equal(cancelled.state.source.speed,1);
+    // A stationary overview tap remains seek-only; a true drag starts
+    // audition from pause and uses the same signed temporary ATF speed.
+    const overview=await page.$("[data-source-wave] [data-overview]");
+    await overview.evaluate(el=>el.scrollIntoView({block:"center"}));
+    const o=await overview.boundingBox(),oy=o.y+o.height*.5;
+    await page.mouse.click(o.x+o.width*.16,oy);
+    await page.waitForFunction(()=>!e.getState().transport.running&&Math.abs(e.getState().transport.source.frame-15360)<300);
+    await page.mouse.move(o.x+o.width*.16,oy);await page.mouse.down();
+    await page.mouse.move(o.x+o.width*.29,oy,{steps:6});
+    await page.waitForFunction(()=>e.getState().transport.running&&e.getState().transport.source.gestureSpeed!==null,{timeout:10000});
+    await page.mouse.move(o.x+o.width*.15,oy,{steps:6});
+    await page.waitForFunction(()=>e.getState().transport.source.gestureSpeed<0,{timeout:10000});
+    await page.waitForFunction(()=>e.getState().transport.source.gestureSpeed===0,{timeout:10000});
+    await page.mouse.up();
+    await page.waitForFunction(()=>e.getState().transport.source.gestureSpeed===null,{timeout:10000});
+    await page.click('[data-action="pause"]');await page.waitForFunction(()=>!e.getState().transport.running);
     // Independent Wet pair uses the very same source gesture API.
     assert.equal(await page.evaluate(async()=>(await e.reverb.setTarget("wet")).status),"accepted");
     await page.click('[data-action="play"]');

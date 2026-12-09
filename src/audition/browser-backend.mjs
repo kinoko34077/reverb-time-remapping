@@ -193,7 +193,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       // Keep the comparison coordinate at the material rate.
       const liveFinite=!reader&&positiveIR;
       const liveProgressive=!!reader&&positiveIR;
-      const liveKernel=liveFinite||liveProgressive||independentWet&&reader?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
+      const liveKernel=liveFinite||liveProgressive||independentWet&&reader?(mode==="ir-window"?session.irWindowKernel:mode==="ir-spectral"?reconstructed:kernel):null;
       // Long-source audition uses the same comparison clock through the
       // actual Wet tail. This borrowed, zero-padded reader does not own the
       // original decoder. The separate reference Wet reader is lazy and

@@ -1,6 +1,6 @@
 import {validatePCM} from "./convolution.mjs";
 import {PREVIEW_LEVEL} from "./output-protection.mjs";
-import {extractIRWindow} from "./ir-window.mjs";
+import {planIRWindow} from "./ir-window.mjs";
 import {createComparisonTimeline,createModeOutputContract} from "./comparison-timeline.mjs";
 import {createProgressiveReversePCMReader} from "./progressive-reverse-reader.mjs";
 import {createProgressivePaddedReader,createProgressiveShiftedSourceReader,
@@ -26,7 +26,9 @@ export function createProgressiveSession(source,ir,{predelay=0,
     spectralKernel.channels.length!==kernel.channels.length||!spectralKernel.trajectory||
     spectralKernel.trajectory.outputFrames!==spectralKernel.length))
     throw new RangeError("再合成IRの座標またはchが不正です");
-  const window=extractIRWindow(kernel,irWindowSettings);
+  const window=planIRWindow(kernel,irWindowSettings);
+  let selectedWindow=null;
+  const windowKernel=()=>selectedWindow??=window.materialize();
   const signedDelayFrames=Math.round(predelay*source.sampleRate);
   const delayFrames=Math.max(0,signedDelayFrames);
   const irFramesAtSourceRate=Math.max(1,Math.round(kernel.channels[0].length*source.sampleRate/kernel.sampleRate));
@@ -67,8 +69,9 @@ export function createProgressiveSession(source,ir,{predelay=0,
     if(!PROGRESSIVE_MODES.has(mode))
       throw new RangeError("方式別出力契約が未定義です");
     if(mode==="ir-spectral"&&!spectralKernel)throw new Error("IR Spectral kernel is not prepared");
-    const selectedKernel=mode==="ir-window"?window:mode==="ir-spectral"?spectralKernel:kernel;
-    const selectedIRFrames=Math.max(1,Math.round(selectedKernel.channels[0].length*sampleRate/selectedKernel.sampleRate));
+    const selectedKernel=mode==="ir-spectral"?spectralKernel:kernel;
+    const selectedFrames=mode==="ir-window"?window.range.endFrame-window.range.startFrame:selectedKernel.channels[0].length;
+    const selectedIRFrames=Math.max(1,Math.round(selectedFrames*sampleRate/selectedKernel.sampleRate));
     const selectedDelay=mode==="reverse"?reverseDelayFrames:signedDelayFrames;
     const outputInterval=mode==="reverse"?reverseInterval:mode==="dry"?interval:
       predelay<0?{start:selectedDelay,end:Math.max(length,length+selectedDelay+selectedIRFrames-1)}:
@@ -80,7 +83,7 @@ export function createProgressiveSession(source,ir,{predelay=0,
   return Object.freeze({
     progressive:true,availableModes:AVAILABLE_MODES,source,ir:kernel,length,sampleRate,processingRate,predelay,
     interval,timeline:createComparisonTimeline({interval,sampleRate}),wetOutputFrames,irFrames:kernel.channels[0].length,irSampleRate:kernel.sampleRate,
-    irWindow:window.range,irCalibration:window.calibration,irScale:window.scale,
+    irWindow:window.range,irCalibration:window.calibration,irScale:window.scale,get irWindowKernel(){return windowKernel();},
     irSpectral:spectralKernel?.trajectory??null,irSpectralCalibration,irSpectralScale,
     gain,outputFor,
     async withIRWindow(settings){return createProgressiveSession(source,kernel,{predelay,irWindowSettings:settings,processingRate,reverseReaderOptions,
@@ -129,7 +132,7 @@ export function createProgressiveSession(source,ir,{predelay=0,
           return {source:reader,sourceFrames:reader.sourceFrames,sampleRate,mode:"signed-wet",origin,
             output:outputFor(mode),ir:kernel,mix,solo,predelay,processingRate};
         }
-        const selectedKernel=mode==="ir-window"?window:mode==="ir-spectral"?spectralKernel:kernel;
+        const selectedKernel=mode==="ir-window"?windowKernel():mode==="ir-spectral"?spectralKernel:kernel;
         if(mode==="ir-spectral"&&!selectedKernel)throw Error("IR Spectral kernel is not prepared");
         const key=`signed-mix:${mode}`;
         const readerWetScale=mode==="normal"&&solo!=="wet"?wetCalibrationScale:1;
@@ -171,7 +174,7 @@ export function createProgressiveSession(source,ir,{predelay=0,
       }
       return {source,sourceFrames:length,wetOutputFrames, sampleRate,mode,
         output:outputFor(mode),
-        ir:mode==="ir-window"?window:kernel,mix,solo,predelay,
+        ir:mode==="ir-window"?windowKernel():kernel,mix,solo,predelay,
         wetCalibrationScale:mode==="normal"?wetCalibrationScale:1,
         normalWetCalibration:mode==="normal"?normalWetCalibration:null};
     },

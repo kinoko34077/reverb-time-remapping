@@ -131,6 +131,37 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
     const spectral=await page.evaluate(()=>({applied:fixtureEngine.getState().applied.spectral,ir:fixtureEngine.analysis.describe("reconstructed-ir")}));
     assert.equal(spectral.applied.outputFrames,spectral.ir.frames);assert.equal(spectral.applied.outputFrames,7680);
+    // IR range bounds the actual finite reference trajectory, even when
+    // repetition is disabled. It is not the STFT analysis window.
+    for(const [edge,seconds,frame] of [["start",.02,960],["end",.06,2880]]){
+      await page.$eval("[data-"+edge+"]",(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},seconds);
+      await page.waitForFunction((edge,frame)=>fixtureEngine.getState().applied.irRange[edge]===frame,{timeout:30000},edge,frame);
+    }
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral.outputFrames===3840,{timeout:30000});
+    const selected=await page.evaluate(()=>fixtureEngine.getState().applied.spectral);
+    assert.equal(selected.startFrame,960);assert.equal(selected.renderedFrames,3840);assert.equal(selected.endFrame,2880);
+    await page.$eval("[data-rate]",el=>{el.value="1";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral?.speed===1,{timeout:30000});
+    const selectedPCM=await page.evaluate(async()=>{
+      const e=fixtureEngine,a=e.getState().applied,range=a.irRange,frames=range.end-range.start;
+      const [h,k]=await Promise.all([e.analysis.readWave({series:"ir",start:range.start,frames}),
+        e.analysis.readWave({series:"reconstructed-ir",start:0,frames})]);
+      if(h.status!=="accepted"||k.status!=="accepted")throw Error("selected kernel PCM unavailable");
+      return {length:a.spectral.outputFrames,match:h.data.channels.every((c,i)=>c.every((v,j)=>v===k.data.channels[i][j]))};
+    });
+    assert.deepEqual(selectedPCM,{length:1920,match:true});
+    await page.$eval("[data-reference]",el=>{el.value=".02";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.materials.spectral.reference===960,{timeout:30000});
+    await page.$eval("[data-rate]",el=>{el.value="-.5";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral?.speed===-.5,{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.outputFrames),1);
+    await page.click('[data-action="full-range"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.irRange.start===0&&fixtureEngine.getState().applied.irRange.end===3840,{timeout:30000});
+    await page.$eval("[data-reference]",el=>{el.value="0";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.materials.spectral.reference===0,{timeout:30000});
+    await page.$eval("[data-rate]",el=>{el.value=".5";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral?.speed===.5&&fixtureEngine.getState().applied.spectral.outputFrames===7680,{timeout:30000});
+
     // Shared digit wheel is a draft; cancel does not change audio settings.
     await page.click('[data-digit-for="rate"]');
     await page.waitForFunction(()=>!document.querySelector("#vr-wheel-overlay").hidden);

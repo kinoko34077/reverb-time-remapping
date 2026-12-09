@@ -145,8 +145,11 @@ test("ordinary IR controls choose the necessary finite strategy atomically",asyn
     const a=e.getState().applied.materials;
     assert.equal(a.strategy,"ir-spectral");assert.equal(a.spectral.reference,400);assert.equal(a.spectral.rate,-.5);assert.equal(a.spectral.boundary,"repeat");
     assert.deepEqual(a.range,range);
-    const before=e.getState().applied.revision;
     assert.equal((await e.reverb.editTargetTime({reference:{...reference,frame:1500}})).status,"rejected");
+    await e.reverb.editTargetTime({boundary:"zero"});
+    assert.equal((await e.reverb.editTargetTime({reference:{...reference,frame:1500}})).status,"rejected");
+    await e.reverb.editTargetTime({boundary:"repeat"});
+    const before=e.getState().applied.revision;
     assert.equal((await e.reverb.editTargetTime({rate:1,freeze:true})).status,"rejected");
     assert.equal(e.getState().applied.revision,before);
     await e.reverb.editTargetTime({freeze:true});await e.reverb.editTargetTime({freeze:false});

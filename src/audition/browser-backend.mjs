@@ -12,6 +12,7 @@ import {createIntegratedLiveBundle} from "../integrated-live-bundle.mjs";
 import {matchKernelSampleRate} from "../progressive-convolution.mjs";
 import {createPreviewOutputStage} from "../output-protection.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
+import {finiteIRScanFrames} from "../ir-spectral.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
 import {createAudioOutputRouter,bindAudioMediaSession} from "../../shared/atf/audio-route.mjs";
@@ -155,7 +156,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         const start=range?.start??0,end=range?.end??n;
         const reference=sp.reference??(sp.rate<0?end-1:start);
         const outputFrames=sp.outputFrames??(sp.rate!==0&&sp.boundary==="zero"?
-          Math.max(1,Math.ceil((sp.rate>0?n-reference:reference+1)/Math.abs(sp.rate))):n);
+          finiteIRScanFrames({startFrame:reference,speed:sp.rate,loopStartFrame:start,loopEndFrame:end}):n);
         const params={startFrame:reference,speed:sp.rate,outputFrames,boundary:sp.boundary,
           loopStartFrame:start,loopEndFrame:end,fftFrames:sp.fftFrames,hopFrames:sp.hopFrames,
           phaseLock:sp.phaseLock,calibration:"natural"};

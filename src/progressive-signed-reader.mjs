@@ -2,7 +2,8 @@ import {validatePCM} from "./convolution.mjs";
 
 function validateReader(reader,label){
   if(!reader||typeof reader.read!=="function"||!Number.isSafeInteger(reader.sourceFrames)||
-    reader.sourceFrames<1||![1,2].includes(reader.channelCount)||!Number.isFinite(reader.sampleRate)||reader.sampleRate<=0)
+    reader.sourceFrames<1||![1,2].includes(reader.channelCount)||!Number.isFinite(reader.sampleRate)||reader.sampleRate<=0||
+    reader.maxReadFrames!==undefined&&(!Number.isSafeInteger(reader.maxReadFrames)||reader.maxReadFrames<1))
     throw new TypeError(`${label}の逐次readerが不正です`);
 }
 
@@ -54,13 +55,14 @@ export function createProgressiveShiftedSourceReader(source,{originFrame,outputF
     const channels=Array.from({length:channelCount},()=>new Float32Array(frameCount));
     const logicalStart=originFrame+startFrame,logicalEnd=logicalStart+frameCount;
     const from=Math.max(0,logicalStart),to=Math.min(source.sourceFrames,logicalEnd);
-    if(to>from){
-      const block=await source.read(from,to-from,options);
-      if(block?.startFrame!==from||block.channels?.length!==source.channelCount||
-        !block.channels.every(channel=>channel instanceof Float32Array&&channel.length===to-from))
+    for(let offset=0;offset<to-from;){
+      const count=Math.min(source.maxReadFrames??maxReadFrames,maxReadFrames,to-from-offset);
+      const block=await source.read(from+offset,count,options);
+      if(block?.startFrame!==from+offset||block.channels?.length!==source.channelCount||
+        !block.channels.every(channel=>channel instanceof Float32Array&&channel.length===count))
         throw Error("signed Source readerが要求範囲のPCMを返しませんでした");
-      const offset=from-logicalStart;
-      channels.forEach((channel,index)=>channel.set(block.channels[Math.min(index,source.channelCount-1)],offset));
+      channels.forEach((channel,index)=>channel.set(block.channels[Math.min(index,source.channelCount-1)],from-logicalStart+offset));
+      offset+=count;
     }
     return {startFrame,channels};
   }
@@ -100,48 +102,53 @@ export function createProgressiveSignedComparisonReader(source,wet,{originFrame,
     !Number.isSafeInteger(maxReadFrames)||maxReadFrames<1)
     throw new RangeError("signed比較readerの座標またはsample rateが不正です");
   const sourceFrames=wet.sourceFrames,channelCount=Math.max(source.channelCount,wet.channelCount);
-  let gains;
+  const dry=createProgressiveShiftedSourceReader(source,{originFrame,outputFrames:sourceFrames,channelCount,maxReadFrames});
+  let gains,disposed=false;
+  const ensureLive=()=>{if(disposed)throw Error("signed comparison reader disposed");};
   const setMix=(value,nextSolo="mix",nextWetScale=wetScale)=>{
-    if(!Number.isFinite(value)||value<0||value>1||!["dry","wet","mix"].includes(nextSolo)||
+    ensureLive();
+    if(!Number.isFinite(value)||value<0||value>1||!["mix","dry","wet"].includes(nextSolo)||
        !Number.isFinite(nextWetScale)||nextWetScale<0||nextWetScale>8)
       throw new RangeError("無効な試聴比率");
-    gains=nextSolo==="dry"?[1,0]:nextSolo==="wet"?[0,1]:[1-value,value];mix=value;solo=nextSolo;wetScale=nextWetScale;return true;
+    gains=nextSolo==="dry"?[1,0]:nextSolo==="wet"?[0,1]:[1-value,value];wetScale=nextWetScale;return true;
   };
   setMix(mix,solo);
-  async function read(startFrame,frameCount,options={}){
-    validateRange({sourceFrames},startFrame,frameCount);
+  function checkRead(startFrame,frameCount){
+    ensureLive();validateRange({sourceFrames},startFrame,frameCount);
     if(frameCount>maxReadFrames)throw new RangeError("signed比較readerの要求が上限を超えています");
-    const wetBlock=await wet.read(startFrame,frameCount,options);
-    if(wetBlock?.startFrame!==startFrame||wetBlock.channels?.length!==wet.channelCount||
-      !wetBlock.channels.every(channel=>channel instanceof Float32Array&&channel.length===frameCount))
+  }
+  async function readWet(startFrame,frameCount,options){
+    checkRead(startFrame,frameCount);
+    const block=await wet.read(startFrame,frameCount,options);ensureLive();
+    if(block?.startFrame!==startFrame||block.channels?.length!==wet.channelCount||
+      !block.channels.every(channel=>channel instanceof Float32Array&&channel.length===frameCount))
       throw Error("signed Wet readerが要求範囲のPCMを返しませんでした");
-    const output=Array.from({length:channelCount},()=>new Float32Array(frameCount));
-    const logicalStart=originFrame+startFrame,logicalEnd=logicalStart+frameCount;
-    const from=Math.max(0,logicalStart),to=Math.min(source.sourceFrames,logicalEnd);
-    let sourceBlock=null,sourceOffset=0;
-    if(to>from){
-      sourceBlock=await source.read(from,to-from,options);
-      if(sourceBlock?.startFrame!==from||sourceBlock.channels?.length!==source.channelCount||
-        !sourceBlock.channels.every(channel=>channel instanceof Float32Array&&channel.length===to-from))
-        throw Error("signed Source readerが要求範囲のPCMを返しませんでした");
-      sourceOffset=from-logicalStart;
+    return block;
+  }
+  async function read(startFrame,frameCount,options={}){
+    checkRead(startFrame,frameCount);
+    // One immutable mix for this requested PCM window. A zero-gain branch
+    // neither decodes Source nor renders Wet; explicit Wet inspection is separate.
+    const [dryGain,wetGain]=gains,scale=wetScale;
+    const wetBlock=wetGain!==0&&scale!==0?await readWet(startFrame,frameCount,options):null;
+    if(!dryGain&&wetBlock&&wetGain===1&&scale===1&&wet.channelCount===channelCount){
+      if(!wetBlock.channels.every(c=>c.every(Number.isFinite)))throw RangeError("signed比較readerに無効なPCMがあります");
+      return wetBlock;
     }
-    const [dryGain,wetGain]=gains;
-    for(let channel=0;channel<channelCount;channel++){
-      const dry=sourceBlock?.channels[Math.min(channel,source.channelCount-1)];
-      const wetChannel=wetBlock.channels[Math.min(channel,wet.channelCount-1)];
-      for(let frame=0;frame<frameCount;frame++){
-        const inputFrame=frame-sourceOffset;
-        const drySample=dry&&inputFrame>=0&&inputFrame<dry.length?dry[inputFrame]:0;
-        const sample=drySample*dryGain+(roundScaledWet?
-          Math.fround(wetChannel[frame]*wetScale)*wetGain:wetChannel[frame]*wetGain*wetScale);
+    const output=dryGain!==0?(await dry.read(startFrame,frameCount,options)).channels:
+      Array.from({length:channelCount},()=>new Float32Array(frameCount));
+    ensureLive();
+    for(let c=0;c<channelCount;c++){
+      const w=wetBlock?.channels[Math.min(c,wet.channelCount-1)];
+      for(let i=0;i<frameCount;i++){
+        const sample=output[c][i]*dryGain+(w?(roundScaledWet?Math.fround(w[i]*scale)*wetGain:w[i]*wetGain*scale):0);
         if(!Number.isFinite(sample))throw RangeError("signed比較readerに無効なPCMがあります");
-        output[channel][frame]=sample;
+        output[c][i]=sample;
       }
     }
     return {startFrame,channels:output};
   }
   return Object.freeze({sourceFrames,channelCount,sampleRate:source.sampleRate,origin:originFrame,
-    maxReadFrames,read,readWet:(start,count,options)=>wet.read(start,count,options),setMix,stats:()=>({wet:wet.stats?.()??null}),
-    dispose(){wet.dispose?.();}});
+    maxReadFrames,read,readWet,setMix,stats:()=>({wet:wet.stats?.()??null}),
+    dispose(){if(disposed)return;disposed=true;wet.dispose?.();}});
 }

@@ -1,5 +1,6 @@
 import {createSourcePCMBridge} from "../shared/atf/source-pcm-bridge.mjs";
 import {validatePlaybackSpeed} from "../shared/atf/source-timeline.mjs";
+import {displaySourceFrameFromProgress} from "../shared/atf/player-display-clock.mjs";
 import {createReflectedPCMSource} from "../shared/atf/reflected-pcm-source.mjs";
 import {createLocalRMSCalibration,validateCalibration} from "./level-calibration.mjs";
 import {createProgressiveWetPCMReader} from "./progressive-wet-reader.mjs";
@@ -43,6 +44,15 @@ export function axisSource(signal,config,processingMode){
     createReflectedPCMSource({channels:signal.channels,startFrame:plan.a,endFrame:plan.b});
   return {plan,reader:reflected,frame:reflected.toVirtualFrame(plan.frame,{returning:!!config.returning}),
     a:0,b:reflected.sourceFrames,loop:true};
+}
+// Bridge progress is authoritative in the existing virtual PCM coordinate.
+// ATF predicts only for paint. Use the same reader mapping as the audio route.
+export function displayAxisFrame(progress,reader,frame,length,rate,audioTime,running){
+  if(!running||!progress||!Number.isFinite(progress.sourceFrame))return frame;
+  const map=value=>reader?.toSourceFrame?reader.toSourceFrame(value):value;
+  if(map(progress.sourceFrame)!==frame)return frame;
+  const value=displaySourceFrameFromProgress(progress,{audioTime,sourceRate:rate,sourceFrames:reader?.sourceFrames??length});
+  return Number.isFinite(value)?map(value):frame;
 }
 export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="natural",onEvent=()=>{},positions={},sourceProcessingMode="raw"}){
   const length=dry.sourceFrames??dry.channels?.[0]?.length,sr=dry.sampleRate;
@@ -124,6 +134,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
           if(t.route!==route||!connected)return;
           if(event.type==="progress"||event.type==="render-applied"){
             updateFrame(t,route,event.sourceFrame);
+            route.displayProgress=event.type==="progress"?event:null;
             if(event.type==="progress")t.ended=!!event.ended;
             report({...event,axis:t.name,axisSourceFrame:t.frame});
           }else if(event.type==="fatal-error"){
@@ -174,7 +185,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     let source=axisSource(t.signal,next,t.processingMode),plan=source.plan;
     const priorSource=axisSource(t.signal,
       {...prior,frame:Math.round(state()[name].frame)},t.processingMode),priorPlan=priorSource.plan;
-    const old=t.route;
+    const old=t.route;old.displayProgress=null;
     const sameReader=!!old.reader===!!source.reader&&(!old.reader||
       old.reader.startFrame===source.reader.startFrame&&old.reader.endFrame===source.reader.endFrame);
     if(!sameReader){
@@ -210,7 +221,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
         if(temporary)t.gestureConfig=next;
         else{t.config=next;t.gestureConfig=null;}
         t.anchor=plan.anchor;t.ended=false;
-        updateFrame(t,candidate,candidateFrame);
+        updateFrame(t,candidate,candidateFrame);candidate.displayProgress=null;
         if(running){
           const now=ctx.currentTime,end=now+.025;
           old.node.gain.setValueAtTime(1,now);old.node.gain.linearRampToValueAtTime(0,end);
@@ -242,6 +253,7 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     else{t.config=next;t.gestureConfig=null;}
     if(plan.frozen)t.anchor=t.processingMode==="raw"?plan.anchor:receipt?.sourceFrame??t.frame;
     if(receipt){updateFrame(t,old,receipt.sourceFrame);t.ended=false;}
+    old.displayProgress=null;
     report({type:"axis-accepted",axis:name});return receipt;
   }
   async function endScrubAxis(name){
@@ -274,7 +286,10 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
     },
     setScrubAxisSpeed,endScrubAxis,
     getBranchNodes(){return {dry:tracks.source.level??tracks.source.gain,wet:tracks.wet.level??tracks.wet.gain};},
-    configure,dispose,get axes(){return state();},get calibration(){return calibrationState();},get wetSignal(){return wetSignal;},
+    configure,dispose,displayFrames(audioTime){return Object.fromEntries(Object.entries(tracks).map(([name,t])=>{
+      const active=activeConfig(t),frame=active.speed===0?t.anchor:t.frame;
+      return [name,displayAxisFrame(t.route.displayProgress,t.route.reader,frame,signalLength(t.signal),sr,audioTime,running&&!t.ended&&active.speed!==0)];
+    }));},get axes(){return state();},get calibration(){return calibrationState();},get wetSignal(){return wetSignal;},
     setCalibration(mode){ensure();wetCalibration=validateCalibration(mode);applyCalibration(true);report({type:"axis-accepted",axis:"wet"});return true;},
     setMix(mix,solo){const values=scrubGains(mix,solo);Object.values(tracks).forEach((t,i)=>t.gain.gain.setTargetAtTime(values[i],ctx.currentTime,.005));}
   };

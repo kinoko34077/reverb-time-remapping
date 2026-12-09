@@ -681,7 +681,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   return Object.freeze({getState,subscribe,capabilities,retry:()=>enqueue(),cancel,dispose,
     materials:Object.freeze({describeParameters:which=>describeGeneratedParameters(which,requested[which]),selectSource:d=>select("source",d),selectIR:d=>select("ir",d),
       setSourceParams:p=>updateParams("source",p),setIRParams:p=>updateParams("ir",p)}),
-    transport:Object.freeze({play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,seekCommon:p=>seek(p,{linked:true}),
+    transport:Object.freeze({displayFrames:()=>active?.player.displayFrames?.()??{position:active?.player.state.position??0,wet:active?.player.state.axes?.wet?.frame??null},play:()=>transportIntent("playing"),pause:()=>transportIntent("paused"),stop:()=>transportIntent("stopped"),seek,seekCommon:p=>seek(p,{linked:true}),
       setSpeed:v=>editSourceTime({speed:v}),setLoop:v=>editSourceTime({loop:v}),
       setExcitation,triggerImpulse}),
     reverb:Object.freeze({setTarget,setStrategy,editTargetTime,editWet,scrubWet,

@@ -74,8 +74,13 @@ export function mountAuditionWorkspace(root,engine){
   };
   const editTarget=engine.reverb.editTargetTime;
   const applyEdit=patch=>call(editTarget(patch));
-  const sourceFrame=()=>{const p=state.transport.position,t=state.applied?.timeline,s=state.applied?.source;
-    return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+p.frame)/t.sampleRate*s.sampleRate))):0;};
+  // One display-only projection for every waveform and marker; commands
+  // still use the engine's accepted frames, never the extrapolation.
+  let displayFrames=engine.transport.displayFrames();
+  const commonFrame=()=>displayFrames.position;
+  const wetFrame=()=>displayFrames.wet??commonFrame();
+  const sourceFrame=()=>{const t=state.applied?.timeline,s=state.applied?.source;
+    return t&&s?Math.max(0,Math.min(s.frames-1,Math.round((t.start+commonFrame())/t.sampleRate*s.sampleRate))):0;};
   // Normal transport is a shared comparison coordinate, not a source-only edit.
   const seekCommon=p=>call(engine.transport.seekCommon(p));
   let sourceRangeDraft=null;
@@ -103,7 +108,7 @@ export function mountAuditionWorkspace(root,engine){
     },
     onRangeCommit:commitSourceRange,onRangeCancel:()=>{sourceRangeDraft=null;}});
   const comparisonName=()=>$("[data-comparison-series]").value;
-  const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"&&state.transport.wet?state.transport.wet.frame:state.transport.position.frame;
+  const comparisonFrame=()=>comparisonName()==="reconstructed-ir"?(state.applied?.spectral?.startFrame??0):comparisonName()==="wet"?wetFrame():commonFrame();
   const comparisonSeekable=()=>!state.transport.integrated&&comparisonName()!=="reconstructed-ir"&&engine.analysis.describe(comparisonName())?.domain==="comparison";
   const comparisonWave=createWorkspaceWave({root:$("[data-comparison-wave]"),engine,series:"dry",detail:true,getFrame:comparisonFrame,getViewOnly:()=>!comparisonSeekable(),onSeek:seekCommon});
   function updateComparisonWave(){
@@ -121,7 +126,7 @@ export function mountAuditionWorkspace(root,engine){
   action("source-view").onclick=()=>{sourceViewOnly=!sourceViewOnly;action("source-view").setAttribute("aria-pressed",String(sourceViewOnly));sourceWave.refresh();};
   $("[data-source-detail]").ontoggle=()=>{if($("[data-source-detail]").open)sourceWave.centerAtFrame(sourceFrame());};
   const irWave=createWorkspaceWave({root:$("[data-ir-wave]"),engine,series:"ir",detail:true,getRange:currentRange,
-    getFrame:()=>wetMode()?state.transport.wet?.frame??0:state.applied?.spectral?.startFrame??currentRange()?.start??0,
+    getFrame:()=>wetMode()?wetFrame():state.applied?.spectral?.startFrame??currentRange()?.start??0,
     getViewOnly:()=>viewOnly||!editable(),canSeek:timeEditable,canLiveScrub:()=>wetMode()&&engine.capabilities().liveWetScrub,onLiveScrub:p=>void call(engine.reverb.scrubWet(p)),
     onSeek:p=>applyEdit({reference:{axis:targetAxis(),frame:p.frame,sampleRate:p.sampleRate}}),
     onRangeDraft:(edge,frame,r)=>{
@@ -171,7 +176,7 @@ export function mountAuditionWorkspace(root,engine){
     const viewport=linked?.viewport();
     const sameView=viewport?.series===name&&viewport.seriesRevision===m.seriesRevision;
     const key=name+":"+m.seriesRevision;
-    const frame=name==="source"?sourceFrame():name==="ir"?(state.applied?.spectral?.startFrame??state.applied?.irRange?.start??0):name==="wet"?(state.transport.wet?.frame??state.transport.position.frame):name==="dry"?state.transport.position.frame:null;
+    const frame=spectrogramFrame(name);
     $("[data-spectrogram-here]").hidden=!local&&!sameView;
     if(recenter&&sameView&&Number.isFinite(frame))linked.centerAtFrame(frame);
     const actual=linked?.viewport();
@@ -187,9 +192,13 @@ export function mountAuditionWorkspace(root,engine){
     const {start,end}=spectrogramWindow;
     const label=select.selectedOptions[0].textContent+(m.basis==="material-reference"?"（参照計算）":m.basis==="constructed-wet"?"（再生用合成素材）":"");
     spectrogram.update({series:m,origin:m.origin,start,end,label,readSpectrogram:r=>engine.analysis.readSpectrogram({series:name,...r})});
-    const source=state.transport.source,wet=state.transport.wet;
-    const range=name==="source"&&source?{start:source.start,end:source.end}:name==="wet"&&wet?{start:wet.rangeStartFrame,end:wet.rangeEndFrame}:name==="ir"?state.applied?.irRange:null;
-    spectrogram.setMarkers(frame,range);
+    paintSpectrogramMarkers();
+  }
+  function spectrogramFrame(name){return name==="source"?sourceFrame():name==="ir"?(state.applied?.spectral?.startFrame??currentRange()?.start??null):name==="wet"?wetFrame():name==="dry"?commonFrame():null;}
+  function paintSpectrogramMarkers(){
+    const name=specName(),source=state.transport.source,wet=state.transport.wet;
+    const range=name==="source"&&source?{start:source.start,end:source.end}:name==="wet"&&wet?{start:wet.rangeStartFrame,end:wet.rangeEndFrame}:name==="ir"?currentRange():null;
+    spectrogram.setMarkers(spectrogramFrame(name),range);
   }
   $("[data-spectrogram-series]").onchange=()=>updateSpectrogram();
   $("[data-spectrogram-here]").onclick=()=>updateSpectrogram(true);
@@ -300,15 +309,17 @@ export function mountAuditionWorkspace(root,engine){
     }
   }
   function paintTransport(){
+    displayFrames=engine.transport.displayFrames();
     const a=state.applied,common=$("[data-common-position]");
-    if(a)setField(common,frameSeconds(a.timeline.start+state.transport.position.frame,a.timeline.sampleRate));
-    if(wetMode()&&state.transport.wet&&a)setField($("[data-reference]"),frameSeconds(state.transport.wet.frame,a.timeline.sampleRate));
+    if(a)setField(common,frameSeconds(a.timeline.start+commonFrame(),a.timeline.sampleRate));
+    if(wetMode()&&state.transport.wet&&a)setField($("[data-reference]"),frameSeconds(wetFrame(),a.timeline.sampleRate));
     const t3=state.transport.integrated;
     if(a&&t3){
       const label="寄与 "+t3.retainedEvents+"/"+t3.maxEvents+" · 出力 "+(t3.outputFrames/a.timeline.sampleRate).toFixed(2)+" s · 時計 "+(t3.age/a.timeline.sampleRate).toFixed(3)+" s · 停止で履歴初期化"+(t3.fault?" · "+t3.fault:"");
       const el=$("[data-capability]");if(el.textContent!==label)el.textContent=label;
     }
     sourceWave.refresh();irWave.refresh();if($(".comparison-wave").open)comparisonWave.refresh();
+    if($(".spectrogram").open)paintSpectrogramMarkers();
   }
   function paintSourceFields(caps=engine.capabilities()){
     const sourceAxis=state.transport.source,limit=caps.rateLimit;
@@ -327,7 +338,7 @@ export function mountAuditionWorkspace(root,engine){
     paintSourceFields();sourceWave.refresh();
   }
   function render(next){
-    if(dead)return;state=next;
+    if(dead)return;state=next;displayFrames=engine.transport.displayFrames();
     const a=state.applied,m=state.requested.mix,s=state.requested.materials;
     const materialName=key=>{
       const selected=s[key].name,applied=a?.materials[key].name;

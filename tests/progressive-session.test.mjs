@@ -8,14 +8,14 @@ import {referenceConvolution,sampleAt} from "./helpers/time-reference.mjs";
 test("progressive Reverse reader renders signed output windows from bounded source reads",async()=>{
   const input=Float32Array.from([1,.5,-.25,.75,0,.1,-.2,.4, .3,-.1,.2,.8,-.5,.6,.25,-.3]);
   const impulse=Float32Array.from([.2,-.4,.8,.1]);
-  const reads=[];
+  const reads=[];let renders=0;
   const source={sourceFrames:input.length,channelCount:1,sampleRate:48_000,maxReadFrames:4,
     async read(startFrame,frameCount){reads.push([startFrame,frameCount]);
       return {startFrame,channels:[input.slice(startFrame,startFrame+frameCount)]};}};
   const timelineReference=referenceConvolution(input,impulse,{delay:1,reverse:true});
   const session=createProgressiveSession(source,{origin:0,sampleRate:48_000,channels:[impulse]},
     {predelay:1/48_000,reverseReaderOptions:{windowFrames:4,maxReadFrames:4,renderWindow:async request=>{
-      const result=[new Float32Array(request.frameCount)];
+      renders++;const result=[new Float32Array(request.frameCount)];
       for(let frame=0;frame<request.frameCount;frame++){
         const time=request.outputStart+frame;
         for(let sourceFrame=request.required.start;sourceFrame<request.required.end;sourceFrame++){
@@ -42,6 +42,7 @@ test("progressive Reverse reader renders signed output windows from bounded sour
   await session.select("reverse",0,"dry");
   const reference=await session.readWetReference("reverse",0,4,{priority:"waveform"});
   assert.ok(reference.channels[0].every((value,index)=>Math.abs(value-expected[index])<1e-6));
+  const beforeDry=renders;
   const dry=[];
   for(let start=0;start<signal.sourceFrames;start+=4){
     const count=Math.min(4,signal.sourceFrames-start);
@@ -51,7 +52,7 @@ test("progressive Reverse reader renders signed output windows from bounded sour
     const sourceFrame=signal.output.timeline.start+i;
     return sourceFrame>=0&&sourceFrame<input.length?input[sourceFrame]:0;
   });
-  assert.deepEqual(dry,expectedDry);
+  assert.deepEqual(dry,expectedDry);assert.equal(renders,beforeDry,"Dry bypass must not render Reverse Wet");
   await session.select("reverse",.5,"mix");
   const mixed=await signal.source.read(0,4,{priority:"playback"});
   assert.ok(mixed.channels[0].every((value,index)=>Math.abs(value-(actual[index]+expectedDry[index])/2)<1e-6),

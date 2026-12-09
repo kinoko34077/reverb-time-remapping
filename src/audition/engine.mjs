@@ -414,7 +414,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       const p=patch.reference;
       if(p?.axis!=="ir"||p.sampleRate!==ir.sampleRate||!Number.isSafeInteger(p.frame)||p.frame<0||p.frame>=ir.frames)
         return rejected("invalid IR reference");
-      if(range&&sp.boundary!=="zero"&&(p.frame<range.start||p.frame>=range.end))return rejected("reference outside repeated range");
+      if(range&&(p.frame<range.start||p.frame>=range.end))return rejected("reference outside selected range");
       sp.reference=p.frame;
     }else if(range&&sp.reference!==null&&(hasRange||sp.boundary!=="zero"))
       sp.reference=Math.max(range.start,Math.min(range.end-1,sp.reference));

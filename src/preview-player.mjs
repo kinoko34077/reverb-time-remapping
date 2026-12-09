@@ -3,13 +3,13 @@ import {createScrubPair} from "./scrub-pair.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {matchKernelSampleRate,renderConvolutionHistory} from "./progressive-convolution.mjs";
 import {axisPlan,axisSource,displayAxisFrame} from "./scrub-pair.mjs";
-import {createPreviewOutputProtection} from "./output-protection.mjs";
+import {createPreviewOutputStage} from "./output-protection.mjs";
 import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuration} from "../shared/atf/scrub-kinetics.mjs";
 
 // Optional experiment calibration is applied on its route; the common
 // output stage protects the final mixed audition.
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
-  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination}={}){
+  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination,sharedOutput=null}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false;
   // Only a newly prepared, never-started graph may skip history reconstruction.
@@ -39,27 +39,9 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   const retiring=new Set();
   const candidateWaits=new Set();
   const gain=ctx.createGain();gain.gain.value=1;
-  const protection=createPreviewOutputProtection(ctx),ceiling=protection.output;
-  const volume=ctx.createGain();volume.gain.value=1;
-  const analysisMute=ctx.createGain();analysisMute.gain.value=0;
-  function stereoTap(inputs){
-    const splitter=ctx.createChannelSplitter(2),analysers=[createAnalyser(),createAnalyser()];
-    for(const a of analysers){
-      a.fftSize=2048;a.minDecibels=-100;a.maxDecibels=-20;a.smoothingTimeConstant=.55;
-    }
-    inputs.forEach(input=>input.connect(splitter));
-    splitter.connect(analysers[0],0);splitter.connect(analysers[1],1);
-    analysers.forEach(a=>a.connect(analysisMute));
-    return {analysers,dispose(){
-      for(const input of inputs)try{input.disconnect(splitter);}catch{}
-      splitter.disconnect();analysers.forEach(a=>a.disconnect());
-    }};
-  }
-  gain.connect(volume);volume.connect(protection.input);
-  // Keep the stereo output route intact; the silent tap branch measures L/R separately.
-  ceiling.connect(outputDestination);
-  const outputTap=stereoTap([ceiling]),outputAnalysers=outputTap.analysers;
-  analysisMute.connect(ctx.destination);
+  const output=sharedOutput??createPreviewOutputStage(ctx,{destination:outputDestination,createAnalyser});
+  gain.connect(output.input);
+  const stereoTap=output.tap;
   let branchObservation=null;
   function releaseBranchObservation(){
     if(branchObservation){branchObservation.dry.dispose();branchObservation.wet.dispose();branchObservation=null;}
@@ -646,10 +628,6 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(setLiveMix(mix,solo))return true;
     if(!current?.setMix)return false;current.setMix(mix,solo);return true;
   }
-  function setVolume(value){
-    if(!Number.isFinite(value)||value<0||value>1)throw RangeError("出力音量は0–100%です");
-    volume.gain.setTargetAtTime(value,ctx.currentTime,.005);
-  }
   function dispose(){
     if(disposed)return;disposed=true;invalidateCandidates();
     for(const gesture of waveGestures.values()){
@@ -658,11 +636,11 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     waveGestures.clear();armedWaveGestures.clear();disconnectLiveInput();release(current,route,currentGraph,currentHistory);
     current=null;route=null;currentGraph=null;currentHistory=null;
     for(const prior of retiring)release(prior.bridge,prior.node,prior.graph,prior.history);retiring.clear();
-    releaseBranchObservation();outputTap.dispose();gain.disconnect();volume.disconnect();protection.dispose();analysisMute.disconnect();
+    releaseBranchObservation();gain.disconnect();if(!sharedOutput)output.dispose();
   }
   function isWaveGestureActive(name){return waveGestures.has(name);}
-  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,triggerImpulse,
-    setIntegratedRate:rate=>current?.setIntegratedRate?.(rate),isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
+  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume:output.setVolume,setExcitation,triggerImpulse,
+    setIntegratedRate:rate=>current?.setIntegratedRate?.(rate),isWaveGestureActive,getOutputAnalysers:output.getOutputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
     displayFrames(){
       const now=ctx.currentTime;
       if(current?.displayFrames){const axes=current.displayFrames(now);return {position:axes.source??position,wet:axes.wet??null};}

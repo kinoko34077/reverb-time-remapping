@@ -340,13 +340,6 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
     // A distinct T3 finite experiment: new excitation stops while prior
     // contribution age is held; its actual carrier continues in Wet output.
-    await page.evaluate(()=>{
-      const old=AudioContext.prototype.createWaveShaper;
-      AudioContext.prototype.createWaveShaper=function(){
-        const node=old.call(this),tap=this.createAnalyser();tap.fftSize=1024;node.connect(tap);
-        window.t3Tap=tap;return node;
-      };
-    });
     assert.ok(await page.evaluate(()=>fixtureEngine.compare.describe("A")),"saved same-material comparison still exists");
     await page.select("[data-source]","impulse");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="impulse",{timeout:30000});
@@ -377,8 +370,9 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame>=6000&&fixtureEngine.getState().transport.running,{timeout:30000});
     const heard=await page.evaluate(()=>{
-      const a=new Float32Array(t3Tap.fftSize);t3Tap.getFloatTimeDomainData(a);
-      return {rms:Math.sqrt(a.reduce((s,v)=>s+v*v,0)/a.length),peak:Math.max(...a.map(Math.abs))};
+      const r=fixtureEngine.analysis.readOutput();
+      if(r.status!=="accepted"||r.data.basis!=="post-protection-webaudio")throw Error("actual T3 output unavailable");
+      return {rms:Math.max(...r.data.levels.map(c=>c.rms)),peak:Math.max(...r.data.levels.map(c=>c.peak))};
     });
     assert.ok(heard.rms>1e-4&&heard.peak<=.901,JSON.stringify(heard));
     await page.click('[data-action="stop"]');

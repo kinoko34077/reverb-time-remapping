@@ -10,6 +10,7 @@ import {createProgressiveShiftedSourceReader,createProgressivePaddedReader,creat
 import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
 import {createIntegratedLiveBundle} from "../integrated-live-bundle.mjs";
 import {matchKernelSampleRate} from "../progressive-convolution.mjs";
+import {createPreviewOutputStage} from "../output-protection.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
@@ -27,7 +28,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
     document.body.append(element);return element;
   },mediaSession=globalThis.navigator?.mediaSession??null,
   isExternalPause=()=>!!globalThis.document?.hidden||mediaSession?.playbackState==="paused"}={}){
-  let ctx=null,closed=false,bus=null,router=null,mediaBinding=null,transport=null,lastMediaKey="",notificationQueued=false;
+  let ctx=null,closed=false,output=null,router=null,mediaBinding=null,transport=null,lastMediaKey="",notificationQueued=false;
   const spectralWorker=createIRSpectralWorker();
   const notify=()=>{
     if(notificationQueued||closed)return;notificationQueued=true;
@@ -36,8 +37,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
   function bindTransport(commands){transport=commands;}
   function ensureOutput(){
     if(router)return;
-    bus=ctx.createGain();bus.gain.value=1;
-    router=createAudioOutputRouter({context:ctx,input:bus,createMediaElement,isExternalPause,
+    output=createPreviewOutputStage(ctx,{destination:null});
+    router=createAudioOutputRouter({context:ctx,input:output.output,createMediaElement,isExternalPause,
       onExternalPause:()=>transport?.pause?.(),onState:notify});
     mediaBinding=bindAudioMediaSession({session:mediaSession,commands:{
       play:()=>transport?.play?.(),pause:()=>transport?.pause?.(),stop:()=>transport?.stop?.(),
@@ -101,7 +102,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           sourcePCM=makeSource("impulse",{...source.params,sampleRate:ctx.sampleRate});
         }
         const processingIR=await matchKernelSampleRate(ctx,kernel);abort(signal);
-        return createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,settings,bus});
+        return createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,settings,output});
       }
       const range=settings.range;
       if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
@@ -268,9 +269,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
            if(positiveIR&&mix.calibration==="natural"&&selected.source&&["normal","ir-window"].includes(selected.mode))
              selected={...selected,sourceTime:true};
           const wetSignal=independentWet?(reader?{source:series.wet.pcm,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.normal):null;
-          const player=createPreviewPlayer(ctx,{onState,outputDestination:bus});
+          const player=createPreviewPlayer(ctx,{onState,sharedOutput:output});
           try{
-            player.setVolume(mix.gain);
             if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:wetSignal,mode,mix:mix.wet,solo,calibration:"natural",sourceProcessingMode:"pv"}}:{})}))
               throw Error("audio route was not accepted");
             return player;
@@ -281,7 +281,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
     }catch(e){lazyNormal?.dispose();session?.dispose?.();reader?.dispose();throw e;}
   }
   async function dispose(){
-    if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();bus?.disconnect();
+    if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();output?.dispose();
     spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();
   }
   return {initialize,activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};

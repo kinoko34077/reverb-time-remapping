@@ -233,21 +233,12 @@ export async function createScrubPair({ctx,dry,wet,mode,mix,solo,calibration="na
       finally{if(candidate)stagedRoutes.delete(candidate);}
     }
     let receipt;
-    if(old.reader){
-      const loopChanged=source.loop!==priorSource.loop||source.a!==priorSource.a||source.b!==priorSource.b;
-      const rawFreeze=t.processingMode==="raw"&&(plan.frozen||priorPlan.frozen);
-      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(source.a,source.b,source.loop);
-      if(Object.hasOwn(config,"frame")||rawFreeze&&(plan.frozen!==priorPlan.frozen||loopChanged))
-        receipt=await old.bridge.scrub(Math.min((source.reader?.sourceFrames??axisLength)-1,source.frame),plan.speed);
-      else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
-    }else{
-      const loopChanged=source.loop!==priorSource.loop||source.a!==priorSource.a||source.b!==priorSource.b;
-      const rawFreeze=t.processingMode==="raw"&&(plan.frozen||priorPlan.frozen);
-      if(loopChanged)receipt=await old.bridge.setLoopConfiguration(source.a,source.b,source.loop);
-      if(Object.hasOwn(config,"frame")||rawFreeze&&(plan.frozen!==priorPlan.frozen||loopChanged))
-        receipt=await old.bridge.scrub(Math.min((source.reader?.sourceFrames??axisLength)-1,source.frame),plan.speed);
-      else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
-    }
+    const loopChanged=source.loop!==priorSource.loop||source.a!==priorSource.a||source.b!==priorSource.b;
+    const rawFreeze=t.processingMode==="raw"&&(plan.frozen||priorPlan.frozen);
+    if(loopChanged)receipt=await old.bridge.setLoopConfiguration(source.a,source.b,source.loop);
+    if(Object.hasOwn(config,"frame")||rawFreeze&&(plan.frozen!==priorPlan.frozen||loopChanged))
+      receipt=await old.bridge.scrub(Math.min((source.reader?.sourceFrames??axisLength)-1,source.frame),plan.speed);
+    else if(plan.speed!==priorPlan.speed)receipt=await old.bridge.setSpeed(plan.speed);
     if(receipt?.stale)return receipt;
     if(temporary)t.gestureConfig=next;
     else{t.config=next;t.gestureConfig=null;}

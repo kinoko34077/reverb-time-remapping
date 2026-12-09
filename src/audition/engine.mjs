@@ -30,8 +30,8 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   let sequence=0,revision=0,seriesRevision=0,generation=0,pending=null,pumping=null,controller=null;
   let intent="stopped",intentEpoch=0,error=null,operations=Promise.resolve();
   let playReady=false,playActivation=null;
-  // The installed route owns an active Wet axis. Only while that axis
-  // is absent do we retain its settings, without retaining audio resources.
+  // The installed route owns active axes. Only while an axis is absent
+  // do we retain its settings, without retaining audio resources.
   let parkedWet=null,parkedSource=null;
   const sameWetMaterials=(a,b)=>sameMaterials(a,b)&&sameFields(a.placement,b.placement);
   function wetSnapshot(owner){
@@ -656,10 +656,11 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   function save(slot){
     if(active?.bundle.integratedLive)return unsupported("T3 live history cannot be saved in an A/B settings slot");
     if(!["A","B"].includes(slot)||!active)return rejected("comparison slot or applied material unavailable");
-    const source=active.player.state.axes?.source;
+    const source=sourceSnapshot(active)??parkedSource;
+    const {frame,...sourceConfig}=source?.config??{};
     slots.set(slot,{settings:active.settings,mix:{...active.mix},
       wet:active.bundle.independentWet?{...axisConfig(active.player.state.axes?.wet),lastNonzero:active.wetLastRate}:null,
-      source:source?{...axisConfig(source),returning:!!source.returning,origin:active.bundle.timeline.start,rate:active.bundle.timeline.sampleRate,length:active.bundle.timeline.length}:parkedSource?.config??null});
+      source:source?{...sourceConfig,...(sourceConfig.speed===0&&frame!==undefined?{frame}:{})}:null});
     publish();return Promise.resolve(receipt(nextId(),"accepted"));
   }
   function recall(slot){

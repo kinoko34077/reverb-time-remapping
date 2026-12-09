@@ -527,7 +527,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       if(priorMapping.a!==mapping.a||priorMapping.b!==mapping.b||priorMapping.loop!==mapping.loop)
         receipt=await old.setLoopConfiguration(mapping.a,mapping.b,mapping.loop);
       if(disposed||current!==old||token!==revision||receipt?.stale)return {stale:true};
-      receipt=config.frame!==undefined?await old.scrub(mapping.frame,mapping.plan.speed):await old.setSpeed(mapping.plan.speed);
+      receipt=config.frame!==undefined?await old.scrub(Math.min(mapping.reader.sourceFrames-1,mapping.frame),mapping.plan.speed):await old.setSpeed(mapping.plan.speed);
       if(disposed||current!==old||token!==revision||receipt?.stale)return {stale:true};
       if(!temporary)liveSourceConfig=settings;
       liveSourceMapping={...mapping,reader:a};

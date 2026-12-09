@@ -280,6 +280,14 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.click('[data-action="recall-a"]');
     await page.waitForFunction(()=>fixtureEngine.getState().transport.wet?.speed===0&&fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    // Switching the actual B target must not discard the inactive Wet axis.
+    const beforeTarget=await page.evaluate(()=>{const w=fixtureEngine.getState().transport.wet;return {frame:w.frame,speed:w.speed,start:w.rangeStartFrame,end:w.rangeEndFrame,repeat:w.repeat,loopStyle:w.loopStyle,lastNonzero:w.lastNonzero};});
+    await page.select("[data-reverb-target]","ir");
+    await page.waitForFunction(()=>{const s=fixtureEngine.getState();return !s.transport.wet&&!s.pending.length;},{timeout:30000});
+    await page.select("[data-reverb-target]","wet");
+    await page.waitForFunction(()=>{const s=fixtureEngine.getState();return s.transport.wet&&!s.pending.length;},{timeout:30000});
+    const afterTarget=await page.evaluate(()=>{const w=fixtureEngine.getState().transport.wet;return {frame:w.frame,speed:w.speed,start:w.rangeStartFrame,end:w.rangeEndFrame,repeat:w.repeat,loopStyle:w.loopStyle,lastNonzero:w.lastNonzero};});
+    assert.deepEqual(afterTarget,beforeTarget);
     // Source speed and repeat are independent of constructed Wet time.
     await page.select("[data-solo]","dry");
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="dry");

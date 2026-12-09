@@ -18,7 +18,7 @@ function harness({progressive=false,activate=async()=>{},timelineFor=()=>createC
           async stop(){this.state={position:0,running:false};notify(this.state);},
           dispose(){this.disposed=true;this.state.running=false;}};
         if(independentWet){
-          player.state.axes={wet:{frame:0,speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:bundle.timeline.length,loopStyle:"repeat"}};
+          player.state.axes={wet:{frame:0,speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:bundle.timeline.length,loopStyle:"repeat",returning:false}};
           player.configureAxis=async(axis,config)=>{
             assert.equal(axis,"wet");
             Object.assign(player.state.axes.wet,config);notify(player.state);
@@ -221,6 +221,42 @@ test("ordinary Wet and T3 direction restores nonunit magnitude without changing 
       }
     }finally{await e.dispose();}
   }
+});
+
+test("Wet axis survives an IR target round trip, but not an incompatible material or placement",async()=>{
+  const {engine:e}=harness();
+  try{
+    await e.transport.play();await e.transport.pause();
+    await e.reverb.setTarget("wet");
+    const edit=p=>e.reverb.editTargetTime(p);
+    const config={range:{axis:"wet",sampleRate:48000,start:1200,end:24000},reference:{axis:"wet",sampleRate:48000,frame:12000},rate:-.375,boundary:"pingpong"};
+    assert.equal((await edit(config)).status,"accepted");
+    await edit({freeze:true});
+    const before=e.getState().transport.wet;
+    await e.reverb.setTarget("ir");
+    assert.equal(e.getState().transport.wet,null);
+    assert.equal((await e.materials.selectSource({kind:"noise"})).status,"failed");
+    e.cancel();
+    await e.reverb.setTarget("wet");
+    assert.deepEqual(e.getState().transport.wet,before);
+    await edit({freeze:false});assert.equal(e.getState().transport.wet.speed,-.375);
+    await e.reverb.setTarget("ir");await e.reverb.setTarget("wet");
+    assert.equal(e.getState().transport.wet.frame,12000);
+    await e.reverb.setTarget("ir");await e.transport.stop();await e.reverb.setTarget("wet");
+    assert.equal(e.getState().transport.wet.speed,-.375);
+    assert.equal(e.getState().transport.wet.frame,0);
+    assert.equal(e.getState().transport.wet.rangeStartFrame,1200);
+    await e.reverb.setTarget("ir");
+    await e.reverb.setPlacement({frames:120,sampleRate:48000});
+    await e.reverb.setTarget("wet");
+    assert.equal(e.getState().transport.wet.speed,1);
+    assert.equal(e.getState().transport.wet.repeat,false);
+    await edit(config);await e.reverb.setTarget("ir");
+    await e.materials.selectSource({kind:"sine"});
+    await e.reverb.setTarget("wet");
+    assert.equal(e.getState().transport.wet.speed,1);
+    assert.equal(e.getState().transport.wet.repeat,false);
+  }finally{await e.dispose();}
 });
 
 test("engine disposal mutes the output owner before blocked preparation finishes",async()=>{

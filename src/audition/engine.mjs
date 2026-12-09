@@ -30,6 +30,17 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
   let sequence=0,revision=0,seriesRevision=0,generation=0,pending=null,pumping=null,controller=null;
   let intent="stopped",intentEpoch=0,error=null,operations=Promise.resolve();
   let playReady=false,playActivation=null;
+  // The installed route owns an active Wet axis. Only while that axis
+  // is absent do we retain its settings, without retaining audio resources.
+  let parkedWet=null;
+  const sameWetMaterials=(a,b)=>sameMaterials(a,b)&&sameFields(a.placement,b.placement);
+  function wetSnapshot(owner){
+    const axis=owner?.player.state.axes?.wet,t=owner?.bundle.timeline;
+    return owner?.bundle.independentWet&&axis?{
+      settings:owner.settings,start:t.start,length:t.length,rate:t.sampleRate,
+      config:{...wetConfig(axis),frame:Math.round(axis.frame),returning:!!axis.returning,lastNonzero:owner.wetLastRate}
+    }:null;
+  }
   const listeners=new Map(),slots=new Map(),pcmRevisions=new WeakMap();
   let pcmRevision=0;
   function describe(name){
@@ -135,9 +146,11 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         // New routes already own their initial position. Avoid an extra
         // reader rebuild or worklet acknowledgement for an unchanged frame.
         if(player.state.position!==frame)await player.seek(frame);
-        const previousWet=previous?.player.state.axes?.wet;
-        const sameWet=previous?.bundle.independentWet&&bundle.independentWet&&sameSource&&previous.settings.ir===job.settings.ir&&previous.bundle.timeline.start===bundle.timeline.start&&previous.bundle.timeline.length===bundle.timeline.length&&previous.bundle.timeline.sampleRate===bundle.timeline.sampleRate;
-        const restore=bundle.independentWet?(job.wetRestore??(sameWet&&previousWet?{...wetConfig(previousWet),frame:Math.round(previousWet.frame),lastNonzero:previous.wetLastRate}:null)):null;
+        const priorWet=wetSnapshot(previous)??parkedWet;
+        const retainedWet=priorWet&&sameWetMaterials(priorWet.settings,job.settings)?priorWet:null;
+        const t=bundle.timeline;
+        const sameWet=retainedWet&&retainedWet.start===t.start&&retainedWet.length===t.length&&retainedWet.rate===t.sampleRate;
+        const restore=bundle.independentWet?(job.wetRestore??(sameWet?retainedWet.config:null)):null;
         if(restore){const {lastNonzero,...config}=restore;await player.configureAxis("wet",config);}
         const sourceBefore=previous?.player.state.axes?.source;
         const targetSource=player.state.axes?.source;
@@ -185,6 +198,9 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
         // began before a volume edit. Never replay an outdated play intent.
         player.setVolume(mix.gain);
         if(previous?.bundle!==bundle)++seriesRevision;
+        // Commit only with the accepted candidate; a failed or superseded
+        // preparation must never erase the old axis or its parked settings.
+        parkedWet=bundle.independentWet?null:retainedWet;
         active={bundle,player,settings:job.settings,mix:{...job.mix,gain:mix.gain},wetLastRate:restore?.lastNonzero??1};
         // A/B stores settings for the accepted material pair, not a file
         // library. An incompatible slot cannot be recalled by this API.
@@ -248,7 +264,7 @@ export function createAuditionEngine({backend=createBrowserAuditionBackend()}={}
       playReady=false;publish();
       return command(async()=>{
         if(epoch!==intentEpoch||!active)return;
-        if(value==="stopped"){await active.player.stop();if(active.bundle.integratedLive)error=null;}
+        if(value==="stopped"){await active.player.stop();if(parkedWet)parkedWet={...parkedWet,config:{...parkedWet.config,frame:0,returning:false}};if(active.bundle.integratedLive)error=null;}
         else await active.player.pause();
       });
     }

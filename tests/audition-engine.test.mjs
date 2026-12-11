@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {measureSeries,measureSpectrogram} from "../src/audition/browser-backend.mjs";
 import {createAuditionEngine} from "../src/audition/engine.mjs";
 import {createComparisonTimeline} from "../src/comparison-timeline.mjs";
 
@@ -546,4 +547,20 @@ test("failure during final cursor correction restores the last-good running rout
     assert.equal(e.getState().applied.mix.wet,.5);assert.equal(old.disposed,false);
     assert.equal(routes.at(-1).disposed,true);
   }finally{await e.dispose();}
+});
+
+test("overlapping spectrogram windows share one bounded PCM read, without changing the measured FFT",async()=>{
+  const sampleRate=48000,channels=[Float32Array.from({length:8192},(_,i)=>Math.sin(2*Math.PI*440*i/sampleRate))];
+  const reads=[];
+  const material={sampleRate,channels};
+  const bounded={sampleRate,sourceFrames:8192,channelCount:1,maxReadFrames:65536,async read(start,frames){reads.push([start,frames]);return {startFrame:start,channels:channels.map(c=>c.subarray(start,start+frames))};}};
+  const bundle=pcm=>({series:{wet:{pcm,domain:"comparison",origin:0}}});
+  const args={start:0,end:8192,columns:32,columnStart:5,columnCount:4};
+  const result=await measureSpectrogram(bundle(bounded),"wet",args);
+  assert.equal(reads.length,1);
+  for(const m of result.results)assert.deepEqual(m,await measureSeries(bundle(material),"wet",{centerFrame:m.centerFrame}));
+  reads.length=0;
+  const sparse=await measureSpectrogram(bundle(bounded),"wet",{start:0,end:8192,columns:3,columnCount:3});
+  assert.equal(reads.length,3,"widely separated FFT windows must not read unused PCM gaps");
+  assert.equal(sparse.results.length,3);
 });

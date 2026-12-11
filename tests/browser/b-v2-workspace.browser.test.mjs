@@ -419,6 +419,18 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
     await page.waitForFunction(()=>document.querySelector("[data-source-duration-row]").hidden);
+    assert.equal(await page.$eval("[data-comparison-series]",el=>[...el.options].some(o=>o.value==="dry")),false);
+    assert.equal(await page.$eval("[data-spectrogram-series]",el=>[...el.options].some(o=>o.value==="dry")),false);
+    await page.$eval("[data-source-detail]",el=>el.open=false);
+    await page.$eval(".spectrogram",el=>el.open=true);
+    await page.select("[data-spectrogram-series]","source");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-spectrogram]").dataset.windowEnd)>0);
+    await page.$eval("[data-common-position]",el=>{el.value="90";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>{const el=document.querySelector("[data-spectrogram]"),f=fixtureEngine.getState().transport.source?.frame;
+      return f>0&&Number(el.dataset.windowStart)<f&&Number(el.dataset.windowEnd)>f&&Number(el.dataset.windowStart)>0;},{timeout:30000});
+    await page.$eval(".spectrogram",el=>el.open=false);
+    await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
     await page.waitForFunction(()=>!document.querySelector("[data-overview-actions]").hidden);

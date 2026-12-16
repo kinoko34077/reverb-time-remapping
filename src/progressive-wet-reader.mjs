@@ -40,10 +40,18 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
     const inputStart=Math.max(0,start-delayFrames-(matched.channels[0].length-1));
     const inputEnd=Math.min(source.sourceFrames,start+length-delayFrames);
     if(inputEnd<=inputStart)return result;
-    const inputChannels=Array.from({length:source.channelCount},()=>new Float32Array(inputEnd-inputStart));
+    // Causal convolution cannot depend on output samples beyond the
+    // requested end. Keep the necessary input history, not its unused tail.
+    const offset=start-inputStart-virtualDelay,inputFrames=inputEnd-inputStart;
+    const naturalEnd=inputFrames+matched.channels[0].length-1+renderedDelayFrames;
+    const renderFrames=Math.min(naturalEnd,offset+length);
+    if(!Number.isSafeInteger(renderFrames)||renderFrames<1)throw RangeError("Wet参照の計算範囲が不正です");
+    const offline=new Context(channels,renderFrames,source.sampleRate);
+    const input=offline.createBuffer(source.channelCount,inputFrames,source.sampleRate);
     const maxSourceRead=source.maxReadFrames??windowFrames*4;
-    for(let offset=0;offset<inputEnd-inputStart;){
-      const count=Math.min(maxSourceRead,inputEnd-inputStart-offset);
+    for(let offset=0;offset<inputFrames;){
+      throwIfAborted(abortSignal);
+      const count=Math.min(maxSourceRead,inputFrames-offset);
       // Keep the original Source cache's scheduling contract. Wet playback is
       // a playback read; only an actual Wet scrub should preempt playback.
       const sourcePriority=sourcePriorityForCacheRank(priority);
@@ -51,22 +59,18 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
       if(read?.startFrame!==inputStart+offset||read.channels?.length!==source.channelCount||
          !read.channels.every(channel=>channel instanceof Float32Array&&channel.length===count))
         throw Error("Wet参照のSource PCM範囲が不正です");
-      read.channels.forEach((channel,index)=>inputChannels[index].set(channel,offset));
+      throwIfAborted(abortSignal);
+      read.channels.forEach((channel,index)=>input.copyToChannel(channel,index,offset));
       offset+=count;
     }
     throwIfAborted(abortSignal);
-    const renderFrames=inputChannels[0].length+matched.channels[0].length-1+renderedDelayFrames;
-    if(!Number.isSafeInteger(renderFrames)||renderFrames<1)throw RangeError("Wet参照の計算範囲が不正です");
-    const offline=new Context(channels,renderFrames,source.sampleRate);
-    const input=offline.createBuffer(source.channelCount,inputChannels[0].length,source.sampleRate);
-    inputChannels.forEach((channel,index)=>input.copyToChannel(channel,index));
+
     const graph=createLiveConvolutionGraph(offline,{sourceChannels:source.channelCount,ir:matched,
       wet:1,solo:"wet",predelaySeconds:renderedDelaySeconds});
     const node=offline.createBufferSource();node.buffer=input;node.connect(graph.input);graph.output.connect(offline.destination);node.start();
     try{
       const rendered=await offline.startRendering();
       throwIfAborted(abortSignal);
-      const offset=start-inputStart-virtualDelay;
       for(let channel=0;channel<channels;channel++){
         const data=rendered.getChannelData(channel);
         for(let frame=0;frame<length;frame++){

@@ -15,13 +15,29 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     const result=await page.evaluate(async()=>{
       const {createAuditionEngine}=await import("/src/audition/engine.mjs");
       const {createBrowserAuditionBackend}=await import("/src/audition/browser-backend.mjs");
-      const old=AudioContext.prototype.createWaveShaper;let tap,routeCount=0;
-      AudioContext.prototype.createWaveShaper=function(){routeCount++;const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
+      const old=AudioContext.prototype.createWaveShaper,Worklet=window.AudioWorkletNode;let tap,routeCount=0,protectionCount=0;
+      window.AudioWorkletNode=class extends Worklet{constructor(...args){super(...args);routeCount++;}};
+      AudioContext.prototype.createWaveShaper=function(){protectionCount++;const node=old.call(this);tap=this.createAnalyser();tap.fftSize=2048;node.connect(tap);return node;};
       const mediaElements=[],handlers=new Map(),mediaSession={playbackState:"none",setActionHandler:(name,fn)=>handlers.set(name,fn)};
       let external=false;
-      const e=createAuditionEngine({backend:createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000}),mediaSession,isExternalPause:()=>external,
+      const backend=createBrowserAuditionBackend({createContext:()=>new AudioContext({sampleRate:48000}),mediaSession,isExternalPause:()=>external,
         createMediaElement:()=>{const node=document.createElement("audio");node.hidden=true;document.body.append(node);mediaElements.push(node);return node;}
-      })}),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
+      });
+      let lastPlayer=null,handoffProbe=null;
+      const prepare=backend.prepare;
+      backend.prepare=async(...args)=>{
+        const bundle=await prepare(...args),create=bundle.createRoute;
+        return {...bundle,async createRoute(...routeArgs){
+          const player=await create(...routeArgs),pause=player.pause,seek=player.seek,play=player.play;
+          player.pause=async()=>{await pause();if(handoffProbe?.old===player)handoffProbe.paused=player.state.position;};
+          player.seek=async frame=>{await seek(frame);if(handoffProbe&&handoffProbe.old!==player&&handoffProbe.first===null){
+            handoffProbe.first=frame;await new Promise(r=>setTimeout(r,120));
+          }};
+          player.play=async()=>{if(handoffProbe&&handoffProbe.old!==player)handoffProbe.started=player.state.position;return play();};
+          lastPlayer=player;return player;
+        }};
+      };
+      const e=createAuditionEngine({backend}),check=async p=>{const r=await p;if(r.status!=="accepted")throw Error(JSON.stringify(r));};
       try{
         await check(e.materials.selectSource({kind:"sine",params:{seconds:3,frequency:250}}));
         await check(e.materials.selectIR({kind:"delay",params:{seconds:.102}}));
@@ -59,10 +75,22 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         const liveEvidence={live,initialRoutes,routeCount,dryRMS,wetRMS,branches,reacquire,after,seriesRetained:e.analysis.describe("wet").seriesRevision===seriesRevision};
         const wave=await e.analysis.readWave({series:"source",start:1000,frames:256});
         const spec=await e.analysis.readSpectrum({series:"source",centerFrame:12000,fftFrames:2048});
+        // A real old Worklet keeps advancing while the candidate's first
+        // seek completes. The new route must start at the old pause receipt,
+        // mapped through the signed comparison origin (not the display head).
+        await check(e.transport.seek({domain:"comparison",sampleRate:t.sampleRate,frame:24000}));
+        const oldTimeline=e.getState().applied.timeline;
+        handoffProbe={old:lastPlayer,first:null,paused:null,started:null};
+        await check(e.reverb.setStrategy("reverse"));
+        const newTimeline=e.getState().applied.timeline;
+        const {first,paused,started}=handoffProbe;
+        const handoff={first,paused,started,expected:Math.round((oldTimeline.start+paused)/oldTimeline.sampleRate*newTimeline.sampleRate)-newTimeline.start};
+        handoffProbe=null;
+        await check(e.reverb.setStrategy("normal"));
         const failed=await e.materials.selectSource({kind:"sine",params:{frequency:-1}});
         const retained=e.getState().applied.materials.source.params.frequency;
         await check(e.transport.stop());
-        const baseline={peak,before,liveEvidence,background,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
+        const baseline={peak,before,liveEvidence,background,handoff,mix:e.getState().applied.mix.wet,wave:wave.data?.channels[0].length,
           spec:spec.data?.db.length,failed:failed.status,retained,running:e.getState().transport.running,frame:e.getState().transport.position.frame};
         const response=await fetch("/tests/fixtures/three-minute-stereo-44k.mp3");
         if(!response.ok)throw Error("long PCM fixture unavailable");
@@ -90,7 +118,7 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         await check(e.reverb.setStrategy("wet-buffer"));
         const independent=e.analysis.describe("wet"),at=170*src.sampleRate,anchor=Math.round(at);
         await check(e.transport.seek({domain:"source",sampleRate:src.sampleRate,frame:anchor}));
-        await check(e.reverb.editWet({reference:{axis:"wet",sampleRate:independent.sampleRate,frame:anchor},freeze:true}));
+        await check(e.reverb.editTargetTime({reference:{axis:"wet",sampleRate:independent.sampleRate,frame:anchor},freeze:true}));
         await check(e.mix.setSolo("wet"));
         const hold=e.getState().transport.wet.frame,sourceStart=e.getState().transport.position.frame;
         await check(e.transport.play());
@@ -109,16 +137,35 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
         const leading=await e.analysis.readWave({series:"dry",start:0,frames:128});
         const signedWet=await e.analysis.readWave({series:"wet",start:Math.round(170*src.sampleRate),frames:128});
         await check(e.transport.stop());
-        return {...baseline,independent:{...playback,signedStart:signed.start,expectedStart:delayFrames,leadingSilent:leading.status==="accepted"&&leading.data.channels.every(c=>c.every(v=>v===0)),signedWetAccepted:signedWet.status==="accepted"},long:{bounded:src.bounded&&dry.bounded&&wet.bounded,dryBasis:dry.basis,wetBasis:wet.basis,
+        const signedReferences=[];
+        for(const mode of ["normal","reverse"]){
+          await check(e.reverb.setStrategy(mode));
+          await check(e.mix.setSolo("wet"));
+          const m=e.analysis.describe("wet"),d=e.analysis.describe("dry"),timeline=e.getState().applied.timeline;
+          const position=Math.round(170*src.sampleRate)-timeline.start;
+          const a=await e.analysis.readWave({series:"wet",start:position,frames:256});
+          const b=await e.analysis.readWave({series:"dry",start:position,frames:256});
+          const c=await e.analysis.readWave({series:"source",start:position+timeline.start,frames:256});
+          await check(e.mix.setSolo("dry"));
+          const after=await e.analysis.readWave({series:"wet",start:position,frames:256});
+          signedReferences.push({mode,origin:m?.origin,expected:timeline.start,bounded:m?.bounded&&d?.bounded,
+            wet:a.status==="accepted"&&a.data.channels.some(ch=>ch.some(v=>v!==0)),
+            dry:b.status==="accepted"&&c.status==="accepted"&&b.data.channels.every((ch,i)=>ch.every((v,j)=>v===c.data.channels[i][j])),
+            unchanged:a.status==="accepted"&&after.status==="accepted"&&a.data.channels.every((ch,i)=>ch.every((v,j)=>v===after.data.channels[i][j]))});
+        }
+        return {...baseline,protectionCount,signedReferences,independent:{...playback,signedStart:signed.start,expectedStart:delayFrames,leadingSilent:leading.status==="accepted"&&leading.data.channels.every(c=>c.every(v=>v===0)),signedWetAccepted:signedWet.status==="accepted"},long:{bounded:src.bounded&&dry.bounded&&wet.bounded,dryBasis:dry.basis,wetBasis:wet.basis,
           frames:src.frames,wetFrames:wet.frames,dryMatch,wetFinite,wetEnergy,tailSilent,target,tailPosition,
           spectrum:spectrum.status==="accepted"?spectrum.data.results.length:0}};
-      }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;}
+      }finally{await e.dispose();AudioContext.prototype.createWaveShaper=old;window.AudioWorkletNode=Worklet;}
     });
     assert.deepEqual(result.background.pause,{route:"stopped",track:"ended",cleared:true,removed:true});
     assert.ok(result.background.newMedia&&result.background.owned&&result.background.cap&&result.background.resume>=result.background.prior,JSON.stringify(result.background));
     assert.ok(result.peak>.01&&result.peak<=.901,JSON.stringify(result));
     assert.ok(result.before>12000,JSON.stringify(result));assert.equal(result.mix,.7);
     const live=result.liveEvidence;
+    assert.equal(result.handoff.started,result.handoff.expected,JSON.stringify(result.handoff));
+    assert.ok(result.handoff.started>result.handoff.first+1024,JSON.stringify(result.handoff));
+    assert.equal(result.protectionCount,1,"all audition routes share one final protection stage");
     assert.equal(live.live,true);assert.equal(live.routeCount,live.initialRoutes);
     assert.equal(live.seriesRetained,true);assert.ok(live.after>result.before,JSON.stringify(live));
     // A half-period delayed copy cancels the steady 250Hz input on the
@@ -142,6 +189,7 @@ test("N1 headless engine loads real PCM, plays protected audio, seeks, mixes, st
     assert.ok(independent.rms?.some(v=>v>1e-4),JSON.stringify(independent));
     assert.equal(independent.error,null);assert.equal(independent.signedStart,independent.expectedStart);
     assert.equal(independent.leadingSilent,true);assert.equal(independent.signedWetAccepted,true);
+    for(const ref of result.signedReferences){assert.equal(ref.origin,ref.expected);assert.ok(ref.bounded&&ref.wet&&ref.dry&&ref.unchanged,JSON.stringify(ref));}
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

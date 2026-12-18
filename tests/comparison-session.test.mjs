@@ -271,3 +271,22 @@ test("B bounded selected alignment preserves every finite sample and calibration
   await assert.rejects(prepareComparison(source,ir,{renderMono:mono,boundedAlignment:true}),/selected mode/);
   await assert.rejects(prepareComparison(source,ir,{renderMono:mono,boundedAlignment:true,requiredMode:"normal",maxBytes:4}),/予算/);
 });
+
+test("selected finite sessions allocate the IR window only for the selected window route",async()=>{
+  const x={sampleRate:sr,channels:[Float32Array.of(1,.5)]};
+  const samples=Float32Array.of(1,.5,.25,.125);
+  const ir={sampleRate:sr,channels:[samples]};
+  let copies=0;
+  samples.slice=function(...args){copies++;return Float32Array.prototype.slice.apply(this,args);};
+  const settings={start:1/sr,duration:2/sr};
+  const session=await prepareComparison(x,ir,{renderMono:mono,requiredMode:"normal",boundedAlignment:true,irWindow:settings});
+  assert.equal(copies,0);
+  assert.deepEqual(session.irWindow,{startFrame:1,endFrame:3,requestedFrames:2,truncated:false});
+  assert.equal(session.irWindowKernel,undefined);
+  const selected=await session.withMode("ir-window",settings);
+  assert.equal(copies,1);
+  assert.deepEqual(Array.from(selected.irWindowKernel.channels[0]),[.5,.25]);
+  const result=await selected.signals["ir-window"].read(0,selected.length);
+  const expected=referenceConvolution(x.channels[0],Float32Array.of(.5,.25));
+  assert.ok(result.channels[0].every((v,i)=>Math.abs(v-(expected.samples[i+selected.interval.start-expected.origin]??0))<1e-6));
+});

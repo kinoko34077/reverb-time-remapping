@@ -98,11 +98,11 @@ test("IR Spectral actual UI renders kernels in a Worker, retains output and appl
     assert.ok(box,"shared IR waveform is visible in spectral mode");
     const rangeBefore=await page.$eval("#ir-spectral-range-end",el=>Number(el.value));
     const extraction=await page.$eval("#ir-window-length",el=>el.value);
-    const marker=await page.$eval("#ir-wave-b-marker",el=>({hidden:el.hidden,x:el.getBoundingClientRect().x+el.getBoundingClientRect().width/2}));
+    const marker=await page.$eval("#ir-wave-b-marker",el=>({hidden:el.hidden,x:el.getBoundingClientRect().x+el.getBoundingClientRect().width/2,y:el.getBoundingClientRect().y+el.getBoundingClientRect().height/2}));
     assert.equal(marker.hidden,false);
-    await page.mouse.move(marker.x,box.y+box.height/2);await page.mouse.down();
+    await page.mouse.move(marker.x,marker.y);await page.mouse.down();
     assert.equal(await page.$eval("#ir-wave-detail-wrap",el=>el.dataset.interaction),"b");
-    await page.mouse.move(Math.min(box.x+box.width-5,marker.x+box.width*.15),box.y+box.height/2,{steps:4});
+    await page.mouse.move(Math.min(box.x+box.width-5,marker.x+box.width*.15),marker.y,{steps:4});
     await page.mouse.up();
     const rangeAfter=await page.$eval("#ir-spectral-range-end",el=>Number(el.value));
     assert.ok(rangeAfter>rangeBefore,`${rangeBefore} -> ${rangeAfter}`);

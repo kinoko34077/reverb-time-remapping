@@ -9,7 +9,7 @@ test("B actual entry T3 live retains a contribution across hold, reverse, pause 
   try{
     browser=await puppeteer.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox","--disable-dev-shm-usage","--mute-audio","--autoplay-policy=no-user-gesture-required"]});
     const page=await browser.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
-    await page.evaluateOnNewDocument(()=>{const Native=window.AudioContext;window.AudioContext=class extends Native{constructor(options){super({...options,sampleRate:48000});}};});
+    await page.evaluateOnNewDocument(()=>{const Native=window.AudioContext;window.guardCount=0;const create=Native.prototype.createWaveShaper;Native.prototype.createWaveShaper=function(){window.guardCount++;return create.call(this);};window.AudioContext=class extends Native{constructor(options){super({...options,sampleRate:48000});}};});
     let ready=false;for(let i=0;i<30&&!ready;i++){try{ready=(await page.goto("http://127.0.0.1:"+port+"/app-b/"))?.ok();}catch{}if(!ready)await new Promise(r=>setTimeout(r,200));}
     assert.ok(ready);
     await page.evaluate(async()=>{window.e=(await import("/app-b/main.mjs")).engine;});
@@ -33,6 +33,14 @@ test("B actual entry T3 live retains a contribution across hold, reverse, pause 
     await page.select("[data-reverb-target]","contribution");
     await page.waitForFunction(()=>e.capabilities().integrated,{timeout:30000});
     assert.equal(await page.evaluate(()=>e.analysis.describe("wet")),null);
+    await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-position]").hidden);
+    await page.$eval(".spectrogram",el=>el.open=true);
+    await page.select("[data-spectrogram-series]","ir");
+    await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.analysis==="ready");
+    assert.equal(await page.$eval("[data-spectrogram]",el=>Object.hasOwn(el.dataset,"appliedFrame")),false);
+    assert.equal(await page.$eval("[data-ir-wave] [data-detail-position]",el=>el.hidden&&!Object.hasOwn(el.dataset,"frame")),true);
+    assert.equal(await page.$eval("[data-reference]",el=>el.value),"");
+    await page.$eval(".spectrogram",el=>el.open=false);
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>e.getState().transport.integrated?.age>=4096);
     await page.click('[data-action="freeze"]');
@@ -62,6 +70,7 @@ test("B actual entry T3 live retains a contribution across hold, reverse, pause 
     await page.waitForFunction(()=>!e.getState().transport.running&&e.getState().transport.integrated.retainedEvents===0&&e.getState().transport.integrated.receivedFrames===0);
     assert.equal(await page.evaluate(()=>e.getState().transport.position.frame),0);
     await page.select("[data-reverb-target]","ir");await page.waitForFunction(()=>e.getState().applied.materials.strategy==="normal");
+    assert.equal(await page.evaluate(()=>guardCount),1,"T3/IR switches retain a single final protection");
     assert.deepEqual(errors,[]);
   }finally{await cleanupTestProcesses(browser,[server]);}
 });

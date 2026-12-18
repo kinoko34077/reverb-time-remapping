@@ -35,7 +35,10 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
     const inputEnd=Math.min(source.sourceFrames,start+length-delayFrames);
     if(inputEnd<=inputStart)return result;
     const inputFrames=inputEnd-inputStart;
-    const renderFrames=inputFrames+matched.channels[0].length-1+renderedDelayFrames;
+    // Causal convolution needs no output beyond the requested window.
+    const offset=start-inputStart-virtualDelay;
+    const naturalEnd=inputFrames+matched.channels[0].length-1+renderedDelayFrames;
+    const renderFrames=Math.min(naturalEnd,offset+length);
     if(!Number.isSafeInteger(renderFrames)||renderFrames<1)throw RangeError("Wet参照の計算範囲が不正です");
     const offline=new Context(channels,renderFrames,source.sampleRate);
     // Keep Source cache priority unchanged. Only a real Wet scrub may
@@ -50,7 +53,6 @@ export async function createProgressiveWetPCMReader(source,kernel,{predelaySecon
     try{
       const rendered=await offline.startRendering();
       throwIfAborted(abortSignal);
-      const offset=start-inputStart-virtualDelay;
       for(let channel=0;channel<channels;channel++){
         const data=rendered.getChannelData(channel);
         for(let frame=0;frame<length;frame++){

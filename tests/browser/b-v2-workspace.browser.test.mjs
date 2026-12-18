@@ -38,11 +38,12 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     const detail=await page.$("[data-ir-wave] [data-detail]");
     await detail.evaluate(e=>e.scrollIntoView({block:"center"}));
     await page.waitForFunction(()=>!document.querySelector("[data-ir-wave] [data-edge-b]").hidden);
-    const box=await detail.boundingBox(),edge=await page.$eval("[data-ir-wave] [data-edge-b]",e=>e.getBoundingClientRect().left+e.getBoundingClientRect().width/2);
+    const box=await detail.boundingBox(),badge=await page.$eval("[data-ir-wave] [data-edge-b]",e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,text:e.textContent};});
+    assert.equal(badge.text,"B");const edge=badge.x;
     const revision=await page.evaluate(()=>fixtureEngine.getState().applied.revision);
-    await page.mouse.move(edge,box.y+box.height/2);await page.mouse.down();
+    await page.mouse.move(edge,badge.y);await page.mouse.down();
     assert.equal(await page.$eval("[data-ir-wave] .detail-wave",e=>e.dataset.interaction),"b");
-    await page.mouse.move(Math.min(box.x+box.width-10,edge+24),box.y+box.height/2,{steps:4});
+    await page.mouse.move(Math.min(box.x+box.width-10,edge+24),badge.y,{steps:4});
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.revision),revision);
     await page.mouse.up();
     await page.waitForFunction(end=>fixtureEngine.getState().applied.irRange.end>end,{timeout:30000},range.end);
@@ -57,6 +58,52 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.waitForFunction(start=>fixtureEngine.getState().applied.irRange.start>start,{timeout:30000},editedRange.start);
     const moved=await page.evaluate(()=>fixtureEngine.getState().applied.irRange);
     assert.equal(moved.end-moved.start,editedRange.end-editedRange.start);
+    // Same range and signed placement must give the same PCM independent of
+    // edit order. Compare the actual prepared Wet with an independent sum.
+    const reversedRangePCM=()=>page.evaluate(async()=>{
+      const e=fixtureEngine,a=e.getState().applied,r=a.irRange,t=a.timeline,k=r.end-r.start;
+      const d=Math.round(a.materials.placement.frames/a.materials.placement.sampleRate*t.sampleRate);
+      const n=d-Math.floor(k/2),frames=64;
+      const [x,h,y]=await Promise.all([
+        e.analysis.readWave({series:"source",start:0,frames:k}),
+        e.analysis.readWave({series:"ir",start:r.start,frames:k}),
+        e.analysis.readWave({series:"wet",start:n-t.start,frames})
+      ]);
+      if([x,h,y].some(v=>v.status!=="accepted"))throw Error("reverse PCM unavailable");
+      let error=0,peak=0;
+      for(let c=0;c<y.data.channels.length;c++)for(let j=0;j<frames;j++){
+        let expected=0;
+        const xc=x.data.channels[Math.min(c,x.data.channels.length-1)],hc=h.data.channels[Math.min(c,h.data.channels.length-1)];
+        for(let q=0;q<k;q++){const age=q+d-(n+j);if(age>=0&&age<k)expected+=xc[q]*hc[age];}
+        peak=Math.max(peak,Math.abs(expected));error=Math.max(error,Math.abs(y.data.channels[c][j]-expected));
+      }
+      return {range:r,error,peak,pcm:y.data.channels.map(c=>Array.from(c))};
+    });
+    await page.click('[data-action="reverse"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="reverse",{timeout:30000});
+    const rangeThenReverse=await reversedRangePCM();
+    assert.deepEqual(rangeThenReverse.range,moved);
+    assert.ok(rangeThenReverse.peak>1e-7&&rangeThenReverse.error<=1e-6*Math.max(1,rangeThenReverse.peak),JSON.stringify(rangeThenReverse));
+    await page.click('[data-action="full-range"]');
+    await page.waitForFunction(()=>{const a=fixtureEngine.getState().applied;return a.materials.strategy==="reverse"&&a.irRange.start===0&&a.irRange.end===a.ir.frames;},{timeout:30000});
+    for(const edge of ["start","end"]){
+      await page.$eval("[data-"+edge+"]",(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},moved[edge]/moved.sampleRate);
+      await page.waitForFunction((edge,frame)=>fixtureEngine.getState().applied.irRange[edge]===frame,{timeout:30000},edge,moved[edge]);
+    }
+    const reverseThenRange=await reversedRangePCM();
+    assert.deepEqual(reverseThenRange.range,moved);
+    assert.ok(reverseThenRange.error<=1e-6*Math.max(1,reverseThenRange.peak));
+    assert.deepEqual(reverseThenRange.pcm,rangeThenReverse.pcm);
+    for(const ms of [-7,7,0]){
+      await page.$eval("[data-placement]",(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},ms);
+      await page.waitForFunction(v=>{const p=fixtureEngine.getState().applied.materials.placement;return Math.abs(p.frames/p.sampleRate-v/1000)<1e-9;},{timeout:30000},ms);
+      const shifted=await reversedRangePCM();
+      assert.deepEqual(shifted.range,moved);
+      assert.ok(shifted.error<=1e-6*Math.max(1,shifted.peak),JSON.stringify({ms,error:shifted.error,peak:shifted.peak}));
+    }
+    await page.click('[data-action="forward"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="ir-window",{timeout:30000});
+    assert.deepEqual(await page.evaluate(()=>fixtureEngine.getState().applied.irRange),moved);
     await page.$eval("[data-wet]",e=>{e.value="70";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
     // Source detail is a view of the same source, not another transport.
@@ -84,6 +131,37 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.spectral?.speed===.5,{timeout:30000});
     const spectral=await page.evaluate(()=>({applied:fixtureEngine.getState().applied.spectral,ir:fixtureEngine.analysis.describe("reconstructed-ir")}));
     assert.equal(spectral.applied.outputFrames,spectral.ir.frames);assert.equal(spectral.applied.outputFrames,7680);
+    // IR range bounds the actual finite reference trajectory, even when
+    // repetition is disabled. It is not the STFT analysis window.
+    for(const [edge,seconds,frame] of [["start",.02,960],["end",.06,2880]]){
+      await page.$eval("[data-"+edge+"]",(el,v)=>{el.value=String(v);el.dispatchEvent(new Event("change"));},seconds);
+      await page.waitForFunction((edge,frame)=>fixtureEngine.getState().applied.irRange[edge]===frame,{timeout:30000},edge,frame);
+    }
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral.outputFrames===3840,{timeout:30000});
+    const selected=await page.evaluate(()=>fixtureEngine.getState().applied.spectral);
+    assert.equal(selected.startFrame,960);assert.equal(selected.renderedFrames,3840);assert.equal(selected.endFrame,2880);
+    await page.$eval("[data-rate]",el=>{el.value="1";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral?.speed===1,{timeout:30000});
+    const selectedPCM=await page.evaluate(async()=>{
+      const e=fixtureEngine,a=e.getState().applied,range=a.irRange,frames=range.end-range.start;
+      const [h,k]=await Promise.all([e.analysis.readWave({series:"ir",start:range.start,frames}),
+        e.analysis.readWave({series:"reconstructed-ir",start:0,frames})]);
+      if(h.status!=="accepted"||k.status!=="accepted")throw Error("selected kernel PCM unavailable");
+      return {length:a.spectral.outputFrames,match:h.data.channels.every((c,i)=>c.every((v,j)=>v===k.data.channels[i][j]))};
+    });
+    assert.deepEqual(selectedPCM,{length:1920,match:true});
+    await page.$eval("[data-reference]",el=>{el.value=".02";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.materials.spectral.reference===960,{timeout:30000});
+    await page.$eval("[data-rate]",el=>{el.value="-.5";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral?.speed===-.5,{timeout:30000});
+    assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.outputFrames),1);
+    await page.click('[data-action="full-range"]');
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.irRange.start===0&&fixtureEngine.getState().applied.irRange.end===3840,{timeout:30000});
+    await page.$eval("[data-reference]",el=>{el.value="0";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.materials.spectral.reference===0,{timeout:30000});
+    await page.$eval("[data-rate]",el=>{el.value=".5";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral?.speed===.5&&fixtureEngine.getState().applied.spectral.outputFrames===7680,{timeout:30000});
+
     // Shared digit wheel is a draft; cancel does not change audio settings.
     await page.click('[data-digit-for="rate"]');
     await page.waitForFunction(()=>!document.querySelector("#vr-wheel-overlay").hidden);
@@ -117,6 +195,14 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.$eval("[data-ir-wave] [data-overview]",e=>{e.focus();e.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true}));e.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));});
     await page.waitForFunction(()=>fixtureEngine.getState().applied.spectral.startFrame>0,{timeout:30000});
     assert.equal(await page.evaluate(()=>fixtureEngine.analysis.describe("ir").seriesRevision),prior.series);
+    // An original IR reference is not a coordinate in the reconstructed kernel.
+    await page.$eval(".comparison-wave",e=>e.open=true);
+    await page.select("[data-comparison-series]","reconstructed-ir");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-comparison-wave] [data-overview]").dataset.ready)>0);
+    assert.equal(await page.$eval("[data-comparison-wave] [data-position]",el=>el.hidden),true);
+    assert.equal(await page.$eval("[data-comparison-wave] [data-detail-position]",el=>el.hidden&&!Object.hasOwn(el.dataset,"frame")),true);
+    assert.equal(await page.$eval('[data-action="comparison-here"]',el=>el.disabled),true);
+    await page.$eval(".comparison-wave",e=>e.open=false);
     await page.$eval(".spectrogram",e=>e.open=true);
     await page.select("[data-spectrogram-series]","reconstructed-ir");
     await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.analysis==="ready",{timeout:30000});
@@ -130,6 +216,7 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     // Existing measurement remains independent. The original requirement
     // also allows direct time edits on the same actual spectrogram.
     await page.select("[data-spectrogram-series]","ir");
+    await page.waitForFunction(()=>document.querySelector("[data-spectrogram]").dataset.appliedFrame===document.querySelector("[data-ir-wave] [data-detail-position]").dataset.frame);
     await page.select("[data-spectrogram-operation]","position");
     const sg=await page.$("[data-spectrogram]");
     await sg.evaluate(el=>el.scrollIntoView({block:"center"}));
@@ -168,6 +255,13 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.waitForFunction(()=>document.querySelector("[data-ir-wave] [data-overview]").getAttribute("aria-label")==="合成済みWet全体波形");
     await page.waitForFunction(()=>Number(document.querySelector("[data-ir-wave] [data-overview]").dataset.ready)>0);
     assert.equal(await page.$eval("[data-ir-wave] [data-overview-actions]",el=>el.hidden),true,"finite prepared Wet still builds its overview automatically");
+    await page.$eval(".spectrogram",el=>el.open=true);
+    await page.select("[data-spectrogram-series]","wet");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-spectrogram]").dataset.rangeEnd)===fixtureEngine.getState().transport.wet.rangeEndFrame);
+    await page.select("[data-spectrogram-series]","ir");
+    await page.waitForFunction(()=>!Object.hasOwn(document.querySelector("[data-spectrogram]").dataset,"rangeEnd"));
+    assert.equal(await page.$eval("[data-spectrogram]",el=>Object.hasOwn(el.dataset,"appliedFrame")),false);
+    await page.$eval(".spectrogram",el=>el.open=false);
     await page.$eval("[data-reference]",e=>{e.value=".3";e.dispatchEvent(new Event("change"));});
     await page.waitForFunction(()=>Math.abs(fixtureEngine.getState().transport.wet?.frame-14400)<2);
     await page.click('[data-action="freeze"]');
@@ -233,6 +327,14 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.click('[data-action="recall-a"]');
     await page.waitForFunction(()=>fixtureEngine.getState().transport.wet?.speed===0&&fixtureEngine.getState().applied.mix.wet===.7,{timeout:30000});
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().transport.wet.frame),held.frame);
+    // Switching the actual B target must not discard the inactive Wet axis.
+    const beforeTarget=await page.evaluate(()=>{const w=fixtureEngine.getState().transport.wet;return {frame:w.frame,speed:w.speed,start:w.rangeStartFrame,end:w.rangeEndFrame,repeat:w.repeat,loopStyle:w.loopStyle,lastNonzero:w.lastNonzero};});
+    await page.select("[data-reverb-target]","ir");
+    await page.waitForFunction(()=>{const s=fixtureEngine.getState();return !s.transport.wet&&!s.pending.length;},{timeout:30000});
+    await page.select("[data-reverb-target]","wet");
+    await page.waitForFunction(()=>{const s=fixtureEngine.getState();return s.transport.wet&&!s.pending.length;},{timeout:30000});
+    const afterTarget=await page.evaluate(()=>{const w=fixtureEngine.getState().transport.wet;return {frame:w.frame,speed:w.speed,start:w.rangeStartFrame,end:w.rangeEndFrame,repeat:w.repeat,loopStyle:w.loopStyle,lastNonzero:w.lastNonzero};});
+    assert.deepEqual(afterTarget,beforeTarget);
     // Source speed and repeat are independent of constructed Wet time.
     await page.select("[data-solo]","dry");
     await page.waitForFunction(()=>fixtureEngine.getState().applied.mix.solo==="dry");
@@ -269,13 +371,6 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     assert.equal(await page.evaluate(()=>fixtureEngine.getState().applied.spectral.speed),.5);
     // A distinct T3 finite experiment: new excitation stops while prior
     // contribution age is held; its actual carrier continues in Wet output.
-    await page.evaluate(()=>{
-      const old=AudioContext.prototype.createWaveShaper;
-      AudioContext.prototype.createWaveShaper=function(){
-        const node=old.call(this),tap=this.createAnalyser();tap.fftSize=1024;node.connect(tap);
-        window.t3Tap=tap;return node;
-      };
-    });
     assert.ok(await page.evaluate(()=>fixtureEngine.compare.describe("A")),"saved same-material comparison still exists");
     await page.select("[data-source]","impulse");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.kind==="impulse",{timeout:30000});
@@ -306,8 +401,9 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await page.click('[data-action="play"]');
     await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame>=6000&&fixtureEngine.getState().transport.running,{timeout:30000});
     const heard=await page.evaluate(()=>{
-      const a=new Float32Array(t3Tap.fftSize);t3Tap.getFloatTimeDomainData(a);
-      return {rms:Math.sqrt(a.reduce((s,v)=>s+v*v,0)/a.length),peak:Math.max(...a.map(Math.abs))};
+      const r=fixtureEngine.analysis.readOutput();
+      if(r.status!=="accepted"||r.data.basis!=="post-protection-webaudio")throw Error("actual T3 output unavailable");
+      return {rms:Math.max(...r.data.levels.map(c=>c.rms)),peak:Math.max(...r.data.levels.map(c=>c.peak))};
     });
     assert.ok(heard.rms>1e-4&&heard.peak<=.901,JSON.stringify(heard));
     await page.click('[data-action="stop"]');
@@ -323,6 +419,18 @@ test("v2 real B entry uses engine state, actual source and IR waves, compact vie
     await sourceFile.uploadFile(resolve("tests/fixtures/three-minute-stereo-44k.mp3"));
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.source.name==="three-minute-stereo-44k.mp3",{timeout:30000});
     await page.waitForFunction(()=>document.querySelector("[data-source-duration-row]").hidden);
+    assert.equal(await page.$eval("[data-comparison-series]",el=>[...el.options].some(o=>o.value==="dry")),false);
+    assert.equal(await page.$eval("[data-spectrogram-series]",el=>[...el.options].some(o=>o.value==="dry")),false);
+    await page.$eval("[data-source-detail]",el=>el.open=false);
+    await page.$eval(".spectrogram",el=>el.open=true);
+    await page.select("[data-spectrogram-series]","source");
+    await page.waitForFunction(()=>Number(document.querySelector("[data-spectrogram]").dataset.windowEnd)>0);
+    await page.$eval("[data-common-position]",el=>{el.value="90";el.dispatchEvent(new Event("change"));});
+    await page.waitForFunction(()=>{const el=document.querySelector("[data-spectrogram]"),f=fixtureEngine.getState().transport.source?.frame;
+      return f>0&&Number(el.dataset.windowStart)<f&&Number(el.dataset.windowEnd)>f&&Number(el.dataset.windowStart)>0;},{timeout:30000});
+    await page.$eval(".spectrogram",el=>el.open=false);
+    await page.click('[data-action="stop"]');await page.waitForFunction(()=>fixtureEngine.getState().transport.position.frame===0);
+
     await page.select("[data-reverb-target]","wet");
     await page.waitForFunction(()=>fixtureEngine.getState().applied?.materials.strategy==="wet-spectral",{timeout:30000});
     await page.waitForFunction(()=>!document.querySelector("[data-overview-actions]").hidden);

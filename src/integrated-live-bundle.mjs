@@ -3,7 +3,7 @@ import {createPreviewPlayer} from "./preview-player.mjs";
 import {encodeSparseSource,createIntegratedLiveBridge} from "./integrated-live-bridge.mjs";
 import {PREVIEW_LEVEL} from "./output-protection.mjs";
 
-export function createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,settings,bus}){
+export function createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,settings,output}){
   const sparseSource=encodeSparseSource(sourcePCM),n=sparseSource.frames,sr=sourcePCM.sampleRate;
   const timeline=createComparisonTimeline({interval:{start:0,end:n},sampleRate:sr});
   const meta=(pcm,domain)=>({domain,origin:0,frames:pcm.channels[0].length,sampleRate:pcm.sampleRate,channels:pcm.channels.length});
@@ -16,10 +16,9 @@ export function createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,se
     async createRoute(mix,onState){
       if(disposed)throw Error("session disposed");
       if(mix.calibration!=="natural")throw Error("T3 uses natural Mix");
-      const player=createPreviewPlayer(ctx,{onState,outputDestination:bus,createBridge:options=>
+      const player=createPreviewPlayer(ctx,{onState,sharedOutput:output,createBridge:options=>
         createIntegratedLiveBridge(ctx,processingIR,sparseSource,{mix:mix.wet,solo:mix.bypass?"dry":mix.solo,onEvent:options.onEvent})});
       try{
-        player.setVolume(mix.gain);
         if(!await player.load(sourcePCM,PREVIEW_LEVEL.applied,{frame:0,resume:false,reset:true}))throw Error("T3 route rejected");
         return player;
       }catch(error){player.dispose();throw error;}

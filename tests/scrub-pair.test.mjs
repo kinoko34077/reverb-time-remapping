@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {axisPlan,axisSource,scrubGains,isScrubMode} from "../src/scrub-pair.mjs";
+import {axisPlan,axisSource,scrubGains,isScrubMode,displayAxisFrame} from "../src/scrub-pair.mjs";
 import {createProgressiveReflectedPCMReader} from "../src/progressive-reflected-reader.mjs";
 
 test("raw freeze keeps the reference anchor and loops a finite local carrier",()=>{
@@ -100,4 +100,14 @@ test("progressive pingpong handles a one-frame interval and rejects invalid wind
   assert.deepEqual(Array.from(result.channels[1]),[-3]);
   await assert.rejects(reader.read(1,1),/invalid virtual read range/);
   assert.throws(()=>createProgressiveReflectedPCMReader({source,startFrame:3,endFrame:3}),/invalid progressive/);
+});
+
+test("display-only ATF clock uses installed virtual source mapping and rejects stale anchors",()=>{
+  const p={sourceFrame:100,running:true,ended:false,speed:1,outputTime:1};
+  assert.ok(Math.abs(displayAxisFrame(p,null,100,48000,48000,1.01,true)-580)<1e-7);
+  assert.equal(displayAxisFrame(p,null,200,48000,48000,1.01,true),200);
+  assert.equal(displayAxisFrame(p,null,100,48000,48000,1.01,false),100);
+  const mapped=axisSource({channels:[new Float32Array(1000)],sampleRate:1000},{frame:110,speed:1,repeat:true,rangeStartFrame:100,rangeEndFrame:121,loopStyle:"pingpong"},"raw");
+  const virtual={...p,sourceFrame:10,outputTime:2,loopEnabled:true,loopStartFrame:0,loopEndFrame:mapped.reader.sourceFrames};
+  assert.ok(Math.abs(displayAxisFrame(virtual,mapped.reader,110,1000,1000,2.02,true)-110)<1e-7);
 });

@@ -1,6 +1,10 @@
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {validatePCM} from "./convolution.mjs";
 
+// ATF cache decode priority is numeric; forward the corresponding source read priority.
+const SOURCE_PRIORITY_BY_CACHE_RANK=Object.freeze({0:"background",2:"playback",3:"scrub"});
+export const sourcePriorityForCacheRank=rank=>SOURCE_PRIORITY_BY_CACHE_RANK[rank]??"background";
+
 export async function matchKernelSampleRate(ctx,kernel,{Context=globalThis.OfflineAudioContext}={}){
   const ir=validatePCM(kernel);
   if(ir.sampleRate===ctx.sampleRate)return ir;

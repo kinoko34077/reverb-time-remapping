@@ -10,7 +10,9 @@ import {createProgressiveShiftedSourceReader,createProgressivePaddedReader,creat
 import {createProgressiveWetPCMReader} from "../progressive-wet-reader.mjs";
 import {createIntegratedLiveBundle} from "../integrated-live-bundle.mjs";
 import {matchKernelSampleRate} from "../progressive-convolution.mjs";
+import {createPreviewOutputStage} from "../output-protection.mjs";
 import {createPreviewPlayer} from "../preview-player.mjs";
+import {finiteIRScanFrames} from "../ir-spectral.mjs";
 import {createIRSpectralWorker} from "../ir-spectral-worker.mjs";
 import {createPCMSpectrum} from "../../shared/atf/pcm-spectrum.mjs";
 import {createAudioOutputRouter,bindAudioMediaSession} from "../../shared/atf/audio-route.mjs";
@@ -27,7 +29,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
     document.body.append(element);return element;
   },mediaSession=globalThis.navigator?.mediaSession??null,
   isExternalPause=()=>!!globalThis.document?.hidden||mediaSession?.playbackState==="paused"}={}){
-  let ctx=null,closed=false,bus=null,router=null,mediaBinding=null,transport=null,lastMediaKey="",notificationQueued=false;
+  let ctx=null,closed=false,output=null,router=null,mediaBinding=null,transport=null,lastMediaKey="",notificationQueued=false;
   const spectralWorker=createIRSpectralWorker();
   const notify=()=>{
     if(notificationQueued||closed)return;notificationQueued=true;
@@ -36,8 +38,8 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
   function bindTransport(commands){transport=commands;}
   function ensureOutput(){
     if(router)return;
-    bus=ctx.createGain();bus.gain.value=1;
-    router=createAudioOutputRouter({context:ctx,input:bus,createMediaElement,isExternalPause,
+    output=createPreviewOutputStage(ctx,{destination:null});
+    router=createAudioOutputRouter({context:ctx,input:output.output,createMediaElement,isExternalPause,
       onExternalPause:()=>transport?.pause?.(),onState:notify});
     mediaBinding=bindAudioMediaSession({session:mediaSession,commands:{
       play:()=>transport?.play?.(),pause:()=>transport?.pause?.(),stop:()=>transport?.stop?.(),
@@ -71,7 +73,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
   }
   async function prepare(settings,{signal,previous=null}){
     const {source,ir,placement}=settings;
-    let reader=null,session=null,sourcePCM=null,lazyNormal=null;
+    let reader=null,session=null,sourcePCM=null,lazyWet=null;
     try{
       const sameIR=previous?.settings.ir===ir;
       const kernel=sameIR?previous.kernel:ir.file?await readLocalAudio(ir.file,{signal}):makeIR(ir.kind,ir.params);
@@ -101,13 +103,21 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           sourcePCM=makeSource("impulse",{...source.params,sampleRate:ctx.sampleRate});
         }
         const processingIR=await matchKernelSampleRate(ctx,kernel);abort(signal);
-        return createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,settings,bus});
+        return createIntegratedLiveBundle(ctx,{sourcePCM,kernel,processingIR,settings,output});
       }
       const range=settings.range;
       if(range&&range.sampleRate!==kernel.sampleRate)throw RangeError("IR range sample-rate mismatch");
       const irWindow=range?{start:range.start/kernel.sampleRate,duration:(range.end-range.start)/kernel.sampleRate,calibration:"natural"}:undefined;
-      const deferNormal=!!sourcePCM&&settings.strategy==="normal"&&predelay>=0&&predelay<=60;
-      const reuseFinite=previous?.baseSession&&!previous.baseSession.lazyNormal&&!deferNormal&&!previous.progressive&&cached&&sameIR&&
+      // Apply the same selected age interval to the existing T2 reverse kernel.
+      // Preserve original IR coordinates for editing/analysis; only the DSP input is cropped.
+      const croppedReverse=settings.strategy==="reverse"&&!!irWindow;
+      const effectiveKernel=croppedReverse?extractIRWindow(kernel,irWindow):kernel;
+      // Forward live convolution already renders the audible output.
+      // Preparing the same full Wet again is unnecessary until a material
+      // reference is actually read. Independent Wet playback stays on the
+      // existing bounded/finite selection contract.
+      const deferWet=!!sourcePCM&&["normal","ir-window","ir-spectral"].includes(settings.strategy)&&predelay>=0&&predelay<=60;
+      const reuseFinite=!croppedReverse&&!(previous?.settings.strategy==="reverse"&&previous.settings.range)&&previous?.baseSession&&!previous.baseSession.lazyWet&&!deferWet&&!previous.progressive&&cached&&sameIR&&
         previous.settings.placement.frames===placement.frames&&previous.settings.placement.sampleRate===placement.sampleRate;
       // Reuse actual accepted finite comparison and its immutable convolution
       // assets. Do not share mutable progressive output readers.
@@ -131,11 +141,11 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         // comparison coordinate and accepted Dry buffer across switches.
         const requiredMode=["wet-buffer","wet-spectral"].includes(settings.strategy)?"normal":settings.strategy;
         const baseSession=reuseFinite?previous.baseSession:reader?
-          createProgressiveSession(reader,kernel,{predelay,irWindowSettings:irWindow,processingRate:ctx.sampleRate}):
-          await prepareComparison(sourcePCM,kernel,{predelay,irWindow,requiredMode,boundedAlignment:true,
-            prepareNormalWet:deferNormal?({interval,delay,channelCount})=>{
-              lazyNormal=createLazyFiniteNormalWet(sourcePCM,kernel,{interval,delay,channelCount});
-              return lazyNormal;
+          createProgressiveSession(reader,effectiveKernel,{predelay,irWindowSettings:croppedReverse?undefined:irWindow,processingRate:ctx.sampleRate}):
+          await prepareComparison(sourcePCM,effectiveKernel,{predelay,irWindow:croppedReverse?undefined:irWindow,requiredMode,boundedAlignment:true,
+            prepareSelectedWet:deferWet?(selectedKernel,{interval,delay,channelCount})=>{
+              lazyWet=createLazyFiniteWet(sourcePCM,selectedKernel,{interval,delay,channelCount});
+              return lazyWet;
             }:null});
         session=baseSession;
         if(reuseFinite&&baseSession.requiredMode!==requiredMode)
@@ -150,7 +160,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
         const start=range?.start??0,end=range?.end??n;
         const reference=sp.reference??(sp.rate<0?end-1:start);
         const outputFrames=sp.outputFrames??(sp.rate!==0&&sp.boundary==="zero"?
-          Math.max(1,Math.ceil((sp.rate>0?n-reference:reference+1)/Math.abs(sp.rate))):n);
+          finiteIRScanFrames({startFrame:reference,speed:sp.rate,loopStartFrame:start,loopEndFrame:end}):n);
         const params={startFrame:reference,speed:sp.rate,outputFrames,boundary:sp.boundary,
           loopStartFrame:start,loopEndFrame:end,fftFrames:sp.fftFrames,hopFrames:sp.hopFrames,
           phaseLock:sp.phaseLock,calibration:"natural"};
@@ -178,7 +188,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       if(!session.progressive){
         series.dry={pcm:session.signals.dry,domain:"comparison",origin:timeline.start};
         series.wet={pcm:session.signals[independentWet?"normal":mode],domain:"comparison",origin:timeline.start,
-          ...(lazyNormal?{basis:"material-reference"}:{})};
+          ...(lazyWet?{basis:"material-reference"}:{})};
       }
       if(reconstructed)series["reconstructed-ir"]={pcm:reconstructed,domain:"reconstructed-ir",origin:0};
       // The finite comparison exposes the same signed Dry/Wet timeline
@@ -189,7 +199,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
       // Keep the comparison coordinate at the material rate.
       const liveFinite=!reader&&positiveIR;
       const liveProgressive=!!reader&&positiveIR;
-      const liveKernel=liveFinite||liveProgressive||independentWet&&reader?(mode==="ir-window"?extractIRWindow(kernel,irWindow):mode==="ir-spectral"?reconstructed:kernel):null;
+      const liveKernel=liveFinite||liveProgressive||independentWet&&reader?(mode==="ir-window"?session.irWindowKernel:mode==="ir-spectral"?reconstructed:kernel):null;
       // Long-source audition uses the same comparison clock through the
       // actual Wet tail. This borrowed, zero-padded reader does not own the
       // original decoder. The separate reference Wet reader is lazy and
@@ -228,13 +238,27 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
           maxReadFrames:reader.maxReadFrames??SOURCE_WINDOW_FRAMES,read:readWet}),
           domain:"comparison",origin:timeline.start,basis:independentWet?"constructed-wet":"material-reference"};
       }
+      // For precomputed signed playback, the accepted session already owns
+      // the bounded convolution cache. Inspect that unmixed Wet rather than
+      // constructing a second renderer or changing the route's mix.
+      if(reader&&!independentWet&&(mode==="reverse"||predelay<0)){
+        const referenceDry=createProgressiveShiftedSourceReader(reader,{
+          originFrame:timeline.start,outputFrames:timeline.length});
+        series.dry={pcm:referenceDry,domain:"comparison",origin:timeline.start,basis:"material-reference"};
+        series.wet={pcm:Object.freeze({sourceFrames:timeline.length,sampleRate:timeline.sampleRate,
+          channelCount:Math.max(reader.channelCount,kernel.channels.length),
+          maxReadFrames:reader.maxReadFrames??SOURCE_WINDOW_FRAMES,
+          read:(start,count,options)=>session.readWetReference(mode,start,count,options)}),
+          domain:"comparison",origin:timeline.start,basis:"material-reference"};
+      }
       const dryReader=liveFinite?series.dry.pcm:null;
       const liveMix=liveFinite||liveProgressive||independentWet;
       return {timeline,progressive:!!reader,liveMix,independentWet,source:meta(sourcePCM??reader,"source"),ir:meta(kernel,"ir"),
         series,mode,settings,kernel,sourcePCM,sourceReader:reader,baseSession:reusableBase,
         spectral:mode==="ir-spectral"?{...session.irSpectral}:null,
         contribution:session.contribution??null,
-        irRange:{axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
+        irRange:mode==="reverse"?(range??{axis:"ir",start:0,end:framesOf(kernel),sampleRate:kernel.sampleRate}):
+          {axis:"ir",start:mode==="ir-spectral"?session.irSpectral.loopStartFrame:session.irWindow.startFrame,
           end:mode==="ir-spectral"?session.irSpectral.loopEndFrame:session.irWindow.endFrame,sampleRate:kernel.sampleRate},
         async createRoute(mix,onState,{normalCalibrationFrame=0}={}){
           if(disposed)throw Error("session disposed");
@@ -250,20 +274,19 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
            if(positiveIR&&mix.calibration==="natural"&&selected.source&&["normal","ir-window"].includes(selected.mode))
              selected={...selected,sourceTime:true};
           const wetSignal=independentWet?(reader?{source:series.wet.pcm,sourceFrames:timeline.length,sampleRate:timeline.sampleRate,origin:timeline.start}:session.signals.normal):null;
-          const player=createPreviewPlayer(ctx,{onState,outputDestination:bus});
+          const player=createPreviewPlayer(ctx,{onState,sharedOutput:output});
           try{
-            player.setVolume(mix.gain);
             if(!await player.load(selected,session.gain.applied*(selected.playbackGainScale??1),{frame:0,resume:false,reset:true,...(independentWet?{scrub:{wet:wetSignal,mode,mix:mix.wet,solo,calibration:"natural",sourceProcessingMode:"pv"}}:{})}))
               throw Error("audio route was not accepted");
             return player;
           }catch(e){player.dispose();throw e;}
         },
-        dispose(){if(disposed)return;disposed=true;wetReference?.dispose();lazyNormal?.dispose();session.dispose?.();reader?.dispose();}
+        dispose(){if(disposed)return;disposed=true;wetReference?.dispose();lazyWet?.dispose();session.dispose?.();reader?.dispose();}
       };
-    }catch(e){lazyNormal?.dispose();session?.dispose?.();reader?.dispose();throw e;}
+    }catch(e){lazyWet?.dispose();session?.dispose?.();reader?.dispose();throw e;}
   }
   async function dispose(){
-    if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();bus?.disconnect();
+    if(closed)return;closed=true;router?.dispose();mediaBinding?.dispose();output?.dispose();
     spectralWorker.dispose();if(ctx&&ctx.state!=="closed")await ctx.close();
   }
   return {initialize,activate,prepare,dispose,bindTransport,updateOutput,outputState,sampleRate:SAMPLE_RATE};
@@ -271,7 +294,7 @@ export function createBrowserAuditionBackend({createContext=()=>new AudioContext
 
 // One bundle owns its finite material reference. The immutable input is
 // borrowed, while the existing bounded Wet cache is opened only on read.
-function createLazyFiniteNormalWet(input,kernel,{interval,delay,channelCount}){
+function createLazyFiniteWet(input,kernel,{interval,delay,channelCount}){
   const source=createFiniteAlignedReader(input,{start:0,end:framesOf(input),
     channelCount:input.channels.length});
   let pending=null,owned=null,disposed=false;
@@ -329,12 +352,35 @@ function spectrumFor(sampleRate,fftFrames){
     spectrumAnalyzer=createPCMSpectrum({sampleRate,fftFrames});
   return spectrumAnalyzer;
 }
+// Measurement never exposes its PCM to callers: use the immutable finite
+// signal directly or one bounded reader window. The public readWave API
+// retains its defensive copy. Overlapping FFT windows share the same read.
+async function measureCenters(bundle,name,m,centers,fftFrames){
+  const pcm=bundle.series[name].pcm,results=[];
+  const startOf=center=>Math.max(0,center-fftFrames/2);
+  const endOf=center=>Math.min(m.frames,center+fftFrames/2);
+  for(let first=0;first<centers.length;){
+    let after=first+1,start=startOf(centers[first]),end=endOf(centers[first]);
+    if(pcm.channels)after=centers.length;
+    else while(after<centers.length&&startOf(centers[after])<=end&&
+      endOf(centers[after])-start<=Math.min(65536,pcm.maxReadFrames??65536)){
+      end=endOf(centers[after]);after++;
+    }
+    const window=pcm.channels?{startFrame:0,channels:pcm.channels}:await pcm.read(start,end-start,{priority:"waveform"});
+    if(window?.startFrame!==(pcm.channels?0:start)||window.channels?.length!==m.channels||
+      !window.channels.every(c=>c instanceof Float32Array&&c.length===(pcm.channels?m.frames:end-start)))
+      throw Error("PCM window unavailable");
+    const analyzer=spectrumFor(m.sampleRate,fftFrames);
+    for(let i=first;i<after;i++)results.push(analyzer.measure({channels:window.channels,centerFrame:centers[i],sourceFrames:m.frames,offset:window.startFrame}));
+    first=after;
+  }
+  return results;
+}
 export async function measureSeries(bundle,name,{centerFrame,fftFrames=2048}){
   const m=describeSeries(bundle,name);
   if(!m||!Number.isSafeInteger(centerFrame)||centerFrame<0||centerFrame>=m.frames)throw RangeError("invalid analysis position");
-  const start=Math.max(0,centerFrame-fftFrames/2),end=Math.min(m.frames,centerFrame+fftFrames/2);
-  const window=await readSeries(bundle,name,{start,frames:end-start});
-  return spectrumFor(m.sampleRate,fftFrames).measure({channels:window.channels,centerFrame,sourceFrames:m.frames,offset:start});
+  spectrumFor(m.sampleRate,fftFrames); // validate FFT before any read
+  return (await measureCenters(bundle,name,m,[centerFrame],fftFrames))[0];
 }
 
 // Bounded slices of the applied PCM series; no full-file STFT or simulated output.
@@ -342,14 +388,11 @@ export async function measureSpectrogram(bundle,name,{start,end,columns=128,colu
   const m=describeSeries(bundle,name);
   if(!m||![start,end,columns,columnStart,columnCount].every(Number.isSafeInteger)||start<0||end>m.frames||end<=start||columns<1||columns>Math.min(128,end-start)||columnStart<0||columnCount<1||columnCount>4||columnStart+columnCount>columns)
     throw RangeError("invalid bounded spectrogram slice");
-  const results=[];
-  for(let col=columnStart;col<columnStart+columnCount;col++){
-    const centerFrame=Math.min(end-1,start+Math.floor((col+.5)*(end-start)/columns));
-    results.push(await measureSeries(bundle,name,{centerFrame,fftFrames}));
-  }
+  spectrumFor(m.sampleRate,fftFrames);
+  const centers=Array.from({length:columnCount},(_,i)=>Math.min(end-1,start+Math.floor((columnStart+i+.5)*(end-start)/columns)));
+  const results=await measureCenters(bundle,name,m,centers,fftFrames);
   return {...m,start,end,columns,columnStart,results};
 }
-
 
 // Observe the existing post-protection L/R taps. This is an output-context
 // snapshot, not a source/IR/Wet material window or physical speaker capture.

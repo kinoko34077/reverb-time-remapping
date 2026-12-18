@@ -20,3 +20,34 @@ export function createPreviewOutputProtection(ctx){
     comp.disconnect();trim.disconnect();guard.disconnect();
   }};
 }
+
+// The audition output is one lifetime: master, final protection and the
+// actual post-protection observation. Route-local branch taps borrow its
+// silent sink, but own and release their own connections.
+export function createPreviewOutputStage(ctx,{destination=ctx.destination,createAnalyser=()=>ctx.createAnalyser()}={}){
+  const protection=createPreviewOutputProtection(ctx),volume=ctx.createGain(),analysisMute=ctx.createGain();
+  volume.gain.value=1;volume.connect(protection.input);if(destination)protection.output.connect(destination);
+  analysisMute.gain.value=0;analysisMute.connect(ctx.destination);
+  function tap(inputs){
+    const splitter=ctx.createChannelSplitter(2),analysers=[createAnalyser(),createAnalyser()];
+    for(const a of analysers){
+      a.fftSize=2048;a.minDecibels=-100;a.maxDecibels=-20;a.smoothingTimeConstant=.55;
+    }
+    inputs.forEach(input=>input.connect(splitter));
+    splitter.connect(analysers[0],0);splitter.connect(analysers[1],1);
+    analysers.forEach(a=>a.connect(analysisMute));
+    return {analysers,dispose(){
+      for(const input of inputs)try{input.disconnect(splitter);}catch{}
+      splitter.disconnect();analysers.forEach(a=>a.disconnect());
+    }};
+  }
+  const outputTap=tap([protection.output]);let disposed=false;
+  return Object.freeze({input:volume,output:protection.output,tap,
+    getOutputAnalysers:()=>outputTap.analysers,
+    setVolume(value){
+      if(!Number.isFinite(value)||value<0||value>1)throw RangeError("出力音量は0–100%です");
+      if(disposed)throw Error("output stage disposed");
+      volume.gain.setTargetAtTime(value,ctx.currentTime,.005);
+    },
+    dispose(){if(disposed)return;disposed=true;outputTap.dispose();volume.disconnect();protection.dispose();analysisMute.disconnect();}});
+}

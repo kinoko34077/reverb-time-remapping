@@ -3,6 +3,19 @@ import {createSourceTimeline,validatePlaybackSpeed} from "../shared/atf/source-t
 import {createReflectedPCMSource} from "../shared/atf/reflected-pcm-source.mjs";
 import {validatePCM,checkPCMBudget,DEFAULT_PCM_BUDGET_BYTES,renderConvolution} from "./convolution.mjs";
 
+// Number of output sample centers in a finite half-open age interval.
+// The negative direction includes its lower endpoint, unlike the upper
+// endpoint of a forward scan. Zero speed has no finite exhaustion point.
+export function finiteIRScanFrames({startFrame,speed,loopStartFrame,loopEndFrame}){
+  validatePlaybackSpeed(speed);
+  if(!Number.isSafeInteger(loopStartFrame)||!Number.isSafeInteger(loopEndFrame)||
+    !Number.isSafeInteger(startFrame)||loopStartFrame<0||startFrame<loopStartFrame||startFrame>=loopEndFrame)
+    throw RangeError("IR start outside selected interval");
+  if(speed===0)return Infinity;
+  return speed>0?Math.ceil((loopEndFrame-startFrame)/speed):
+    Math.floor((startFrame-loopStartFrame)/-speed)+1;
+}
+
 // R4a: finite kernel generation, not a Wet-cache effect and not the
 // per-excitation age clock. Reuse complex STFT/phase and original context.
 export function renderIRSpectral(ir,settings={}){
@@ -18,8 +31,8 @@ export function renderIRSpectral(ir,settings={}){
   if(!Number.isSafeInteger(loopStartFrame)||!Number.isSafeInteger(loopEndFrame)||
      loopStartFrame<0||loopStartFrame>=loopEndFrame||loopEndFrame>h.length)
     throw RangeError("invalid IR repeat interval");
-  if(boundary!=="zero"&&(startFrame<loopStartFrame||startFrame>=loopEndFrame))
-    throw RangeError("IR start outside repeat interval");
+  if(startFrame<loopStartFrame||startFrame>=loopEndFrame)
+    throw RangeError(boundary==="zero"?"IR start outside selected interval":"IR start outside repeat interval");
   if(![1024,2048,4096,8192].includes(fftFrames)||!Number.isInteger(hopFrames)||
     hopFrames<1||fftFrames%hopFrames!==0||hopFrames>fftFrames/4||typeof phaseLock!=="boolean")
     throw RangeError("invalid spectral IR settings");
@@ -38,12 +51,13 @@ export function renderIRSpectral(ir,settings={}){
     startFrame:reflected?reflected.toVirtualFrame(startFrame):startFrame,speed,
     loopStartFrame:reflected?0:loopStartFrame,loopEndFrame:reflected?.sourceFrames??loopEndFrame,
     loopEnabled:boundary!=="zero"});
+  const scanFrames=boundary==="zero"?Math.min(outputFrames,finiteIRScanFrames({startFrame,speed,loopStartFrame,loopEndFrame})):outputFrames;
   let renderedFrames=0;
   let algorithm="exact-raw";
   // Identity at ordinary forward scan is a numerical requirement, not a
   // claim that phase-vocoder reconstruction is exact at all speeds.
   if(speed===1&&boundary==="zero"){
-    renderedFrames=Math.min(outputFrames,h.length-startFrame);
+    renderedFrames=scanFrames;
     for(let ch=0;ch<channelsCount;ch++)
       channels[ch].set(h.channels[ch].subarray(startFrame,startFrame+renderedFrames));
     clock.advance(renderedFrames);
@@ -55,16 +69,10 @@ export function renderIRSpectral(ir,settings={}){
     const read=(ch,index)=>h.channels[ch][index];
     // The shared synth reads the original complex local context. The age
     // clock is finite and separate from the carrier output time.
-    while(renderedFrames<outputFrames){
-      if(clock.sourceFrameAt(0)===null)break;
-      let count=Math.min(128,outputFrames-renderedFrames);
-      if(boundary==="zero"&&clock.sourceFrameAt(count-1)===null){
-        // Last partial block: only valid center positions are synthesized.
-        let lo=1,hi=count;
-        while(lo<hi){const mid=Math.ceil((lo+hi)/2);
-          if(clock.sourceFrameAt(mid-1)===null)hi=mid-1;else lo=mid;}
-        count=lo;
-      }
+    // Only the output reference trajectory is bounded by the selection.
+    // Preserve the original IR context for the phase-vocoder window.
+    while(renderedFrames<scanFrames){
+      const count=Math.min(128,scanFrames-renderedFrames);
       const views=channels.map(c=>c.subarray(renderedFrames,renderedFrames+count));
       const result=synth.render(views,clock.state,read,h.length);
       if(result.missingFrames!==0)throw Error("IR PCM context missing");
@@ -74,7 +82,8 @@ export function renderIRSpectral(ir,settings={}){
   if(!channels.every(c=>c.every(Number.isFinite)))throw Error("nonfinite spectral IR");
   return {origin:0,sampleRate:h.sampleRate,channels,trajectory:{
     startFrame,speed,boundary,loopStartFrame,loopEndFrame,outputFrames,renderedFrames,
-    endFrame:reflected?reflected.toSourceFrame(clock.state.sourceFrame):clock.state.sourceFrame,
+    endFrame:reflected?reflected.toSourceFrame(clock.state.sourceFrame):boundary==="zero"?
+      Math.max(loopStartFrame,Math.min(loopEndFrame,clock.state.sourceFrame)):clock.state.sourceFrame,
     algorithm,fftFrames,hopFrames,phaseLock}};
 }
 

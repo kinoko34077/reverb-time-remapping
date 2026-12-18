@@ -24,8 +24,12 @@ test("progressive Wet reader matches convolution while retaining a bounded PCM c
       const ir=Float32Array.from({length:41},(_,i)=>Math.exp(-i/10)*Math.cos(i*.31));
       const source={sourceFrames:input.length,channelCount:1,sampleRate,windowFrames:64,maxReadFrames:64,
         async read(startFrame,frameCount){return {startFrame,channels:[input.slice(startFrame,startFrame+frameCount)]};}};
+      const normalRenderSizes=[];
+      const NormalContext=function(channels,length,rate){
+        normalRenderSizes.push(length);return new OfflineAudioContext(channels,length,rate);
+      };
       const reader=await createProgressiveWetPCMReader(source,{origin:0,sampleRate,channels:[ir]},
-        {windowFrames:64,maxCachedWindows:2,maxReadFrames:256});
+        {windowFrames:64,maxCachedWindows:2,maxReadFrames:256,Context:NormalContext});
       const a=await reader.read(0,64),b=await reader.read(64,64),c=await reader.read(320,64);
       const scaled=await createProgressiveWetPCMReader(source,{origin:0,sampleRate,channels:[ir]},
         {processingRate:sampleRate*2,windowFrames:64,maxCachedWindows:2,maxReadFrames:256});
@@ -69,7 +73,7 @@ test("progressive Wet reader matches convolution while retaining a bounded PCM c
         scaled:Array.from(scaledBlock.channels[0]),
         tail:Array.from(tail.channels[0]),d:Array.from(d.channels[0]),delayedTail:Array.from(delayedTail.channels[0]),
         outputFrames:reader.sourceFrames,delayedOutputFrames:delayed.sourceFrames,
-        longDelay,longOutputFrames,renderSizes,beforeDelay:Array.from(beforeDelay.channels[0]),
+        longDelay,longOutputFrames,renderSizes,normalRenderSizes,beforeDelay:Array.from(beforeDelay.channels[0]),
         straddle:Array.from(straddle.channels[0]),longTail:Array.from(longTail.channels[0]),
         stats:reader.stats(),delayedStats:delayed.stats(),channels:reader.channelCount,
         cancelled:cancellation.filter(item=>item.status==="rejected").map(item=>({name:item.reason.name,message:item.reason.message})),
@@ -87,6 +91,8 @@ test("progressive Wet reader matches convolution while retaining a bounded PCM c
     const delayedReference=referenceConvolution(Float32Array.from({length:512},(_,i)=>i%71===0?Math.sin(i):0),delayedKernel);
     for(let i=0;i<result.d.length;i++)assert.ok(Math.abs(result.d[i]-delayedReference.samples[64+i])<2e-4,
       `predelayed sample ${64+i}: ${result.d[i]} != ${delayedReference.samples[64+i]}`);
+    assert.deepEqual(result.normalRenderSizes,[64,104,104,80],
+      "render only through the requested output end; preserve input history");
     assert.equal(result.outputFrames,552);
     assert.equal(result.delayedOutputFrames,648);
     for(let i=0;i<result.tail.length;i++)assert.ok(Math.abs(result.tail[i]-reference.samples[512+i])<2e-4,
@@ -95,7 +101,7 @@ test("progressive Wet reader matches convolution while retaining a bounded PCM c
       `predelayed tail sample ${600+i}: ${result.delayedTail[i]} != ${delayedReference.samples[600+i]}`);
     assert.equal(result.longOutputFrames,result.longDelay+552);
     assert.ok(result.beforeDelay.every(v=>v===0));
-    assert.ok(result.renderSizes.length>0&&result.renderSizes.every(n=>n<=64+2*40),
+    assert.ok(result.renderSizes.length>0&&result.renderSizes.every(n=>n<=64+40),
       "window render length must not grow with integer placement: "+JSON.stringify(result.renderSizes));
     for(let i=0;i<result.straddle.length;i++)
       assert.ok(Math.abs(result.straddle[i]-(reference.samples[i-16]??0))<2e-4,"long delay straddle "+i);

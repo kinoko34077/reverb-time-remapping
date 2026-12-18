@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {renderIRSpectral,renderSpectralWet} from "../src/ir-spectral.mjs";
+import {renderIRSpectral,renderSpectralWet,finiteIRScanFrames} from "../src/ir-spectral.mjs";
 import {referenceConvolution} from "./helpers/time-reference.mjs";
 
 const sr=48000;
@@ -146,4 +146,25 @@ test("IR spectral pingpong maps only analysis centers in original IR context",()
     assert.ok(l.every((v,i)=>Math.abs(v+r[i])<1e-5));
   }
   assert.throws(()=>renderIRSpectral(h,{startFrame:center,boundary:"pingpong",loopStartFrame:center+1}),/outside repeat/);
+});
+
+test("finite IR scan respects selected half-open range independently of the analysis window",()=>{
+  const h=impulse([[1,2,3,4,5,6]]);
+  const range={loopStartFrame:2,loopEndFrame:5};
+  const exact=renderIRSpectral(h,{...range,startFrame:2,speed:1,outputFrames:6});
+  assert.deepEqual([...exact.channels[0]],[3,4,5,0,0,0]);
+  assert.equal(exact.trajectory.renderedFrames,3);assert.equal(exact.trajectory.endFrame,5);
+  assert.throws(()=>renderIRSpectral(h,{...range,startFrame:1}),/selected interval/);
+  for(const [startFrame,speed,expected] of [[2,.5,6],[4,-.5,5],[2,-.5,1],[4,2,1],[3,-2,1]]){
+    const opts={...range,startFrame,speed};
+    assert.equal(finiteIRScanFrames(opts),expected);
+    const rendered=renderIRSpectral(h,{...opts,outputFrames:16});
+    assert.equal(rendered.trajectory.renderedFrames,expected);
+    assert.ok(rendered.channels[0].subarray(expected).every(v=>v===0));
+    assert.ok(rendered.trajectory.endFrame>=2&&rendered.trajectory.endFrame<=5);
+  }
+  const original=tone(),center=24000,outputFrames=4096;
+  const full=renderIRSpectral(original,{startFrame:center,speed:0,outputFrames});
+  const selected=renderIRSpectral(original,{startFrame:center,speed:0,outputFrames,loopStartFrame:center,loopEndFrame:center+1});
+  assert.deepEqual(selected.channels,full.channels,"selection does not crop the original STFT context");
 });

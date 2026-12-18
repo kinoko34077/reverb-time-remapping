@@ -21,7 +21,7 @@ test("BB03 compares native compression and current peak guard on real IR and str
     assert.ok(ready);
     const results=await page.evaluate(async()=>{
       const {makeSource,makeIR}=await import("/src/materials.mjs");
-      const {createPreviewOutputProtection}=await import("/src/output-protection.mjs");
+      const {createPreviewOutputProtection,createPreviewOutputStage}=await import("/src/output-protection.mjs");
       const {renderConvolution,alignPCM,mixAligned,previewGain}=await import("/src/convolution.mjs");
       const sr=48000,ceiling=.9,pad=Math.round(sr*.05);
       const presets=[
@@ -119,11 +119,38 @@ test("BB03 compares native compression and current peak guard on real IR and str
             outputRmsRatio:round(Math.sqrt(outEnergy/rawEnergy)),nonfinite,total});
         }
       }
-      return {models:models.map(m=>({name:m.preset.name,latencyFrames:m.latency,quietGain:round(m.quietGain),trim:round(m.trim)})),observations};
+      // Multiple routes enter the same final protection, rather than
+      // summing already-protected outputs. The sum must behave identically
+      // to the same input through one route, including overload.
+      async function renderShared(count){
+        const n=stress[0].length,ctx=new OfflineAudioContext(2,n+pad,sr);
+        const stage=createPreviewOutputStage(ctx);
+        stage.setVolume(.8);
+        for(let k=0;k<count;k++){
+          const buffer=ctx.createBuffer(2,n,sr);
+          stress.forEach((c,i)=>buffer.copyToChannel(Float32Array.from(c,v=>v/count),i));
+          const source=ctx.createBufferSource();source.buffer=buffer;
+          source.connect(stage.input);source.start();
+        }
+        const rendered=await ctx.startRendering();stage.dispose();
+        return [rendered.getChannelData(0),rendered.getChannelData(1)];
+      }
+      const single=await renderShared(1),multiple=await renderShared(2);
+      let peak=0,error=0,nonfinite=0;
+      for(let c=0;c<2;c++)for(let i=0;i<single[c].length;i++){
+        const a=single[c][i],b=multiple[c][i];
+        if(!Number.isFinite(a)||!Number.isFinite(b)){nonfinite++;continue;}
+        peak=Math.max(peak,Math.abs(b));error=Math.max(error,Math.abs(a-b));
+      }
+      const sharedStage={peak,error,nonfinite};
+      return {models:models.map(m=>({name:m.preset.name,latencyFrames:m.latency,quietGain:round(m.quietGain),trim:round(m.trim)})),observations,sharedStage};
     });
     console.log("BB03 output protection evaluation",JSON.stringify(results));
     assert.ok(results.models.every(m=>Number.isFinite(m.quietGain)&&m.quietGain>0&&m.latencyFrames>=0));
     assert.ok(results.observations.every(o=>o.nonfinite===0&&o.total>0&&o.postPeak<=.90001));
+    assert.equal(results.sharedStage.nonfinite,0);
+    assert.ok(results.sharedStage.peak>.1&&results.sharedStage.peak<=.90001,JSON.stringify(results.sharedStage));
+    assert.ok(results.sharedStage.error<=1e-6,JSON.stringify(results.sharedStage));
     const stress=results.observations.filter(o=>o.fixture==="overload");
     assert.ok(stress.find(o=>o.model==="unity-guard").guardedFraction>0,"overload actually exercises guard");
     assert.ok(stress.some(o=>o.model.startsWith("native-")&&o.guardedFraction<stress.find(v=>v.model==="unity-guard").guardedFraction),

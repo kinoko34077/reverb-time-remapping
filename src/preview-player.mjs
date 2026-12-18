@@ -2,14 +2,14 @@ import {createSourcePCMBridge} from "../shared/atf/source-pcm-bridge.mjs";
 import {createScrubPair} from "./scrub-pair.mjs";
 import {createLiveConvolutionGraph} from "./live-convolution.mjs";
 import {matchKernelSampleRate,renderConvolutionHistory} from "./progressive-convolution.mjs";
-import {axisPlan,axisSource} from "./scrub-pair.mjs";
-import {createPreviewOutputProtection} from "./output-protection.mjs";
+import {axisPlan,axisSource,displayAxisFrame} from "./scrub-pair.mjs";
+import {createPreviewOutputStage} from "./output-protection.mjs";
 import {releaseScrubSpeed,returnToPlaySpeed,scaleScrubInertia,scrubReturnDuration} from "../shared/atf/scrub-kinetics.mjs";
 
 // Optional experiment calibration is applied on its route; the common
 // output stage protects the final mixed audition.
 export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourcePCMBridge,
-  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination}={}){
+  restoreHistory=renderConvolutionHistory,createAnalyser=()=>ctx.createAnalyser(),outputDestination=ctx.destination,sharedOutput=null}={}){
   let current=null,route=null,currentGraph=null,currentSignal=null,currentGain=1,currentHistory=null;
   let position=0,running=false,revision=0,disposed=false;
   // Only a newly prepared, never-started graph may skip history reconstruction.
@@ -17,17 +17,17 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   // Only B's current-input convolution routes opt in. Raw +1 is the default.
   let liveSourceConfig=null,liveSourceMapping=null,liveSourceInput=null;
   const mappedFrame=(mapping,frame)=>mapping?.reader?.toSourceFrame?mapping.reader.toSourceFrame(frame):frame;
-  function liveSourcePlan(signal,frame,config={}){
+  function liveSourcePlan(signal,frame,config={},temporary=false){
     const settings={speed:1,repeat:false,rangeStartFrame:0,rangeEndFrame:signal.sourceFrames,loopStyle:"repeat",returning:false,...config,frame};
-    const mode=settings.speed===1?"raw":"pv";
-    return {settings,mode,mapping:axisSource(signal,settings,mode)};
+    const mode=!temporary&&settings.speed===1?"raw":"pv";
+    return {settings,mode,mapping:{...axisSource(signal,settings,mode),mode,temporary}};
   }
   function liveSourceState(){
     if(!liveSourceConfig)return null;
     const {speed,repeat,rangeStartFrame,rangeEndFrame,loopStyle}=liveSourceConfig;
     const virtual=current?.latest?.sourceFrame;
     return {frame:position,speed,repeat,rangeStartFrame,rangeEndFrame,loopStyle,
-      returning:liveSourceMapping?.reader?.isReturning?(virtual===undefined?!!liveSourceConfig.returning:liveSourceMapping.reader.isReturning(virtual)):false,gestureSpeed:null};
+      returning:liveSourceMapping?.reader?.isReturning?(virtual===undefined?!!liveSourceConfig.returning:liveSourceMapping.reader.isReturning(virtual)):false,gestureSpeed:liveSourceMapping?.temporary?liveSourceMapping.plan.speed:null};
   }
   function liveSourceResumeConfig(){
     return liveSourceConfig?{...liveSourceConfig,returning:liveSourceState().returning}:null;
@@ -39,27 +39,9 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   const retiring=new Set();
   const candidateWaits=new Set();
   const gain=ctx.createGain();gain.gain.value=1;
-  const protection=createPreviewOutputProtection(ctx),ceiling=protection.output;
-  const volume=ctx.createGain();volume.gain.value=1;
-  const analysisMute=ctx.createGain();analysisMute.gain.value=0;
-  function stereoTap(inputs){
-    const splitter=ctx.createChannelSplitter(2),analysers=[createAnalyser(),createAnalyser()];
-    for(const a of analysers){
-      a.fftSize=2048;a.minDecibels=-100;a.maxDecibels=-20;a.smoothingTimeConstant=.55;
-    }
-    inputs.forEach(input=>input.connect(splitter));
-    splitter.connect(analysers[0],0);splitter.connect(analysers[1],1);
-    analysers.forEach(a=>a.connect(analysisMute));
-    return {analysers,dispose(){
-      for(const input of inputs)try{input.disconnect(splitter);}catch{}
-      splitter.disconnect();analysers.forEach(a=>a.disconnect());
-    }};
-  }
-  gain.connect(volume);volume.connect(protection.input);
-  // Keep the stereo output route intact; the silent tap branch measures L/R separately.
-  ceiling.connect(outputDestination);
-  const outputTap=stereoTap([ceiling]),outputAnalysers=outputTap.analysers;
-  analysisMute.connect(ctx.destination);
+  const output=sharedOutput??createPreviewOutputStage(ctx,{destination:outputDestination,createAnalyser});
+  gain.connect(output.input);
+  const stereoTap=output.tap;
   let branchObservation=null;
   function releaseBranchObservation(){
     if(branchObservation){branchObservation.dry.dispose();branchObservation.wet.dispose();branchObservation=null;}
@@ -79,7 +61,8 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(ctx.currentTime<branchObservation.readyAt)return null;
     return {dry:branchObservation.dry.analysers,wet:branchObservation.wet.analysers};
   }
-  const report=(extra={})=>onState({position,running,wetSignal:current?.wetSignal,...extra});
+  let displayProgress=null;
+  const report=(extra={})=>{displayProgress=extra.event?.type==="progress"?extra.event:null;onState({position,running,wetSignal:current?.wetSignal,...extra});};
   function ensure(){if(disposed)throw Error("再生機構は終了済みです");}
   function gestureFor(name){
     let gesture=waveGestures.get(name);
@@ -88,15 +71,11 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   }
   function beginWaveGesture(name){
     ensure();if(!["source","wet"].includes(name))throw new RangeError("波形スクラブ軸が不正です");
-    // This legacy raw gesture path cannot operate a mapped live source.
-    // B uses the explicit transport seek until pitch-preserving gestures
-    // can preserve the selected mapping and restore its settings.
-    if(name==="source"&&liveSourceConfig)throw Error("この原音経路の連続スクラブは未対応です");
     const gesture=gestureFor(name);gesture.wasRunning=running;
     ++gesture.token;if(gesture.raf)cancelAnimationFrame(gesture.raf);gesture.raf=0;
     armedWaveGestures.add(name);
   }
-  function requestedSpeed(name){return current?.axes?.[name]?.speed??1;}
+  function requestedSpeed(name){return (name==="source"?liveSourceConfig?.speed:undefined)??current?.axes?.[name]?.speed??1;}
   function gestureLength(name){
     if(name==="source")return currentSignal?.sourceFrames??currentSignal?.channels?.[0]?.length??0;
     if(name==="wet"){
@@ -113,6 +92,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       throw new RangeError("波形スクラブ位置が範囲外です");
     frame=Math.max(0,Math.min(length-1,frame));
     gesture.frame=frame;gesture.speed=speed;
+    if(name==="source"&&liveSourceConfig)return configureLiveSource({frame,speed},{temporary:true});
     if(typeof target.scrubAxis==="function"){
       const receipt=await target.scrubAxis(name,frame,speed);
       if(target===current&&!receipt?.stale){position=target.axes?.source?.frame??position;report({phase:"wave-scrub",axis:name});}
@@ -138,6 +118,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     const target=current;
     if(!target||!currentSignal)throw Error("比較音が準備されていません");
     let receipt;
+    if(name==="source"&&liveSourceConfig){gesture.speed=speed;return configureLiveSource({speed},{temporary:true});}
     if(typeof target.setScrubAxisSpeed==="function"){
       receipt=await target.setScrubAxisSpeed(name,speed);
       if(target===current&&!receipt?.stale){
@@ -167,7 +148,9 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   async function restoreWaveGesture(name,gesture){
     if(gesture.speed===null)return;
     const target=current;if(!target)return;
-    if(typeof target.endScrubAxis==="function"){
+    if(name==="source"&&liveSourceConfig){
+      if(liveSourceMapping?.temporary)await configureLiveSource({frame:Math.round(position)});
+    }else if(typeof target.endScrubAxis==="function"){
       await target.endScrubAxis(name);
     }else if(name==="source"&&typeof target.scrub==="function"){
       const length=gestureLength(name),speed=requestedSpeed(name);
@@ -233,7 +216,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       if(token!==gesture.token)return;
       if(elapsed<duration)gesture.raf=requestAnimationFrame(()=>{gesture.raf=0;void tick();});
       else {
-        try{await restoreWaveGesture(name,gesture);}
+        try{const work=restoreWaveGesture(name,gesture);gesture.inFlight=work;await work;}
         catch(error){report({error:error.message});}
         finally{if(token===gesture.token)waveGestures.delete(name);}
       }
@@ -268,6 +251,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
   // A new load, Stop or disposal invalidates only pending candidate waits.
   // Old bridges remain audible until the accepted handoff.
   function invalidateCandidates(){
+    displayProgress=null;
     const token=++revision;
     for(const cancel of [...candidateWaits])cancel();
     return token;
@@ -503,15 +487,35 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     const token=revision,target=current,receipt=await target.seek(Math.round(frame));
     if(!receipt.stale&&!disposed&&current===target&&token===revision){position=receipt.sourceFrame;report({phase:"accepted"});}
   }
-  async function configureLiveSource(config){
+  async function configureLiveSource(config,{temporary=false}={}){
     const old=current,graph=currentGraph,signal=currentSignal,wasRunning=running;
     const previous=liveSourceResumeConfig();
     const frame=Math.round(config.frame??position);
-    const {mapping,mode,settings}=liveSourcePlan(signal,frame,{...previous,...config});
+    const {mapping,mode,settings}=liveSourcePlan(signal,frame,{...previous,...config},temporary);
+    const priorMapping=liveSourceMapping;
     // A range edit with repeat disabled changes only the next loop selection.
     // It must not rebuild the reader or mark the ordinary history as altered.
-    if(!previous.repeat&&!settings.repeat&&previous.speed===settings.speed&&config.frame===undefined){
+    if(!temporary&&!priorMapping.temporary&&!previous.repeat&&!settings.repeat&&previous.speed===settings.speed&&config.frame===undefined){
       liveSourceConfig=settings;report({phase:"source-range-applied"});return {sourceFrame:position};
+    }
+    // A gesture stays on the existing ATF bridge while its PCM coordinate
+    // mapping and processor agree. Only a true mapping/mode change stages
+    // a replacement input; the convolver and its excited tail stay installed.
+    const a=priorMapping.reader,b=mapping.reader;
+    const sameReader=a===b||!!a?.toVirtualFrame&&!!b?.toVirtualFrame&&a.startFrame===b.startFrame&&a.endFrame===b.endFrame;
+    if((temporary||priorMapping.temporary)&&sameReader&&priorMapping.mode===mode){
+      const token=revision;
+      let receipt;
+      if(priorMapping.a!==mapping.a||priorMapping.b!==mapping.b||priorMapping.loop!==mapping.loop)
+        receipt=await old.setLoopConfiguration(mapping.a,mapping.b,mapping.loop);
+      if(disposed||current!==old||token!==revision||receipt?.stale)return {stale:true};
+      receipt=config.frame!==undefined?await old.scrub(Math.min(mapping.reader.sourceFrames-1,mapping.frame),mapping.plan.speed):await old.setSpeed(mapping.plan.speed);
+      if(disposed||current!==old||token!==revision||receipt?.stale)return {stale:true};
+      if(!temporary)liveSourceConfig=settings;
+      liveSourceMapping={...mapping,reader:a};
+      position=mappedFrame(mapping,receipt?.sourceFrame??old.latest?.sourceFrame??mapping.frame);
+      preparedForPlay=false;historyDiverged=true;
+      report({phase:"source-time-applied"});return {sourceFrame:position};
     }
     const token=invalidateCandidates(),input=ctx.createGain();input.gain.value=0;
     let candidate=null,oldPaused=false,readyEvent=null,candidateError=null,renderWait=null;
@@ -568,7 +572,7 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
       if(stale())return {stale:true};
       releaseBranchObservation();
       old.dispose();disconnectLiveInput();liveSourceInput=input;
-      current=candidate;liveSourceConfig=settings;liveSourceMapping=mapping;preparedForPlay=false;
+      current=candidate;if(!temporary)liveSourceConfig=settings;liveSourceMapping=mapping;preparedForPlay=false;
       position=mappedFrame(mapping,candidate.latest?.sourceFrame??readyEvent?.sourceFrame??mapping.frame);
       running=wasRunning;historyDiverged=historyDiverged||wasRunning||settings.speed!==1||settings.repeat||position!==frame;
       input.gain.value=1;
@@ -624,10 +628,6 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     if(setLiveMix(mix,solo))return true;
     if(!current?.setMix)return false;current.setMix(mix,solo);return true;
   }
-  function setVolume(value){
-    if(!Number.isFinite(value)||value<0||value>1)throw RangeError("出力音量は0–100%です");
-    volume.gain.setTargetAtTime(value,ctx.currentTime,.005);
-  }
   function dispose(){
     if(disposed)return;disposed=true;invalidateCandidates();
     for(const gesture of waveGestures.values()){
@@ -636,11 +636,18 @@ export function createPreviewPlayer(ctx,{onState=()=>{},createBridge=createSourc
     waveGestures.clear();armedWaveGestures.clear();disconnectLiveInput();release(current,route,currentGraph,currentHistory);
     current=null;route=null;currentGraph=null;currentHistory=null;
     for(const prior of retiring)release(prior.bridge,prior.node,prior.graph,prior.history);retiring.clear();
-    releaseBranchObservation();outputTap.dispose();gain.disconnect();volume.disconnect();protection.dispose();analysisMute.disconnect();
+    releaseBranchObservation();gain.disconnect();if(!sharedOutput)output.dispose();
   }
   function isWaveGestureActive(name){return waveGestures.has(name);}
-  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume,setExcitation,triggerImpulse,
-    setIntegratedRate:rate=>current?.setIntegratedRate?.(rate),isWaveGestureActive,getOutputAnalysers:()=>outputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
+  return {load,play,pause,stop,seek,configureAxis,beginWaveGesture,waveScrub,setMix,setLiveMix,setCalibration,setVolume:output.setVolume,setExcitation,triggerImpulse,
+    setIntegratedRate:rate=>current?.setIntegratedRate?.(rate),isWaveGestureActive,getOutputAnalysers:output.getOutputAnalysers,hasBranchNodes:()=>!!branchNodes(),getBranchAnalysers,releaseBranchObservation,dispose,
+    displayFrames(){
+      const now=ctx.currentTime;
+      if(current?.displayFrames){const axes=current.displayFrames(now);return {position:axes.source??position,wet:axes.wet??null};}
+      const length=currentSignal?.sourceFrames??currentSignal?.channels?.[0]?.length;
+      return {position:Number.isSafeInteger(length)&&length>0?
+        displayAxisFrame(displayProgress,liveSourceMapping?.reader??currentSignal?.source,position,length,currentSignal.sampleRate,now,running&&liveSourceMapping?.plan.speed!==0):position,wet:null};
+    },
     get state(){return {position,running,integrated:current?.integrated??null,excitation:currentGraph?{enabled:excitationEnabled,diverged:historyDiverged,
       history:historyReset?"reset-after-discontinuity":historyDiverged?"actual-only":"source-reference"}:current?.excitation??null,axes:liveSourceConfig?{source:liveSourceState()}:current?.axes,calibration:current?.calibration,wetSignal:current?.wetSignal};}};
 }

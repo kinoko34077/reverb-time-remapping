@@ -9,7 +9,7 @@ function offlineContext(){
     constructor(_channels,length,sampleRate){this.length=length;this.sampleRate=sampleRate;this.destination={};}
     createBuffer(channelCount,length){
       const channels=Array.from({length:channelCount},()=>new Float32Array(length));
-      return {copyToChannel(source,index){channels[index].set(source);},
+      return {copyToChannel(source,index,offset=0){channels[index].set(source,offset);},
         getChannelData(index){return channels[index];}};
     }
     createBufferSource(){return node();}
